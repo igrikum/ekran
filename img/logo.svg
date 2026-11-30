@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256"><defs><linearGradient id="mkc256-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8592ff"/><stop offset="1" stop-color="#3b3fb8"/></linearGradient>
+<linearGradient id="mkc256-gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<radialGradient id="mkc256-w" cx="38%" cy="28%" r="80%"><stop offset="0" stop-color="#fff"/><stop offset=".6" stop-color="#eef1ff"/><stop offset="1" stop-color="#c3cbff"/></radialGradient>
+<radialGradient id="mkc256-o" cx="38%" cy="28%" r="80%"><stop offset="0" stop-color="#ffe3cc"/><stop offset=".55" stop-color="#ffab66"/><stop offset="1" stop-color="#e5741f"/></radialGradient>
+<radialGradient id="mkc256-g" cx="38%" cy="28%" r="80%"><stop offset="0" stop-color="#d6f7e6"/><stop offset=".55" stop-color="#63d7a2"/><stop offset="1" stop-color="#23a070"/></radialGradient></defs>
+<rect x="3" y="3" width="58" height="58" rx="15" fill="url(#mkc256-bg)"/>
+<rect x="3" y="3" width="58" height="29" rx="15" fill="url(#mkc256-gl)"/>
+<rect x="3.5" y="3.5" width="57" height="57" rx="14.5" fill="none" stroke="#fff" stroke-opacity=".28"/>
+<circle cx="27" cy="36" r="14" fill="url(#mkc256-w)"/>
+<circle cx="45" cy="21" r="7.5" fill="url(#mkc256-o)"/>
+<circle cx="46" cy="44.5" r="6" fill="url(#mkc256-g)"/></svg>

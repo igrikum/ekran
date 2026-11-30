@@ -1,3 +1,5 @@
+<p align="center"><img src="img/logo.svg" width="112" height="112" alt="Ekran"></p>
+
 <h1 align="center">Ekran</h1>
 
 <p align="center"><a href="README.md">English version</a></p>
