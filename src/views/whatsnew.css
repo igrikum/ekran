@@ -1,0 +1,33 @@
+/* Окно «Что нового»: пункты листаются по одному — крупная живая сценка, над ней название, под ней как пользоваться.
+   Основа окна — .morning (сводка); здесь — своё. */
+.morning.wn.wn-live { width: min(740px, 100%); max-height: min(860px, 100%); padding: 22px 26px 18px; text-align: left; display: flex; flex-direction: column; overflow: hidden; }
+.wn-head { display: flex; align-items: center; gap: 12px; flex: none; }
+.wn-head h1 { margin: 0; font-size: 24px; line-height: 1.1; font-weight: 730; letter-spacing: -0.025em; }
+.wn-head p { margin: 2px 0 0; font-size: 13.5px; color: var(--ink-3); }
+.wn-stage { position: relative; flex: 1 1 auto; min-height: 0; margin-top: 14px; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; }
+.wn-slide { display: flex; flex-direction: column; }
+.wn-meta { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; font-weight: 600; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.wn-slide h2 { margin: 4px 0 12px; font-size: 22px; line-height: 1.2; font-weight: 720; letter-spacing: -0.02em; color: var(--ink); }
+.wn-play { display: block; flex: none; width: 100%; height: 340px; border: 0; border-radius: 20px; background: color-mix(in oklab, var(--ink) 3%, var(--card)); box-shadow: 0 1px 2px rgba(22, 26, 60, 0.05), 0 14px 34px -16px rgba(22, 26, 60, 0.22); }
+.wn-noplay { display: grid; place-items: center; height: 200px; background: color-mix(in oklab, var(--c-accent) 8%, var(--card)); }
+.wn-noplay .wn-ic { width: 72px; height: 72px; border-radius: 22px; }
+.wn-how { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; align-items: start; margin: 14px 2px 0; font-size: 14.5px; line-height: 1.45; color: var(--ink-2); text-wrap: pretty; }
+.wn-how .wn-ic { width: 28px; height: 28px; border-radius: 9px; }
+.wn-live .wn-ic { display: grid; place-items: center; color: var(--c-accent); background: color-mix(in oklab, var(--c-accent) 15%, transparent); }
+.wn-nav { flex: none; display: flex; align-items: center; gap: 6px; margin-top: 16px; }
+.wn-nav .btn.ghost { width: 36px; height: 36px; }
+.wn-nav .btn.ghost:disabled { opacity: 0.3; pointer-events: none; }
+.wn-nav .btn.primary { margin-left: auto; min-width: 128px; }
+.wn-dots { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.wn-dots button { width: 7px; height: 7px; border-radius: 4px; background: var(--ink-4); transition: width 0.3s var(--ease), background 0.2s; }
+.wn-dots button.ver { margin-left: 7px; }
+.wn-dots button.on { width: 20px; background: var(--accent); }
+.wn-dots button:hover:not(.on) { background: var(--ink-3); }
+@media (max-width: 560px) {
+  .morning.wn.wn-live { padding: 16px 14px 14px; }
+  .wn-play { height: 300px; }
+  .wn-slide h2 { font-size: 19px; }
+}
+
+/* Поздравление при входе в новую версию — своё, в thanks.css; здесь только прячем навигацию */
+.wn-nav[hidden] { display: none; }

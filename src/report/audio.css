@@ -1,0 +1,110 @@
+/* Аудиоплеер отчёта, вторая версия. Две части в одной стеклянной карточке: дорожка (волна, линейка, бегунок) и пульт.
+   Цвет — у группы пузыря (--c-accent, --c-glow). Главная кнопка — как главные кнопки Экрана: ровный цвет и мягкое свечение,
+   без глянца. Остальные кнопки — тихие серые значки. Имена классов длинные и свои, чтобы не совпасть с чужими. */
+.audiop {
+  --ap-rest: color-mix(in oklab, var(--ink) 16%, transparent);
+  position: relative; padding: 18px 18px 12px; border-radius: 22px; container-type: inline-size;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--c-accent) 4%, var(--card)), var(--card) 60%);
+  box-shadow: inset 0 0 0 0.5px var(--hairline), inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 16px 34px -28px rgba(20, 24, 60, 0.6);
+}
+:root[data-theme='dark'] .audiop { --ap-rest: color-mix(in oklab, var(--ink) 20%, transparent); box-shadow: inset 0 0 0 0.5px var(--hairline), inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 16px 34px -28px rgba(0, 0, 0, 0.9); }
+
+/* ── дорожка ── */
+.audiop-stage { position: relative; height: 64px; cursor: pointer; touch-action: none; outline: none; -webkit-user-select: none; user-select: none; }
+.audiop-stage:focus-visible { box-shadow: 0 0 0 2px color-mix(in oklab, var(--c-accent) 50%, transparent); border-radius: 8px; }
+/* фигура-трафарет: слева сыграно (цвет группы), дальше то, что проскочишь (бледнее), дальше то, что впереди (серое) */
+.audiop-shape {
+  position: absolute; inset: 0; pointer-events: none;
+  -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  --pp: calc(var(--p, 0) * 100%);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.3), transparent 42%, rgba(0, 0, 0, 0.1)),
+    linear-gradient(90deg, var(--c-accent) var(--pp), var(--ap-rest) var(--pp));
+}
+.audiop-stage.is-hover .audiop-shape {
+  --hh: calc(max(var(--p, 0), var(--hv, 0)) * 100%);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.3), transparent 42%, rgba(0, 0, 0, 0.1)),
+    linear-gradient(90deg, var(--c-accent) var(--pp), color-mix(in oklab, var(--c-accent) 42%, var(--ap-rest)) var(--pp), color-mix(in oklab, var(--c-accent) 42%, var(--ap-rest)) var(--hh), var(--ap-rest) var(--hh));
+}
+.audiop.is-loading .audiop-shape { animation: audiop-wait 1.4s ease-in-out infinite; }
+@keyframes audiop-wait { 0%, 100% { opacity: 0.4; } 50% { opacity: 1; } }
+/* место под курсором: тонкая линия */
+.audiop-seek { position: absolute; left: calc(var(--hv, 0) * 100%); top: 0; bottom: 0; width: 1px; background: color-mix(in oklab, var(--ink) 38%, transparent); opacity: 0; pointer-events: none; }
+.audiop-stage.is-hover .audiop-seek { opacity: 1; }
+/* бегунок: линия с ручкой наверху, как на монтажной дорожке */
+.audiop-head { position: absolute; left: calc(var(--p, 0) * 100%); top: -5px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--c-accent); box-shadow: 0 0 0 0.5px color-mix(in oklab, var(--card) 70%, transparent), 0 0 12px 0 var(--c-glow); pointer-events: none; }
+.audiop-head::before { content: ''; position: absolute; left: 50%; top: -4px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--c-accent); box-shadow: 0 0 0 2px var(--card), 0 2px 6px rgba(0, 0, 0, 0.25); transition: transform 0.3s var(--spring); }
+.audiop-stage:hover .audiop-head::before, .audiop-stage:active .audiop-head::before { transform: scale(1.25); }
+.audiop-tip { position: absolute; left: clamp(18px, calc(var(--hv, 0) * 100%), calc(100% - 18px)); top: -8px; transform: translate(-50%, -100%); padding: 2px 7px; border-radius: 8px; font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--bg-0); background: var(--ink); box-shadow: 0 6px 14px -6px rgba(0, 0, 0, 0.5); pointer-events: none; z-index: 2; white-space: nowrap; }
+
+/* линейка времени */
+.audiop-ruler { position: relative; height: 18px; margin-top: 5px; box-shadow: inset 0 0.5px 0 var(--hairline); pointer-events: none; }
+.audiop-ruler i { position: absolute; top: 0; padding: 4px 0 0 5px; font-style: normal; font-size: 10px; line-height: 1; font-variant-numeric: tabular-nums; color: var(--ink-3); white-space: nowrap; }
+.audiop-ruler i::before { content: ''; position: absolute; left: 0; top: 0; width: 1px; height: 6px; background: color-mix(in oklab, var(--ink) 26%, transparent); }
+
+/* ── пульт ── */
+.audiop-bar { display: flex; align-items: center; gap: 12px; margin-top: 8px; min-height: 40px; }
+.audiop-transport { display: flex; align-items: center; gap: 4px; margin-left: -6px; }
+.audiop-play {
+  flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: var(--on-color);
+  background: linear-gradient(180deg, color-mix(in oklab, var(--c-accent) 86%, white), var(--c-accent));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 10px 20px -10px var(--c-glow), 0 2px 5px -2px color-mix(in oklab, var(--c-accent) 60%, transparent);
+  transition: transform 0.35s var(--spring), filter 0.2s var(--ease);
+}
+.audiop-play svg { fill: currentColor; }
+.audiop-play:hover { transform: scale(1.06); filter: brightness(1.05); }
+.audiop-play:active { transform: scale(0.94); }
+.audiop-ic { flex: none; position: relative; width: 32px; height: 32px; border-radius: 11px; display: grid; place-items: center; color: var(--ink-3); transition: background 0.2s var(--ease), color 0.2s var(--ease), transform 0.35s var(--spring); }
+.audiop-ic:hover { color: var(--ink); background: color-mix(in oklab, var(--ink) 7%, transparent); }
+.audiop-ic:active { transform: scale(0.92); }
+.audiop-ic.on { color: var(--c-accent); background: color-mix(in oklab, var(--c-accent) 11%, transparent); }
+/* «на 5 секунд»: круговая стрелка с пятёркой внутри; вперёд — та же стрелка зеркально */
+.audiop-skip b { position: absolute; inset: 0; display: grid; place-items: center; padding-top: 1.5px; font-size: 8.5px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.audiop-skip.is-fwd svg { transform: scaleX(-1); }
+
+.audiop-time { display: flex; align-items: baseline; gap: 5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.audiop-time b { font-size: 15px; font-weight: 650; color: var(--ink); letter-spacing: -0.01em; }
+.audiop-time i { font-style: normal; font-size: 12.5px; color: var(--ink-3); }
+.audiop-time i::before { content: '/'; margin-right: 5px; opacity: 0.6; }
+.audiop-gap { flex: 1; }
+.audiop-tools { display: flex; align-items: center; gap: 2px; margin-right: -6px; }
+
+/* скорость: кнопка и список над ней */
+.audiop-pop { position: relative; display: inline-flex; }
+.audiop-rate { height: 32px; min-width: 40px; padding: 0 8px; border-radius: 11px; font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--ink-3); transition: background 0.2s var(--ease), color 0.2s var(--ease); }
+.audiop-rate:hover, .audiop-rate[aria-expanded='true'] { color: var(--ink); background: color-mix(in oklab, var(--ink) 7%, transparent); }
+.audiop-rate.on { color: var(--c-accent); }
+.audiop-rates { position: absolute; right: -4px; bottom: calc(100% + 6px); z-index: 5; display: flex; gap: 2px; padding: 4px; border-radius: 14px; background: linear-gradient(var(--card), var(--card)), var(--bg-0); box-shadow: 0 0 0 0.5px var(--hairline), 0 14px 30px -12px rgba(20, 24, 60, 0.45); animation: audiop-pop 0.22s var(--spring); transform-origin: 100% 100%; }
+@keyframes audiop-pop { from { opacity: 0; transform: translateY(4px) scale(0.96); } }
+.audiop-rates button { height: 28px; min-width: 44px; padding: 0 8px; border-radius: 10px; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.audiop-rates button:hover { background: color-mix(in oklab, var(--ink) 7%, transparent); color: var(--ink); }
+.audiop-rates button.on { color: var(--on-color); background: var(--c-accent); }
+
+/* громкость: значок и ползунок */
+.audiop-vol { display: inline-flex; align-items: center; gap: 2px; padding-right: 8px; }
+.audiop-vol input { -webkit-appearance: none; appearance: none; width: 72px; height: 20px; margin: 0; background: none; cursor: pointer; outline: none; }
+.audiop-vol input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--ink-2) var(--v, 100%), color-mix(in oklab, var(--ink) 14%, transparent) var(--v, 100%)); }
+.audiop-vol input::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 1px 4px rgba(0, 0, 0, 0.3); transition: transform 0.3s var(--spring); }
+.audiop-vol input:hover::-webkit-slider-thumb { transform: scale(1.15); }
+.audiop-vol input:hover::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--c-accent) var(--v, 100%), color-mix(in oklab, var(--ink) 14%, transparent) var(--v, 100%)); }
+.audiop-vol input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px color-mix(in oklab, var(--c-accent) 45%, transparent), 0 1px 4px rgba(0, 0, 0, 0.3); }
+.audiop-vol input::-moz-range-track { height: 4px; border-radius: 2px; background: color-mix(in oklab, var(--ink) 14%, transparent); }
+.audiop-vol input::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--ink-2); }
+.audiop-vol input::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); }
+
+.audiop-caption { margin: 8px 0 2px; padding-top: 10px; box-shadow: inset 0 0.5px 0 var(--hairline); font-size: 13px; line-height: 1.45; color: var(--ink-3); }
+.audiop-transcript { margin: 8px 0 2px; padding: 10px 12px; border-radius: 12px; background: color-mix(in oklab, var(--ink) 4%, transparent); font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+
+/* узкий плеер: сначала уходит ползунок громкости, потом «назад и вперёд на 5 секунд» — пуск, время и «на всё окно» остаются */
+@container (max-width: 470px) {
+  .audiop-vol input { display: none; }
+  .audiop-vol { padding-right: 0; }
+  .audiop-bar { gap: 6px; }
+}
+@container (max-width: 380px) {
+  .audiop-skip { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .audiop.is-loading .audiop-shape, .audiop-rates { animation: none; }
+}

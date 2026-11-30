@@ -1,0 +1,47 @@
+<style>
+.sheet{left:200px;right:16px;top:50px;bottom:16px}
+.wid{top:50px;width:170px;opacity:0;transform:translateX(-20px);transition:opacity .4s,transform .5s cubic-bezier(.32,.72,0,1)}
+.wid.on{opacity:1;transform:none}
+.stt{display:flex;gap:10px;margin:6px 0 10px}
+.stt div{font-size:10px;color:var(--ink-3);font-weight:600}
+.stt b{display:block;font-size:19px;font-weight:740;color:var(--ink)}
+.need{margin-top:12px;padding:11px 12px;border-radius:14px;background:color-mix(in oklab,var(--accent) 10%,transparent);box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--accent) 30%,transparent);transition:opacity .3s}
+.need b{display:block;font-size:12.5px;margin-bottom:8px}
+.need .r{display:flex;gap:6px}
+.need .ans{font-size:11.5px;color:var(--ink-2);font-weight:600}
+.st.was .need{display:none}
+</style>
+<div class="st" id="st">
+  <div class="wid gl hue" id="wid" style="--h:330"><div class="wh"><i></i><span id="w1"></span></div><div class="stt" id="ws"></div></div>
+  <div class="sheet gl"><h3 id="tt"></h3><div class="stt" id="ss"></div><div class="ln2" style="width:86%"></div><div class="ln2" style="width:70%"></div>
+    <div class="need" id="need"><b id="q"></b><div class="r" id="r"><button class="btn pri" id="y"></button><button class="btn" id="n"></button></div><div class="ans" id="ans"></div></div>
+  </div>
+</div>
+<script>
+K.go(() => {
+
+const st = K.$('#st'), L = K.L, wid = K.$('#wid');
+K.$('#w1').textContent = K.$('#tt').textContent = L('Задачи недели', 'This week');
+const S = `<div><b>12</b>${L('готово', 'done')}</div><div><b>4</b>${L('в очереди', 'queued')}</div><div><b>3</b>${L('ждут тебя', 'for you')}</div>`;
+K.$('#ws').innerHTML = K.$('#ss').innerHTML = S;
+K.$('#q').textContent = L('Эти цифры пригодятся дольше одной задачи. Закрепить слева?', 'You’ll need these numbers later. Pin them on the left?');
+K.$('#y').textContent = L('Да', 'Yes');
+K.$('#n').textContent = L('Нет', 'No');
+function reset() { wid.classList.remove('on'); K.$('#r').style.display = ''; K.$('#ans').textContent = ''; }
+K.$('#y').onclick = () => { wid.classList.add('on'); K.$('#r').style.display = 'none'; K.$('#ans').textContent = L('Закреплено слева ✓', 'Pinned on the left ✓'); };
+K.$('#n').onclick = () => { K.$('#r').style.display = 'none'; K.$('#ans').textContent = L('Хорошо, про этот пузырь больше не спрошу.', 'OK, I won’t ask about this one again.'); };
+const seg = K.seg(st, reset);
+K.demo(st, {
+  reset() { reset(); seg.set('now'); },
+  async play(c) {
+    await c.wait(1500);
+    c.show(st.clientWidth - 80, st.clientHeight - 20);
+    await K.tap(c, K.$('#y'), st);
+    await c.wait(2600);
+    c.hide();
+    seg.set('was');
+    await c.wait(2600);
+  },
+});
+});
+</script>

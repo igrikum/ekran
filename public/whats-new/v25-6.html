@@ -1,0 +1,139 @@
+<style>
+:root{--bg-0:#090a0f;--bg-1:#0e1017;--ink:#ececf1;--ink-2:rgba(236,236,241,.74);--ink-3:rgba(236,236,241,.52);--hairline:rgba(255,255,255,.1);--fill-2:rgba(255,255,255,.1);--glass:rgba(30,33,44,.66);--glass-edge:rgba(255,255,255,.13);--glass-shadow:0 .5px 0 rgba(255,255,255,.14) inset,0 12px 34px -10px rgba(0,0,0,.6);--card:rgba(255,255,255,.07);--accent:#7aa2ff;color-scheme:dark}
+.st{color:var(--ink)}
+.b{--d:62px;transition:transform .6s cubic-bezier(.32,.72,0,1),opacity .4s,background .45s,box-shadow .45s,filter .45s}
+.st.was .b{filter:saturate(.35) brightness(.6);box-shadow:none}
+.menu{position:absolute;z-index:12;min-width:168px;white-space:nowrap;padding:4px;border-radius:13px;display:none}
+.menu.on{display:block}
+.menu button{display:flex;width:100%;height:26px;align-items:center;padding:0 9px;border-radius:8px;font-size:11.5px;font-weight:600}
+.menu button:hover,.menu button.hl{background:color-mix(in oklab,var(--accent) 30%,transparent)}
+.menu .sr{display:flex;gap:6px;padding:6px 9px 7px;border-bottom:.5px solid var(--hairline);margin-bottom:3px}
+.menu .sr i{width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--c)}
+.bk{position:absolute;left:12px;bottom:12px;width:40px;height:40px;border-radius:20px;display:grid;place-items:center;font-size:11px;font-weight:700;color:var(--ink-2);z-index:4}
+.bk.pulse{animation:pl .6s}
+@keyframes pl{50%{transform:scale(1.15)}}
+.bar{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);width:240px;height:36px;border-radius:18px;display:flex;align-items:center;padding:0 14px;font-size:11.5px;color:var(--ink-3);z-index:4;cursor:text;transition:width .35s cubic-bezier(.32,.72,0,1),box-shadow .2s}
+.bar.on{width:min(360px,64%);color:var(--ink);box-shadow:0 0 0 1.5px var(--accent),var(--glass-shadow)}
+.bar.shake{animation:sh .35s}
+@keyframes sh{25%{translate:-4px 0}75%{translate:4px 0}}
+.ts{position:absolute;left:50%;z-index:13;transform:translate(-50%,6px);opacity:0;display:flex;align-items:center;gap:10px;white-space:nowrap;border-radius:14px;font-size:11.5px;font-weight:600;pointer-events:none;transition:opacity .25s,transform .3s}
+.ts.on{opacity:1;transform:translate(-50%,0)}
+.ts a{color:var(--accent);font-weight:700}
+.st.was .ts{bottom:6px;height:56px;padding:0 18px;width:min(470px,86%);white-space:normal;line-height:1.35;pointer-events:auto}
+.st.now .ts{bottom:56px;height:36px;padding:0 14px}
+.cr{width:2px;height:14px;background:var(--accent);margin-left:2px;animation:bl 1s steps(2) infinite}
+@keyframes bl{50%{opacity:0}}
+</style>
+<div class="st" id="st">
+  <div class="bk gl" id="bk">12</div>
+  <div class="bar gl" id="bar"></div>
+  <div class="ts gl" id="ts"></div>
+  <div class="menu gl" id="menu"></div>
+</div>
+<script>
+K.go(() => {
+
+const st = K.$('#st'), L = K.L, menu = K.$('#menu'), bar = K.$('#bar'), ts = K.$('#ts'), bk = K.$('#bk');
+document.documentElement.dataset.theme = 'dark';
+const D = [[0.3, 0.32, 25, L('Помидор', 'Tomato')], [0.5, 0.26, 200, L('Сводка', 'Summary')], [0.42, 0.56, 300, L('Копилка', 'Stash')], [0.66, 0.5, 160, L('Темы', 'Topics')], [0.78, 0.24, 265, L('Строка', 'Ask bar')]];
+let live = 0, bs = [], tgt = null, tt = 0, typed = '';
+function build() {
+  bs.forEach((b) => b.remove());
+  bk.textContent = 12; menu.classList.remove('on'); ts.classList.remove('on'); clearTimeout(tt);
+  bar.classList.remove('on'); typed = ''; barText();
+  const W = st.clientWidth, H = st.clientHeight;
+  bs = D.map(([x, y, h, t]) => {
+    const b = K.bub(st, { x: x * W, y: y * H, h, t });
+    const op = (e) => { e.preventDefault(); openMenu(b); };
+    b.addEventListener('contextmenu', op);
+    b.addEventListener('click', op);
+    return b;
+  });
+}
+function barText() { bar.innerHTML = typed ? `${typed}<i class="cr"></i>` : bar.classList.contains('on') ? '<i class="cr"></i>' : L('Попросить или найти…', 'Ask or find…'); }
+const was = () => seg.get() === 'was';
+function openMenu(b) {
+  tgt = b;
+  const old = was();
+  menu.innerHTML = old ? '' : `<div class="sr">${[265, 200, 60, 150].map((h) => `<i style="--c:oklch(.75 .14 ${h})"></i>`).join('')}</div>`;
+  const items = old
+    ? [L('Открыть отчёт', 'Open report'), L('Отметить прочитанным', 'Mark as read'), L('Фокус дня', 'Focus of the day'), L('Сделать виджетом', 'Make a widget'), L('В Копилку', 'To the stash'), L('На Изнанку', 'To the Underside')]
+    : [L('Закрепить слева', 'Pin to the left'), L('Вынести в группу', 'Move to a group'), L('В Копилку', 'To the stash'), L('На Изнанку', 'To the Underside')];
+  items.forEach((t, i) => (K.el('button', '', menu, t).onclick = () => (i === items.length - 1 ? away() : menu.classList.remove('on'))));
+  menu.classList.add('on');
+  const W = st.clientWidth, x = b._x, y = b._y, mw = menu.offsetWidth;
+  // было: меню ложится на сам пузырь; стало: сбоку, пузырь виден
+  const left = old ? x - 30 : x + 40 + mw < W ? x + 40 : x - 40 - mw;
+  menu.style.left = Math.max(8, Math.min(W - mw - 8, left)) + 'px';
+  menu.style.top = Math.max(8, Math.min(st.clientHeight - menu.offsetHeight - 8, old ? y - 20 : y - 40)) + 'px';
+}
+function away() {
+  menu.classList.remove('on');
+  const b = tgt;
+  if (!b) return;
+  tgt = null;
+  K.at(b, 32, st.clientHeight - 32, 0.2);
+  b.style.opacity = 0;
+  setTimeout(() => { b.remove(); bk.textContent = +bk.textContent + 1; bk.classList.add('pulse'); setTimeout(() => bk.classList.remove('pulse'), 700); }, 600);
+  bs = bs.filter((x) => x !== b);
+  ts.innerHTML = was()
+    ? `<span>${L('Пузырь ушёл на Изнанку. Его можно вернуть: нажми «Отменить» или ⌘Z.', 'The bubble went to the Underside. Bring it back: press Undo or ⌘Z.')}</span><a>${L('Отменить', 'Undo')}</a>`
+    : `<span>${L('Убрано на Изнанку', 'Moved to the Underside')}</span><a>${L('Показать', 'Show')}</a><a>${L('Отменить', 'Undo')}</a>`;
+  ts.classList.add('on');
+  clearTimeout(tt);
+  tt = setTimeout(() => ts.classList.remove('on'), was() ? 9000 : 3800);
+}
+function focusBar() {
+  // было: плашка лежит поверх строки и не пускает; стало: щелчок убирает плашку и идёт в строку
+  if (was() && ts.classList.contains('on')) { bar.classList.add('shake'); setTimeout(() => bar.classList.remove('shake'), 400); return; }
+  ts.classList.remove('on');
+  bar.classList.add('on'); barText();
+}
+bar.onclick = focusBar;
+ts.onclick = () => was() && focusBar();
+addEventListener('keydown', (e) => { if (!bar.classList.contains('on') || e.key.length > 1) return; typed += e.key; barText(); });
+st.addEventListener('pointerdown', (e) => {
+  if (!menu.contains(e.target) && !e.target.classList.contains('b')) menu.classList.remove('on');
+  if (!was() && !e.target.closest('.ts')) ts.classList.remove('on');
+  if (!bar.contains(e.target)) { bar.classList.remove('on'); barText(); }
+});
+const seg = K.seg(st, () => build(), { start: 'now' });
+build();
+const hint = K.hint(st, L('Правый клик по пузырю', 'Right-click a bubble'));
+hint.style.bottom = 'auto'; hint.style.top = '14px'; hint.style.left = '40%';
+async function round(c) {
+  const b = bs[2];
+  await c.to(b._x + 8, b._y + 8, 700);
+  c.down(); await c.wait(100); c.up();
+  openMenu(b);
+  await c.wait(700);
+  const its = menu.querySelectorAll('button'), it = its[its.length - 1];
+  const r = K.box(it, st);
+  await c.to(r.x + 40, r.cy, 600);
+  it.classList.add('hl');
+  await c.wait(300);
+  c.down(); await c.wait(100); away(); c.up();
+  await c.wait(1300);
+  const q = K.box(bar, st);
+  await c.to(q.cx - 30, q.cy, 700);
+  c.down(); await c.wait(100); focusBar(); c.up();
+}
+K.demo(st, {
+  reset() { seg.set('was'); build(); },
+  stop() { if (live) { live = 0; seg.set('now'); } },
+  async play(c) {
+    live = 1;
+    c.show(st.clientWidth * 0.6, 300);
+    await c.wait(600);
+    await round(c);
+    await c.wait(1800);
+    await K.tap(c, K.$$('.seg button')[1], st, 800);
+    await c.wait(700);
+    await round(c);
+    for (const ch of L('ещё', 'more')) { await c.wait(150); typed += ch; barText(); }
+    c.hide();
+    await c.wait(2600);
+  },
+});
+});
+</script>

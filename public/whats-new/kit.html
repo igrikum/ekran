@@ -1,0 +1,330 @@
+<!-- Общая часть сценок «Что нового»: экран в миниатюре (поле, пузыри, группы, стекло) и помощники. Встаёт в <head> каждой сценки. -->
+<style>
+body{overflow:hidden;user-select:none;-webkit-user-select:none}
+*{box-sizing:border-box}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+.st{position:relative;height:var(--sh,340px);overflow:hidden;border-radius:18px;isolation:isolate;
+ background:radial-gradient(520px 300px at 12% -8%,color-mix(in oklab,var(--bg-0) 55%,#fff),transparent 62%),linear-gradient(180deg,var(--bg-0),var(--bg-1));
+ box-shadow:inset 0 0 0 .5px var(--hairline)}
+:root[data-theme=dark] .st{background:radial-gradient(520px 300px at 12% -8%,#1b1f2c,transparent 62%),linear-gradient(180deg,var(--bg-0),var(--bg-1))}
+.gl{background:var(--glass);-webkit-backdrop-filter:blur(18px) saturate(180%);backdrop-filter:blur(18px) saturate(180%);border:.5px solid var(--glass-edge);box-shadow:var(--glass-shadow)}
+.hue,.b,.g,.halo{--sg:clamp(-1,calc((var(--h) - 95)*1000),1);--h2:calc(var(--h) + 36*var(--sg));--c:oklch(.6 .19 var(--h));--ci:oklch(.33 .11 var(--h))}
+:root[data-theme=dark] .hue,:root[data-theme=dark] .b,:root[data-theme=dark] .g{--c:oklch(.78 .13 var(--h));--ci:oklch(.93 .05 var(--h))}
+/* пузырь */
+.b{position:absolute;left:0;top:0;--d:64px;width:var(--d);height:var(--d);margin:calc(var(--d)/-2) 0 0 calc(var(--d)/-2);border-radius:50%;
+ display:grid;place-items:center;padding:9px;text-align:center;font-size:9.5px;font-weight:660;line-height:1.12;letter-spacing:-.01em;color:oklch(.3 .1 var(--h));
+ background:radial-gradient(circle at 33% 22%,rgba(255,255,255,.97),rgba(255,255,255,0) 32%),radial-gradient(circle at 72% 86%,oklch(.84 .13 var(--h2)),transparent 58%),radial-gradient(circle at 50% 42%,oklch(.94 .05 var(--h)),oklch(.77 .15 var(--h)));
+ box-shadow:inset 0 0 0 .5px oklch(.74 .12 var(--h)/.65),inset 0 -7px 14px oklch(.7 .16 var(--h2)/.35),0 6px 16px -6px oklch(.58 .18 var(--h)/.55),0 0 26px 1px oklch(.72 .16 var(--h)/.3);
+ transition:background .45s,box-shadow .45s,color .45s,opacity .3s;will-change:transform;touch-action:none}
+:root[data-theme=dark] .b{color:#fff;text-shadow:0 1px 2px oklch(.25 .1 var(--h)/.6);
+ background:radial-gradient(circle at 33% 22%,rgba(255,255,255,.6),rgba(255,255,255,0) 30%),radial-gradient(circle at 72% 86%,oklch(.66 .17 var(--h2)),transparent 58%),radial-gradient(circle at 50% 42%,oklch(.6 .16 var(--h)),oklch(.4 .14 var(--h)));
+ box-shadow:inset 0 0 0 .7px oklch(.8 .12 var(--h)/.5),0 0 22px 2px oklch(.62 .18 var(--h)/.55),0 0 44px 6px oklch(.6 .17 var(--h)/.25)}
+.b.dim{filter:saturate(.25) brightness(.9);box-shadow:none}
+:root[data-theme=dark] .b.dim{filter:saturate(.35) brightness(.7);box-shadow:none}
+.b.grab{cursor:grab}.b.held{cursor:grabbing;z-index:5}
+/* название группы и подсветка */
+.g{position:absolute;left:0;top:0;display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:11px;font-weight:660;color:var(--ink);transform:translate(-50%,-50%);transition:opacity .3s}
+.g i{width:6px;height:6px;border-radius:50%;background:var(--c);flex:none}
+.g s{text-decoration:none;color:var(--ink-3);font-weight:600}
+.g.grab{cursor:grab}.g.held{cursor:grabbing}
+.halo{position:absolute;left:0;top:0;border-radius:50%;pointer-events:none;background:radial-gradient(closest-side,oklch(.8 .13 var(--h)/.30),oklch(.8 .13 var(--h)/0));transition:opacity .3s}
+:root[data-theme=dark] .halo{background:radial-gradient(closest-side,oklch(.5 .15 var(--h)/.32),oklch(.5 .15 var(--h)/0))}
+/* Было / Стало */
+.seg{position:absolute;top:10px;right:10px;z-index:20;display:flex;padding:3px;border-radius:15px;font-size:11.5px;font-weight:640}
+.seg button{height:24px;padding:0 11px;border-radius:12px;color:var(--ink-2);transition:background .25s,color .25s,box-shadow .25s}
+.seg button.on{color:var(--ink);background:var(--card);box-shadow:0 1px 3px rgba(20,24,50,.14),inset 0 0 0 .5px var(--hairline)}
+:root[data-theme=dark] .seg button.on{background:var(--fill-2)}
+.tag{position:absolute;top:12px;left:12px;z-index:20;font-size:11px;font-weight:650;letter-spacing:.02em;color:var(--ink-3);text-transform:uppercase}
+.hint{position:absolute;left:50%;bottom:10px;z-index:20;transform:translateX(-50%);padding:5px 11px;border-radius:12px;font-size:11.5px;font-weight:560;color:var(--ink-2);white-space:nowrap;pointer-events:none;transition:opacity .3s}
+/* рука-указка для показа */
+.cur{position:absolute;left:0;top:0;z-index:30;width:22px;height:22px;pointer-events:none;opacity:0;transition:opacity .25s;filter:drop-shadow(0 2px 3px rgba(0,0,0,.3))}
+.cur.on{opacity:1}
+.cur svg{display:block;transition:transform .15s}
+.cur.dn svg{transform:scale(.86)}
+.cur.dn::after{content:"";position:absolute;left:-7px;top:-7px;width:16px;height:16px;border-radius:50%;background:color-mix(in oklab,var(--accent) 35%,transparent)}
+/* карточка, кнопка, плашка */
+.card{border-radius:14px;background:var(--card);box-shadow:inset 0 0 0 .5px var(--hairline)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 12px;border-radius:14px;font-size:12px;font-weight:620;background:var(--fill-2);transition:transform .25s,filter .2s,background .2s}
+.btn:hover{transform:scale(1.04)}.btn:active{transform:scale(.95)}
+.btn.pri{color:#fff;background:var(--accent)}
+:root[data-theme=dark] .btn.pri{color:#0b1020}
+.toast{position:absolute;left:50%;bottom:12px;z-index:25;transform:translate(-50%,10px);opacity:0;padding:8px 14px;border-radius:14px;font-size:12px;font-weight:600;white-space:nowrap;transition:opacity .3s,transform .35s cubic-bezier(.32,.72,0,1)}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+.fade{transition:opacity .35s,transform .45s cubic-bezier(.32,.72,0,1)}
+/* картинка без картинки: небо, солнце, холмы — градиентами */
+.pic{position:relative;overflow:hidden;border-radius:10px;background:linear-gradient(180deg,oklch(.86 .07 var(--h)) 0%,oklch(.95 .03 var(--h2)) 58%,transparent 58%),linear-gradient(180deg,oklch(.62 .12 var(--h2)),oklch(.5 .12 var(--h2)))}
+.pic::before{content:"";position:absolute;width:26%;aspect-ratio:1;border-radius:50%;left:62%;top:14%;background:oklch(.97 .05 var(--h2))}
+.pic::after{content:"";position:absolute;left:-10%;right:-10%;top:48%;height:40%;border-radius:50% 50% 0 0;background:oklch(.7 .11 var(--h2))}
+.pic{--sg:clamp(-1,calc((var(--h) - 95)*1000),1);--h2:calc(var(--h) + 36*var(--sg))}
+/* два пальца на трекпаде */
+.fg{position:absolute;left:0;top:0;z-index:30;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;pointer-events:none;background:color-mix(in oklab,var(--accent) 30%,transparent);box-shadow:0 0 0 1.5px color-mix(in oklab,var(--accent) 70%,transparent);opacity:0;transition:opacity .25s}
+.fg.on{opacity:1}
+/* закреплённый слева пузырь */
+.wid{position:absolute;left:12px;width:150px;padding:9px 10px;border-radius:14px;font-size:11px;line-height:1.3}
+.wid .wh{display:flex;align-items:center;gap:6px;font-weight:700;font-size:11.5px;color:var(--ink)}
+.wid .wh i{width:7px;height:7px;border-radius:50%;flex:none;background:oklch(.66 .17 var(--h))}
+.wid .wt{margin-top:3px;color:var(--ink-2)}
+/* лист отчёта */
+.sheet{position:absolute;border-radius:18px;padding:14px 16px}
+.sheet h3{margin:0 0 4px;font-size:14px;font-weight:700;letter-spacing:-.01em}
+.sheet p{margin:0 0 8px;font-size:11.5px;line-height:1.4;color:var(--ink-2)}
+.ln2{height:7px;border-radius:4px;background:var(--fill-2);margin:0 0 7px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+<script>
+(() => {
+  const root = document.documentElement;
+  const STOP = Symbol('stop');
+  const K = {
+    STOP,
+    ru: (root.lang || 'ru') !== 'en',
+    calm: root.dataset.motion === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches,
+    L: (ru, en) => (K.ru ? ru : en),
+    $: (s, r = document) => r.querySelector(s),
+    $$: (s, r = document) => [...r.querySelectorAll(s)],
+    /** элемент: K.el('div', 'b', родитель, 'текст') */
+    el(tag, cls, parent, html) {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (html != null) e.innerHTML = html;
+      if (parent) parent.appendChild(e);
+      return e;
+    },
+    /** поставить на место: x, y — центр */
+    at(e, x, y, s = 1) {
+      e._x = x;
+      e._y = y;
+      e._s = s;
+      e.style.transform = `translate(${x}px,${y}px)` + (s !== 1 ? ` scale(${s})` : '') + (e.classList.contains('g') ? ' translate(-50%,-50%)' : '');
+    },
+    /** пузырь: {x, y, d, h, t} */
+    bub(parent, o) {
+      const e = K.el('div', 'b', parent, o.t || '');
+      e.style.setProperty('--h', o.h);
+      if (o.d) e.style.setProperty('--d', o.d + 'px');
+      K.at(e, o.x, o.y);
+      return e;
+    },
+    /** название группы: {x, y, h, t, n} */
+    grp(parent, o) {
+      const e = K.el('div', 'g', parent, `<i></i><b>${o.t}</b>${o.n != null ? `<s>${o.n}</s>` : ''}`);
+      e.style.setProperty('--h', o.h);
+      K.at(e, o.x, o.y);
+      return e;
+    },
+    halo(parent, h, r) {
+      const e = K.el('div', 'halo', parent);
+      e.style.setProperty('--h', h);
+      e.style.width = e.style.height = 2 * r + 'px';
+      e.style.marginLeft = e.style.marginTop = -r + 'px';
+      return e;
+    },
+    ease: (p) => 1 - Math.pow(1 - p, 3),
+    inout: (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2),
+    lerp: (a, b, p) => a + (b - a) * p,
+    /** переключатель «Было / Стало». Пока его не трогали, сам меняется раз в auto мс. */
+    seg(stage, on, { start = 'now', auto = 0 } = {}) {
+      const s = K.el('div', 'seg gl', stage);
+      const was = K.el('button', '', s, K.L('Было', 'Before'));
+      const now = K.el('button', '', s, K.L('Стало', 'After'));
+      let v = null;
+      let timer = 0;
+      const set = (x, user) => {
+        if (user) clearInterval(timer);
+        if (x === v) return;
+        v = x;
+        was.classList.toggle('on', x === 'was');
+        now.classList.toggle('on', x === 'now');
+        stage.classList.toggle('was', x === 'was');
+        stage.classList.toggle('now', x === 'now');
+        on(x, !!user);
+      };
+      was.onclick = () => set('was', true);
+      now.onclick = () => set('now', true);
+      set(start);
+      if (auto && !K.calm) timer = setInterval(() => set(v === 'was' ? 'now' : 'was'), auto);
+      return { set, get: () => v, el: s, stopAuto: () => clearInterval(timer) };
+    },
+    hint(stage, text) {
+      const h = K.el('div', 'hint gl', stage, text);
+      // подсказка нужна до первого касания
+      stage.addEventListener('pointerdown', (e) => { if (e.isTrusted) h.style.opacity = 0; }, true);
+      return h;
+    },
+    toast(stage) {
+      const t = K.el('div', 'toast gl', stage);
+      let tm = 0;
+      return (text, ms = 2200) => {
+        t.innerHTML = text;
+        t.classList.add('on');
+        clearTimeout(tm);
+        tm = setTimeout(() => t.classList.remove('on'), ms);
+      };
+    },
+    /** перетаскивание: колбэки получают координаты внутри сцены. Кнопку отпустили за краем сцены — тоже конец. */
+    drag(e, stage, { start, move, end }) {
+      e.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        try {
+          e.setPointerCapture(ev.pointerId);
+        } catch {}
+        const r = stage.getBoundingClientRect();
+        const p = (v) => ({ x: v.clientX - r.left, y: v.clientY - r.top });
+        let last = p(ev);
+        let done = false;
+        start && start(last, ev);
+        const mv = (v) => {
+          if (!v.buttons) return up(v);
+          last = p(v);
+          move && move(last, v);
+        };
+        const up = (v) => {
+          if (done) return;
+          done = true;
+          e.removeEventListener('pointermove', mv);
+          e.removeEventListener('pointerup', up);
+          e.removeEventListener('pointercancel', up);
+          e.removeEventListener('lostpointercapture', up);
+          end && end(v && v.type === 'pointerup' ? p(v) : last, v);
+        };
+        e.addEventListener('pointermove', mv);
+        e.addEventListener('pointerup', up);
+        e.addEventListener('pointercancel', up);
+        e.addEventListener('lostpointercapture', up);
+      });
+    },
+    /** два пальца: показать в точке на расстоянии gap */
+    fingers(stage) {
+      const a = K.el('div', 'fg', stage), b = K.el('div', 'fg', stage);
+      return {
+        at(x, y, gap) {
+          a.classList.add('on'); b.classList.add('on');
+          K.at(a, x - gap / 2, y - gap / 4);
+          K.at(b, x + gap / 2, y + gap / 4);
+        },
+        hide() { a.classList.remove('on'); b.classList.remove('on'); },
+      };
+    },
+    /** место элемента внутри сцены */
+    box(e, stage) {
+      const a = e.getBoundingClientRect(), b = stage.getBoundingClientRect();
+      return { x: a.left - b.left, y: a.top - b.top, w: a.width, h: a.height, cx: a.left - b.left + a.width / 2, cy: a.top - b.top + a.height / 2 };
+    },
+    /** рука нажимает на элемент */
+    async tap(c, e, stage, ms = 650) {
+      const r = K.box(e, stage);
+      await c.to(r.cx, r.cy, ms);
+      c.down();
+      await c.wait(110);
+      e.click();
+      c.up();
+    },
+    /** запустить сценку, когда у страницы появился размер: страничка в песочнице получает его не сразу */
+    go(fn) {
+      let done = false;
+      const run = () => {
+        if (done || !innerWidth || !innerHeight) return false;
+        done = true;
+        fn();
+        return true;
+      };
+      if (run()) return;
+      const ro = new ResizeObserver(() => run() && ro.disconnect());
+      ro.observe(document.documentElement);
+      addEventListener('load', run);
+    },
+    /** каждый кадр */
+    frame(fn) {
+      let last = performance.now();
+      const f = (t) => {
+        fn(Math.min(50, t - last), t);
+        last = t;
+        requestAnimationFrame(f);
+      };
+      requestAnimationFrame(f);
+    },
+    /** показ по кругу с рукой-указкой. Человек тронул сцену — показ замирает, через idle мс без движения начинается снова. */
+    demo(stage, { play, reset, stop: onStop, idle = 12000, delay = 700 }) {
+      const cur = K.el('div', 'cur', stage, '<svg width="22" height="22" viewBox="0 0 22 22"><path d="M3 2 L3 17 L7 13.2 L10 20 L12.6 18.8 L9.7 12.3 L15 12.3 Z" fill="#fff" stroke="#1d1d1f" stroke-width="1.3" stroke-linejoin="round"/></svg>');
+      let id = 0;
+      let timer = 0;
+      const ctx = (my) => {
+        const live = () => {
+          if (my !== id) throw STOP;
+        };
+        const c = {
+          wait: (ms) => new Promise((res, rej) => setTimeout(() => (my === id ? res() : rej(STOP)), ms)),
+          tween: (ms, fn, ease = K.inout) =>
+            new Promise((res, rej) => {
+              const t0 = performance.now();
+              const f = (t) => {
+                if (my !== id) return rej(STOP);
+                const p = Math.min(1, (t - t0) / ms);
+                fn(ease(p));
+                p < 1 ? requestAnimationFrame(f) : res();
+              };
+              requestAnimationFrame(f);
+            }),
+          /** рука: показать в точке */
+          show(x, y) {
+            live();
+            cur.classList.add('on');
+            K.at(cur, x, y);
+          },
+          hide() {
+            cur.classList.remove('on', 'dn');
+          },
+          /** рука едет в точку; fn(x, y) — что тащит */
+          async to(x, y, ms = 700, fn) {
+            const x0 = cur._x ?? x,
+              y0 = cur._y ?? y;
+            await c.tween(ms, (p) => {
+              const X = K.lerp(x0, x, p),
+                Y = K.lerp(y0, y, p);
+              K.at(cur, X, Y);
+              fn && fn(X, Y);
+            });
+          },
+          down() {
+            live();
+            cur.classList.add('dn');
+          },
+          up() {
+            live();
+            cur.classList.remove('dn');
+          },
+          live,
+        };
+        return c;
+      };
+      const run = async () => {
+        const my = ++id;
+        try {
+          await ctx(my).wait(delay);
+          for (;;) {
+            reset && reset();
+            await play(ctx(my));
+          }
+        } catch (e) {
+          if (e !== STOP) throw e;
+        }
+      };
+      const stop = () => {
+        id++;
+        cur.classList.remove('on', 'dn');
+        K.$$('.fg', stage).forEach((f) => f.classList.remove('on'));
+        onStop && onStop();
+        clearTimeout(timer);
+        timer = setTimeout(run, idle);
+      };
+      stage.addEventListener('pointerdown', stop, true);
+      stage.addEventListener('wheel', stop, { capture: true, passive: true });
+      stage.addEventListener('keydown', stop, true);
+      if (!K.calm) run();
+      return { stop, run };
+    },
+  };
+  window.K = K;
+})();
+</script>

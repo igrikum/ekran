@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540" width="1200" height="540" class="g" role="img">
+<style>
+  .g{--bg:#ffffff;--card:#f6f8fa;--line:#d1d9e0;--ink:#1f2328;--mut:#59636e;--me:#dbe7ff;--skel:#d8dee4;--btn:#ffffff}
+  @media (prefers-color-scheme: dark){.g{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f6fc;--mut:#9198a1;--me:#1f3a6e;--skel:#2a313c;--btn:#21262d}}
+  text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif}
+  .t{fill:var(--ink)}.m{fill:var(--mut)}.w{fill:#fff}
+  .b{font-weight:700}
+</style>
+<defs>
+  <radialGradient id="gb" cx="34%" cy="26%" r="80%"><stop offset="0" stop-color="#a9c6ff"/><stop offset=".55" stop-color="#4f7cff"/><stop offset="1" stop-color="#3559d6"/></radialGradient>
+  <radialGradient id="go" cx="34%" cy="26%" r="80%"><stop offset="0" stop-color="#ffd9a0"/><stop offset=".55" stop-color="#f59e0b"/><stop offset="1" stop-color="#d97706"/></radialGradient>
+  <radialGradient id="gg" cx="34%" cy="26%" r="80%"><stop offset="0" stop-color="#b4f0c8"/><stop offset=".55" stop-color="#2fb564"/><stop offset="1" stop-color="#1f8f4c"/></radialGradient>
+  <filter id="sh" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#1b2a55" flood-opacity=".22"/></filter>
+</defs>
+<rect width="1200" height="540" fill="var(--bg)"/>
+<rect x="40" y="30" width="700" height="480" rx="22" fill="var(--btn)" stroke="var(--line)" filter="url(#sh)"/>
+<rect x="70" y="56" width="112" height="32" rx="16" fill="#2fb564" fill-opacity=".16"/><circle cx="90" cy="72" r="6" fill="#2fb564"/><text x="104" y="78" font-size="17" font-weight="700" fill="#1f8f4c">Готово</text>
+<text x="70" y="132" font-size="31" class="t b">Логотип крупнее.</text>
+<text x="70" y="164" font-size="20" class="t">Логотип стал на 40% больше на всех страницах.</text>
+<rect x="70" y="188" width="640" height="150" rx="16" fill="var(--card)" stroke="var(--line)"/>
+<g transform="translate(210 258) scale(1)"><circle r="20" fill="url(#gb)"/><path d="M-8 2l6 6 11-13" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></g><text x="210" y="322" text-anchor="middle" font-size="16" class="m">было</text>
+<path d="M330 262h110m-12-10 12 10-12 10" fill="none" stroke="var(--mut)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<g transform="translate(560 254) scale(1.9)"><circle r="20" fill="url(#gb)"/><path d="M-8 2l6 6 11-13" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></g><text x="560" y="322" text-anchor="middle" font-size="16" class="m">стало</text>
+<circle cx="82" cy="376" r="10" fill="#2fb564"/><path d="M77 376l4 4 7-8" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><text x="102" y="382" font-size="18" class="t">Проверено на главной странице</text><circle cx="82" cy="408" r="10" fill="#2fb564"/><path d="M77 408l4 4 7-8" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><text x="102" y="414" font-size="18" class="t">Проверено на телефоне</text>
+<rect x="70" y="446" width="150" height="42" rx="21" fill="#2fb564"/><text x="145" y="473" text-anchor="middle" font-size="18" class="w b">Принять</text>
+<rect x="234" y="446" width="150" height="42" rx="21" fill="var(--btn)" stroke="var(--line)"/><text x="309" y="473" text-anchor="middle" font-size="18" font-weight="700" class="t">Доделать</text>
+<path d="M742 118H800" stroke="var(--line)" stroke-width="2" stroke-dasharray="5 6"/>
+    <circle cx="826" cy="118" r="19" fill="#4f7cff"/><text x="826" y="125" text-anchor="middle" font-size="20" class="w b">1</text>
+    <text x="860" y="116" font-size="23" class="t b">Одна фраза</text><text x="860" y="144" font-size="18" class="m">Ответ, а не стена текста</text><path d="M742 262H800" stroke="var(--line)" stroke-width="2" stroke-dasharray="5 6"/>
+    <circle cx="826" cy="262" r="19" fill="#4f7cff"/><text x="826" y="269" text-anchor="middle" font-size="20" class="w b">2</text>
+    <text x="860" y="260" font-size="23" class="t b">Один рисунок</text><text x="860" y="288" font-size="18" class="m">Свой под каждую задачу</text><path d="M742 398H800" stroke="var(--line)" stroke-width="2" stroke-dasharray="5 6"/>
+    <circle cx="826" cy="398" r="19" fill="#4f7cff"/><text x="826" y="405" text-anchor="middle" font-size="20" class="w b">3</text>
+    <text x="860" y="396" font-size="23" class="t b">Что проверено</text><text x="860" y="424" font-size="18" class="m">И что не проверено</text><path d="M742 466H800" stroke="var(--line)" stroke-width="2" stroke-dasharray="5 6"/>
+    <circle cx="826" cy="466" r="19" fill="#4f7cff"/><text x="826" y="473" text-anchor="middle" font-size="20" class="w b">4</text>
+    <text x="860" y="464" font-size="23" class="t b">Решаешь ты</text><text x="860" y="492" font-size="18" class="m">Принять или вернуть</text>
+</svg>

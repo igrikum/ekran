@@ -1,0 +1,40 @@
+<style>
+.wid{width:220px}
+#w1{top:50px}#w2{top:166px}
+.stats{display:flex;gap:12px;margin-top:6px}
+.stats div{font-size:10px;color:var(--ink-3);font-weight:600}
+.stats b{display:block;font-size:22px;line-height:1.05;font-weight:740;letter-spacing:-.03em;color:var(--ink);font-variant-numeric:tabular-nums}
+.tlx{position:relative;margin-top:8px;display:grid;gap:7px;padding-left:16px}
+.tlx::before{content:"";position:absolute;left:4px;top:4px;bottom:4px;width:2px;border-radius:1px;background:var(--fill-2)}
+.tlx div{position:relative;display:flex;justify-content:space-between;font-size:11px;color:var(--ink)}
+.tlx div::before{content:"";position:absolute;left:-16px;top:3px;width:10px;height:10px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--ink-4);background:var(--card)}
+.tlx div.ok::before{background:var(--ok);box-shadow:none}
+.tlx div.now::before{background:var(--accent);box-shadow:0 0 0 3px color-mix(in oklab,var(--accent) 25%,transparent)}
+.tlx span{color:var(--ink-3);font-variant-numeric:tabular-nums}
+.st.was .stats,.st.was .tlx{display:none}
+.st.now .wid .wt{display:none}
+.st.was #w2{top:120px}
+#w2{transition:top .45s cubic-bezier(.32,.72,0,1)}
+.fld .b{--d:56px;font-size:9px;opacity:.9}
+</style>
+<div class="st" id="st">
+  <div class="fld" id="fld"></div>
+  <div class="wid gl hue" id="w1" style="--h:265"><div class="wh"><i></i><span id="a1"></span></div><div class="wt" id="a2"></div><div class="stats" id="sts"></div></div>
+  <div class="wid gl hue" id="w2" style="--h:160"><div class="wh"><i></i><span id="b1"></span></div><div class="wt" id="b2"></div><div class="tlx" id="tl"></div></div>
+</div>
+<script>
+K.go(() => {
+
+const st = K.$('#st'), L = K.L;
+K.$('#a1').textContent = L('Окно «Что нового»', '“What’s new” window');
+K.$('#a2').textContent = L('Сценки кодом вместо картинок.', 'Code scenes instead of pictures.');
+K.$('#b1').textContent = L('Выпуск версии', 'Version release');
+K.$('#b2').textContent = L('Идёт второй шаг из трёх.', 'Step two of three.');
+const S = [[22, L('пункта', 'items')], [7, L('версий', 'versions')], [0, L('картинок', 'images')]];
+const nums = S.map(([n, t]) => { const d = K.el('div', '', K.$('#sts'), `<b>0</b>${t}`); return [d.querySelector('b'), n]; });
+[[L('Набросок', 'Draft'), '20.11', 'ok'], [L('Сценки', 'Scenes'), '23.11', 'now'], [L('Выпуск', 'Release'), '25.11', '']].forEach(([t, d, c]) => K.el('div', c, K.$('#tl'), `${t}<span>${d}</span>`));
+[[0.62, 0.35, 200], [0.82, 0.5, 330], [0.7, 0.75, 20]].forEach(([x, y, h]) => K.bub(K.$('#fld'), { x: x * st.clientWidth, y: y * st.clientHeight, h, t: '' }));
+function count() { const t0 = performance.now(); const f = (t) => { const k = Math.min(1, (t - t0) / 700); nums.forEach(([b, n]) => (b.textContent = Math.round(n * K.ease(k)))); k < 1 && requestAnimationFrame(f); }; requestAnimationFrame(f); }
+K.seg(st, (v) => v === 'now' && count(), { start: 'now', auto: 3200 });
+});
+</script>

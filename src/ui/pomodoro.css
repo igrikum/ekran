@@ -1,0 +1,74 @@
+/* Помидор: значок в правой группе шапки, панель на его месте и заставка перерыва. Цвет помидора — красный, перерыва — зелёный; жёлтого нет. */
+:root { --tomato: oklch(0.63 0.19 28); --rest-green: oklch(0.66 0.14 160); }
+:root[data-theme='dark'] { --tomato: oklch(0.7 0.17 28); --rest-green: oklch(0.74 0.13 160); }
+
+.pomo { display: inline-flex; align-items: center; height: 36px; border-radius: 18px; }
+.tomato-body { fill: color-mix(in oklab, var(--tomato) calc(var(--p, 0) * 42%), transparent); transition: fill 1s linear; }
+.tomato-track { stroke: currentColor; stroke-width: 1.6; }
+.tomato.is-on .tomato-track { stroke: color-mix(in oklab, var(--tomato) 30%, transparent); }
+.tomato-ring { fill: none; stroke: var(--tomato); stroke-width: 1.8; stroke-linecap: butt; transition: stroke-dasharray 0.3s linear; }
+.tomato.is-rest .tomato-ring { stroke: var(--rest-green); }
+.tomato.is-rest .tomato-track { stroke: color-mix(in oklab, var(--rest-green) 30%, transparent); }
+.tomato.is-rest .tomato-body { fill: none; }
+.tomato.is-pause .tomato-ring { stroke-dasharray: none; opacity: 0.45; }
+.tomato-stem { stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Панель помидора (переделана 30.11): одна строка прямо в белой группе шапки — без вложенной серой капсулы.
+   Время с подписью · пуск · «сначала» | работа · отдых | звук · сколько сделано сегодня. Группа под неё становится шире. */
+.chrome-top > .tools.tools.is-pomo { width: auto; justify-self: end; justify-content: flex-start; padding: 0 8px 0 6px; }
+.pomo-field { display: flex; align-items: center; gap: 6px; height: 36px; white-space: nowrap; animation: wish-in 0.2s var(--ease, ease-out) both; }
+.pomo-clock { display: inline-flex; align-items: center; gap: 8px; padding: 0 6px 0 4px; color: var(--ink-2); }
+.pomo-read { display: flex; flex-direction: column; justify-content: center; line-height: 1.05; }
+.pomo-time { min-width: 48px; font-size: 16.5px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--ink); }
+.pomo-read small { font-size: 10px; font-weight: 600; color: var(--ink-3); }
+.pomo-clock.is-work .pomo-read small { color: var(--tomato); }
+.pomo-clock.is-rest .pomo-read small { color: var(--rest-green); }
+.pomo-go { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: linear-gradient(180deg, color-mix(in oklab, var(--tomato) 86%, white), var(--tomato)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 6px 14px -6px color-mix(in oklab, var(--tomato) 70%, transparent); transition: transform 0.3s var(--spring), filter 0.2s; }
+.pomo-go:hover { transform: scale(1.08); filter: brightness(1.05); }
+.pomo-go:active { transform: scale(0.94); }
+.pomo-go svg { fill: currentColor; }
+.pomo-ic { flex: none; width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; color: var(--ink-3); transition: background 0.18s, color 0.18s, transform 0.3s var(--spring); }
+.pomo-ic:not(:disabled):hover { color: var(--ink); background: color-mix(in oklab, var(--ink) 7%, transparent); }
+.pomo-ic:not(:disabled):active { transform: scale(0.92); }
+.pomo-ic:disabled { opacity: 0.3; cursor: default; }
+.pomo-ic.on { color: var(--ink-2); }
+.pomo-sep { flex: none; width: 1px; height: 20px; margin: 0 4px; background: var(--hairline); }
+/* «работа» и «отдых»: число и слово под ним; нажатие перебирает привычные значения, колесо и стрелки — по минуте */
+.pomo-num { flex: none; min-width: 40px; height: 32px; padding: 0 5px; border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05; cursor: pointer; transition: background 0.18s; }
+.pomo-num b { font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--ink); }
+.pomo-num small { font-size: 10px; font-weight: 600; color: var(--ink-3); }
+.pomo-num:hover, .pomo-num:focus-visible { outline: none; background: color-mix(in oklab, var(--ink) 7%, transparent); }
+.pomo-num:focus:not(:focus-visible) { outline: none; }
+.pomo-num:active b { transform: scale(0.94); }
+/* сколько помидоров сделано сегодня */
+.pomo-done { display: inline-flex; align-items: center; gap: 5px; padding: 0 4px 0 2px; font-variant-numeric: tabular-nums; }
+.pomo-done-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--tomato); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35); }
+.pomo-done b { font-size: 13px; font-weight: 650; color: var(--ink-2); }
+.pomo.is-open .tool { display: none; }
+/* значок после закрытия проявляется вместе с соседями — как у пожелания, без кадра «один помидор» */
+.pomo:not(.is-open) .tool { animation: wish-in 0.18s var(--ease, ease-out) both; }
+:root[data-motion='reduced'] .pomo .tool { animation: none; }
+
+/* заставка перерыва: экран размыт, по центру — дыхательный круг, круг отсчёта и «Пора отдохнуть» */
+.pomo-break { position: fixed; inset: 0; z-index: 95; display: grid; place-items: center; padding: 16px; opacity: 0; transition: opacity 0.6s ease, backdrop-filter 0.6s ease;
+  -webkit-backdrop-filter: blur(0px); backdrop-filter: blur(0px);
+  background: radial-gradient(70% 70% at 50% 45%, color-mix(in oklab, var(--rest-green) 20%, color-mix(in oklab, var(--bg-0) 70%, transparent)), color-mix(in oklab, var(--bg-0) 82%, transparent)); }
+.pomo-break.is-on { opacity: 1; -webkit-backdrop-filter: blur(14px) saturate(0.6); backdrop-filter: blur(14px) saturate(0.6); animation: pomo-in 0.6s ease both; }
+@keyframes pomo-in { from { opacity: 0; } }
+.pomo-card { text-align: center; max-width: 320px; color: var(--ink); }
+.pomo-breath { width: 46px; height: 46px; margin: 0 auto 12px; border-radius: 50%; background: color-mix(in oklab, var(--rest-green) 38%, transparent); animation: pomo-breath 8s ease-in-out infinite; }
+@keyframes pomo-breath { 0%, 100% { transform: scale(0.7); } 50% { transform: scale(1.25); } }
+.pomo-ring { position: relative; width: 132px; height: 132px; margin: 0 auto 16px; }
+.pomo-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.pomo-ring-track { fill: none; stroke: color-mix(in oklab, var(--ink) 10%, transparent); stroke-width: 6; }
+.pomo-ring-arc { fill: none; stroke: var(--rest-green); stroke-width: 6; stroke-linecap: round; transition: stroke-dashoffset 0.3s linear; }
+.pomo-ring span { position: absolute; inset: 0; display: grid; place-items: center; font: 300 32px/1 var(--font); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.pomo-card h3 { margin: 0 0 6px; font-size: 21px; font-weight: 740; letter-spacing: -0.02em; }
+.pomo-card p { margin: 0 0 16px; font-size: 14px; line-height: 1.45; color: var(--ink-2); text-wrap: balance; }
+.pomo-snooze { height: 36px; padding: 0 16px; border-radius: 18px; font-size: 13.5px; font-weight: 650; color: var(--ink); background: color-mix(in oklab, var(--ink) 8%, transparent); transition: background 0.15s; }
+.pomo-snooze:not(:disabled):hover { background: color-mix(in oklab, var(--ink) 13%, transparent); }
+.pomo-snooze:disabled { opacity: 0.45; cursor: default; }
+:root[data-motion='reduced'] .pomo-break, :root[data-motion='reduced'] .pomo-field { transition: none; animation: none; }
+:root[data-motion='reduced'] .pomo-breath, :root[data-motion='reduced'] .tomato-body, :root[data-motion='reduced'] .tomato-ring, :root[data-motion='reduced'] .pomo-ring-arc { animation: none; transition: none; }
+:root[data-transparency='reduced'] .pomo-break { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--bg-0); }
+

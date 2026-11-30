@@ -1,0 +1,1856 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import type { Block, Bubble, Comment, Report, Role, Status } from '../types';
+import { BubbleActions } from '../ui/BubbleActions';
+import { actions, get, reducedMotion, set, useStore, useT } from '../store';
+import { blockersOf, byTopic, chainOf, claudeTurn, fmtTime, fmtWhen, groupOf, isImageName, media, neighborsOf, newSwipe, pinchOnEnd, queueOf, questionsOf, remindWhen, stepsOf, swipeFeed, turnLineOf, upload } from '../lib';
+
+/** Холст, которым поле ввода меряет ширину текста: один на всю страницу. */
+const measure: { canvas?: HTMLCanvasElement } = {};
+
+/** Куда уйдёт то, что пользователь пишет в единственном поле справа: к части отчёта или ответом на вопрос. */
+type Target = { blockId?: string; answerTo?: string; label: string } | null;
+import { Icon } from '../ui/Icon';
+import { MicButton } from '../ui/MicButton';
+import { Persona } from '../ui/Persona';
+import { Boundary } from '../ui/Boundary';
+import { StatusGlyph, StatusPill, STATUS_META } from '../ui/status';
+import { BlockView, Inline, liveItem, liveNote } from './blocks';
+import { ROLE_LABEL, droppedIn, feedOf, marksOfRound, marksSince, moreCount, moreTitle, roleOf, roundAdded, roundsOf, zonesOf, type Mark, type Round } from './arch';
+import '../views/morning.css';
+import '../views/pics.css';
+import './report.css';
+import { useDraft } from '../draft';
+
+const FORM_LABEL: Record<Report['form'], [string, string]> = {
+  visual: ['Показываю', 'Visual'],
+  process: ['Как шло', 'Process'],
+  choice: ['Выбор', 'Choice'],
+  research: ['Ресёрч', 'Research'],
+  fix: ['Было → стало', 'Fix'],
+  numbers: ['В цифрах', 'Numbers'],
+  answer: ['Ответ', 'Answer'],
+  summary: ['Итог', 'Summary'],
+};
+
+/** Жест листания один на все отчёты: после перехода к соседу хвост того же взмаха не должен листнуть ещё раз. */
+const sheetSwipe = newSwipe();
+
+export function ReportSheet() {
+  const id = useStore((s) => s.open);
+  const graph = useStore((s) => s.data.graph);
+  const nav = useStore((s) => s.nav);
+  const bubble = graph?.bubbles.find((b) => b.id === id) ?? null;
+  return (
+    <>
+      <AnimatePresence custom={nav}>
+        {bubble && (
+          <Boundary key={bubble.id} resetKey={graph?.updatedAt} fallback={() => <SheetCrash title={bubble.title} />}>
+            <Sheet bubble={bubble} />
+          </Boundary>
+        )}
+      </AnimatePresence>
+      {bubble && <Pager id={bubble.id} />}
+    </>
+  );
+}
+
+/** Отчёт не открылся из-за ошибки в его данных: говорим это прямо, остальной экран работает. */
+function SheetCrash({ title }: { title: string }) {
+  const t = useT();
+  return (
+    <>
+      <div className="sheet-scrim" onClick={() => actions.close()} />
+      <div className="sheet-wrap">
+        <article className="sheet sheet-crash" role="alert">
+          <h2>{title}</h2>
+          <p>{t('Этот отчёт не открывается: в его данных ошибка. Остальной экран работает.', 'This report cannot open: its data are damaged. The rest of the screen works.')}</p>
+          <p className="crash-note">{t('Скажи Claude: «проверь экран» — он найдёт и починит запись.', 'Tell Claude: “check the screen” — he will find and fix the record.')}</p>
+          <button className="btn" onClick={() => actions.close()}>
+            {t('Закрыть', 'Close')}
+          </button>
+        </article>
+      </div>
+    </>
+  );
+}
+
+/**
+ * Ряд точек под отчётом: где ты среди соседних пузырей. Точка — пузырь, цвет — его статус, длинная — открытый.
+ * Стрелки по краям ряда и сами точки нажимаются. Ряд живёт отдельно от отчёта, поэтому при перелистывании
+ * он не пересоздаётся, а длинная точка переезжает на соседнее место.
+ */
+function Pager({ id }: { id: string }) {
+  const t = useT();
+  const graph = useStore((s) => s.data.graph);
+  const reports = useStore((s) => s.data.reports);
+  const comments = useStore((s) => s.data.comments);
+  const order = useMemo(() => (graph ? neighborsOf(graph, reports, comments, id) : []), [graph, reports, comments, id]);
+  const at = order.indexOf(id);
+  if (!graph || at < 0 || order.length < 2) return null;
+  // на виду не больше семи точек: открытая и по три соседа. Крайняя мельче, если за ней есть ещё.
+  const R = 3;
+  const to = Math.min(order.length, Math.max(0, at - R) + 2 * R + 1);
+  const from = Math.max(0, to - (2 * R + 1));
+  return (
+    <div className="pager" role="navigation" aria-label={t('Соседние пузыри', 'Neighbouring bubbles')}>
+      <button className="pager-arrow" disabled={at === 0} onClick={() => actions.step(-1)} title={t('Предыдущий  ←', 'Previous  ←')} aria-label={t('К предыдущему пузырю', 'Previous bubble')}>
+        <Icon name="left" size={13} stroke={2.4} />
+      </button>
+      <div className="pager-dots">
+        {order.slice(from, to).map((bid, k) => {
+          const b = graph.bubbles.find((x) => x.id === bid);
+          const i = from + k;
+          const more = (k === 0 && from > 0) || (i === to - 1 && to < order.length);
+          return (
+            <motion.button
+              layout
+              key={bid}
+              transition={{ type: 'spring', stiffness: 520, damping: 34 }}
+              className={`pager-dot${i === at ? ' on' : ''}${more ? ' more' : ''}`}
+              style={{ ['--sc' as string]: b ? STATUS_META[b.status].color : 'var(--ink-4)' }}
+              title={b?.title}
+              aria-label={b?.title}
+              aria-current={i === at}
+              onClick={() => actions.step(i > at ? 1 : -1, bid)}
+            />
+          );
+        })}
+      </div>
+      <button className="pager-arrow" disabled={at === order.length - 1} onClick={() => actions.step(1)} title={t('Следующий  →', 'Next  →')} aria-label={t('К следующему пузырю', 'Next bubble')}>
+        <Icon name="right" size={13} stroke={2.4} />
+      </button>
+      <span className="pager-count">
+        {at + 1} / {order.length}
+      </span>
+    </div>
+  );
+}
+
+function Sheet({ bubble }: { bubble: Bubble }) {
+  const t = useT();
+  const lang = useStore((s) => s.settings.lang);
+  const graph = useStore((s) => s.data.graph)!;
+  const report = useStore((s) => s.data.reports[bubble.id]);
+  const comments = useStore((s) => s.data.comments);
+  const messages = useStore((s) => s.data.messages);
+  const origin = useStore((s) => s.origin);
+  const reduced = useStore(reducedMotion);
+  const shot = useStore((s) => s.shot);
+  // слева вверху — группа пузыря: тема проекта, а пока тем нет — вид работы
+  const cat = groupOf(graph, bubble);
+  const kind = byTopic(graph) ? graph.categories.find((c) => c.id === bubble.category) : undefined;
+  const chain = useMemo(() => chainOf(graph, bubble.id), [graph, bubble.id]);
+  const blocks = useMemo(() => report?.blocks ?? [], [report]);
+  const mine = comments.filter((c) => c.bubbleId === bubble.id);
+  const z = useMemo(() => zonesOf(report), [report]);
+  const rounds = useMemo(() => roundsOf(bubble, report, comments, messages), [bubble, report, comments, messages]);
+  // Лента: итог сверху, под ним карточки по заходам. Включается сама, когда в отчёт дописывали хотя бы раз.
+  const feed = useMemo(() => feedOf(report, rounds, z), [report, rounds, z]);
+  const [target, setTarget] = useState<Target>(null);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  // Esc при открытом меню закрывает меню, а не весь отчёт
+  useEffect(() => {
+    if (!statusOpen && !moreOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setStatusOpen(false);
+      setMoreOpen(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [statusOpen, moreOpen]);
+  const scroller = useRef<HTMLDivElement>(null);
+  // Пузырь помнит, что в нём раскрыто (remember-open): свёрнутые части, карточки заходов, проверки — у каждого пузыря своё,
+  // переживает закрытие и перезагрузку. Ключ части — её номер блока или захода и подпись без чисел (числа меняются).
+  useEffect(() => {
+    const root = scroller.current;
+    if (!root) return;
+    const store = `ekran:open:${bubble.id}`;
+    let saved: Record<string, boolean> = {};
+    try {
+      saved = JSON.parse(localStorage.getItem(store) ?? '{}');
+    } catch {
+      saved = {};
+    }
+    const idOf = (d: HTMLDetailsElement) =>
+      `${d.dataset.round ?? d.dataset.block ?? ''}|${(d.querySelector(':scope > summary')?.textContent ?? '').replace(/\d+/g, '').trim().slice(0, 48)}`;
+    const restore = () => root.querySelectorAll('details').forEach((d) => {
+      const k = idOf(d);
+      if (k in saved && d.open !== saved[k]) d.open = saved[k];
+    });
+    restore();
+    const t = window.setTimeout(restore, 60);
+    const onToggle = (e: Event) => {
+      const d = e.target as HTMLElement;
+      if (d.tagName !== 'DETAILS' || !e.isTrusted) return;
+      saved[idOf(d as HTMLDetailsElement)] = (d as HTMLDetailsElement).open;
+      try {
+        localStorage.setItem(store, JSON.stringify(saved));
+      } catch {
+        /* память браузера переполнена — не страшно */
+      }
+    };
+    root.addEventListener('toggle', onToggle, true);
+    return () => {
+      window.clearTimeout(t);
+      root.removeEventListener('toggle', onToggle, true);
+    };
+  }, [bubble.id, report]);
+  const inMessage = messages.find((m) => m.fragments.some((f) => f.bubble === bubble.id));
+  const links = graph.links
+    .filter((l) => l.from === bubble.id || l.to === bubble.id)
+    .map((l) => ({ kind: l.kind, out: l.from === bubble.id, from: l.from, to: l.to, guess: l.guess, disputed: l.disputed, other: graph.bubbles.find((b) => b.id === (l.from === bubble.id ? l.to : l.from)) }))
+    .filter((l) => l.other) as { kind: string; out: boolean; from: string; to: string; guess?: boolean | string; disputed?: boolean; other: Bubble }[];
+  // связи, которых нет в цепочке «с чего началось»: в цепочке стоят прямой предок и прямые продолжения
+  const inChain = new Set([chain.up[chain.up.length - 1]?.id, ...chain.next.map((o) => o.id)]);
+  // соседние шаги цели уже стоят в переходе по шагам — второй раз в «Связано» их не показываем
+  const steps = bubble.goal ? stepsOf(graph.bubbles, bubble.goal) : [];
+  const at = steps.findIndex((x) => x.id === bubble.id);
+  const nearSteps = new Set(at < 0 ? [] : [steps[at - 1]?.id, steps[at + 1]?.id]);
+  const rest = links.filter((l) => !(l.kind === 'continues' && inChain.has(l.other.id)) && !(l.kind === 'depends' && nearSteps.has(l.other.id)));
+  const linkChip = (o: Bubble, label?: string, guess = false) => (
+    <button
+      key={o.id + (label ?? '')}
+      className={`linkchip hue${guess ? ' guess' : ''}`}
+      style={{ ['--h' as string]: groupOf(graph, o)?.hue ?? 265 }}
+      onClick={() => {
+        if (!!o.archived !== !!bubble.archived) {
+          actions.close();
+          actions.flipTo(o.archived ? 'back' : 'front');
+          window.setTimeout(() => actions.openBubble(o.id), 1000);
+        } else {
+          actions.fly('bubble', o.id);
+          actions.openBubble(o.id);
+        }
+      }}
+    >
+      {label && <em>{label}</em>}
+      <span className="dot" />
+      {o.title}
+      <StatusGlyph status={o.status} size={13} />
+      {guess && <i className="linkchip-q">?</i>}
+    </button>
+  );
+
+  const reports = useStore((s) => s.data.reports);
+  const since = useStore((s) => s.since);
+  const wide = useWide();
+  const onGraph = useStore((s) => s.view === 'graph');
+  // Что пользователь уже видел в этом пузыре: от этого момента считается «новое». Берём один раз при открытии,
+  // а сам факт открытия сразу записываем — синяя точка на графе гаснет.
+  const [seenBefore] = useState(() => {
+    const seen = get().seen[bubble.id];
+    return seen ? +new Date(seen) : Math.max(since ? +new Date(since) : 0, get().acks[bubble.id] ? +new Date(get().acks[bubble.id]) : 0);
+  });
+  useEffect(() => {
+    void actions.ack(bubble.id);
+  }, [bubble.id]);
+  const turn = useMemo(() => claudeTurn(graph, reports, comments).has(bubble.id), [graph, reports, comments, bubble.id]);
+  // что задача трогала (решение 233): файлы, которые Claude писал и правил, пока работал над ней
+  const touched = useStore((s) => (s.settings.showTouched ? s.data.touched?.[bubble.id] : undefined));
+  const openQs = useMemo(() => {
+    const answered = new Set(mine.filter((c) => c.author === 'user' && c.answerTo).map((c) => c.answerTo));
+    return questionsOf(report).filter((q) => !answered.has(q.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [report, comments]);
+  // Одна строка наверху отчёта: чей ход и что именно нужно. Чаще всего пользователь спрашивал именно это:
+  // «Что мне здесь делать? Что от меня ждётся? Или ты сейчас сам над этим работаешь?»
+  const nowLine = useStore((s) => s.data.now);
+  const turnLine = useMemo(() => turnLineOf(graph, bubble, { turn, lang, now: nowLine, openQs: openQs.length }), [bubble, graph, turn, openQs.length, nowLine, lang]);
+  // главная фраза уже начинается с названия пузыря — второй раз его не ставим
+  const leadHasTitle = (report?.tldr ?? bubble.summary).trim().toLowerCase().startsWith(bubble.title.trim().toLowerCase().replace(/[.!?:…]+$/, ''));
+  const toBlock = (id: string) => {
+    const el = scroller.current?.querySelector(`[data-block="${CSS.escape(id)}"]`);
+    // часть может лежать в свёрнутой строке внутри свёрнутой карточки захода — раскрываем всё по пути
+    for (let fold = el?.closest('details') ?? null; fold; fold = fold.parentElement?.closest('details') ?? null) if (!fold.open) fold.open = true;
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+  // Пришли из «Всех картинок»: подвести отчёт к той самой картинке и коротко обвести её. Сначала ждём, пока лист раскроется;
+  // картинки выше по отчёту грузятся лениво и сдвигают страницу — поэтому через полсекунды подводим ещё раз, уже без движения.
+  const seek = useStore((s) => s.seek);
+  useEffect(() => {
+    if (!seek || seek.id !== bubble.id) return;
+    const find = () => {
+      const root = scroller.current;
+      if (!root) return null;
+      const url = media(seek.src);
+      const same = (v: string | null) => !!v && (v === url || v.split('#')[0] === url);
+      // файл из разговора пузыря: его плашка в разговоре (сбоку или под отчётом)
+      if (seek.talk) return ([...(sheetRef.current ?? root).querySelectorAll<HTMLElement>('.sheet-talk a.talk-file')].find((a) => same(a.getAttribute('href'))) ?? null) as HTMLElement | null;
+      const part = root.querySelector(`[data-block="${CSS.escape(seek.block)}"]`);
+      const hit = [...(part ?? root).querySelectorAll('img, video')].find((m) => same(m.getAttribute('src')) || same(m.getAttribute('poster')));
+      return (hit?.closest('figure') ?? hit ?? part) as HTMLElement | null;
+    };
+    const go = (smooth: boolean) => {
+      const el = find();
+      if (!el) return;
+      for (let fold = el.closest('details'); fold; fold = fold.parentElement?.closest('details') ?? null) if (!fold.open) fold.open = true;
+      el.scrollIntoView({ behavior: smooth && !reduced ? 'smooth' : 'auto', block: 'center' });
+      return el;
+    };
+    // поздние шаги не отменяются, когда seek обнуляется: они безвредны и после закрытия отчёта
+    const id = window.setTimeout(() => {
+      const el = go(true);
+      set({ seek: null });
+      if (!el) return;
+      el.classList.add('is-sought');
+      window.setTimeout(() => go(false), 650);
+      window.setTimeout(() => el.classList.remove('is-sought'), 2400);
+    }, reduced ? 80 : 420);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seek, bubble.id]);
+  // Слои отчёта. Старое стоит на месте и не меняется; новое встаёт рядом и подсвечено.
+  // Подсветка — либо «с твоего прошлого захода» (сама, при открытии), либо один заход, выбранный справа.
+  const [focus, setFocus] = useState<number | null>(null);
+  const [calm, setCalm] = useState(false);
+  const focusAt = focus != null ? rounds.findIndex((r) => r.n === focus) : -1;
+  const focusRound = focusAt >= 0 ? rounds[focusAt] : undefined;
+  // В ленте меток «новое» на частях нет: новое лежит в своей карточке, и этого достаточно.
+  const marks = useMemo(() => (feed ? new Map<string, Mark>() : focusRound ? marksOfRound(report, focusRound) : calm ? new Map<string, Mark>() : marksSince(report, seenBefore)), [feed, focusRound, report, calm, seenBefore]);
+  const checksId = z.unverified[0]?.blockId ?? z.verified[0]?.blockId;
+  // части в том порядке, в каком они стоят на экране
+  const flow = useMemo(() => {
+    const withKids = (b: Block) => [b.id, ...(z.kids.get(b.id) ?? []).map((k) => k.id)];
+    return [...z.answers.map((a) => a.block.id), ...z.middle.flatMap((g) => g.blocks.flatMap(withKids)), ...(checksId ? [checksId] : []), ...z.more.flatMap(withKids)];
+  }, [z, checksId]);
+  const markIds = flow.filter((x) => marks.has(x));
+  const layers = markIds.length > 0;
+  // новое всё — метить каждую часть незачем: говорим об этом одной строкой
+  const allMarked = layers && flow.length > 1 && markIds.length >= flow.length;
+  const gone = focusRound ? droppedIn(report, focusAt > 0 ? +new Date(rounds[focusAt - 1].logAt ?? rounds[focusAt - 1].at) : 0, +new Date(focusRound.logAt ?? focusRound.at)) : calm || !seenBefore ? [] : droppedIn(report, seenBefore);
+  const rewriteWhy = focusRound ? focusRound.rewrite : calm ? undefined : rounds.filter((r) => r.rewrite && +new Date(r.logAt ?? r.at) > seenBefore && seenBefore > 0).at(-1)?.rewrite;
+  const [jumpAt, setJumpAt] = useState(-1);
+  const jump = () => {
+    if (!markIds.length) return;
+    const i = (jumpAt + 1) % markIds.length;
+    setJumpAt(i);
+    toBlock(markIds[i]);
+  };
+  const pickRound = (n: number | null) => {
+    if (feed) {
+      // в ленте заход — это карточка: раскрываем её и подводим к ней
+      const card = n == null ? null : (scroller.current?.querySelector(`[data-round="${n}"]`) as HTMLDetailsElement | null);
+      if (card) {
+        card.open = true;
+        card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      return;
+    }
+    setFocus(n);
+    setJumpAt(-1);
+  };
+  // Соседи: к ним можно перейти, не закрывая отчёт — смахнуть двумя пальцами, нажать ← → или точку в ряду под отчётом.
+  const nav = useStore((s) => s.nav);
+  const sheetRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const root = sheetRef.current;
+    if (!root) return;
+    // Части отчёта, у которых свои жесты: доска сравнения и шторка (щипок приближает, палец двигает картинку),
+    // всё раскрытое «на всё окно» (доска, видео). Над ними отчёт жестов не слушает — иначе один жест делал бы два дела.
+    const owns = (t: EventTarget | null) => !!(t as HTMLElement | null)?.closest?.('.b-cmp, [data-full]');
+    const onWheel = (e: WheelEvent) => {
+      if (owns(e.target)) return;
+      // щипок: свёл пальцы и отпустил — отчёт закрылся. Пока пальцы на тачпаде, отчёт не шевелится.
+      if (e.ctrlKey) {
+        e.preventDefault();
+        pinchOnEnd(e.deltaY, () => actions.close());
+        return;
+      }
+      const ax = Math.abs(e.deltaX);
+      if (ax < 0.5 || ax < Math.abs(e.deltaY) * 1.4) return;
+      // под пальцами то, что само листается вбок (лента картинок, широкая таблица) — не мешаем
+      for (let el = e.target as HTMLElement | null; el && el !== root; el = el.parentElement) {
+        if (el.scrollWidth > el.clientWidth + 4 && /(auto|scroll)/.test(getComputedStyle(el).overflowX)) return;
+      }
+      e.preventDefault();
+      // один жест — одна карточка: состояние жеста общее для всех отчётов и переживает переход к соседу
+      const dir = swipeFeed(sheetSwipe, e.deltaX, performance.now());
+      if (dir) actions.step(dir);
+    };
+    root.addEventListener('wheel', onWheel, { passive: false });
+    return () => root.removeEventListener('wheel', onWheel);
+  }, [bubble.id]);
+
+  const accept = () => {
+    void actions.archive(bubble.id).then(() => actions.close());
+  };
+  const talk = <Talk bubble={bubble} report={report} comments={mine} rounds={rounds} turn={turn} seenBefore={seenBefore} toBlock={toBlock} focus={focus} onFocus={pickRound} inline={!wide} target={target} setTarget={setTarget} accept={accept} caveat={z.unverified[0]} caveats={z.unverified.length} tryIt={z.tryIt} />;
+  // Последние слова пользователя по задаче: отчёт отвечает на них, а не на первую просьбу.
+  const lastSaid = rounds.length > 1 ? rounds[rounds.length - 1].said.at(-1)?.text : undefined;
+  const saidText = (lastSaid ?? bubble.quote ?? rounds[0]?.said[0]?.text ?? '').replace(/\s+/g, ' ').trim();
+  const topFresh = seenBefore > 0 && !!report && +new Date(report.updatedAt) > seenBefore;
+  const markOf = (bid: string) => (allMarked ? undefined : marks.get(bid));
+  const shell = (b: Block, i: number, bare = false) => (
+    <BlockShell
+      key={b.id}
+      block={bare ? ({ ...b, title: undefined } as Block) : b}
+      index={i}
+      bubbleId={bubble.id}
+      comments={mine}
+      mark={markOf(b.id)}
+      dim={layers && !allMarked && !marks.has(b.id)}
+      layers={layers && !allMarked}
+      kids={z.kids.get(b.id) ?? []}
+      markOf={markOf}
+      roundOf={(bid) => roundAdded(rounds, bid)}
+      onRound={pickRound}
+      onComment={() => setTarget({ blockId: b.id, label: b.title ?? ROLE_LABEL[roleOf(b)][lang === 'ru' ? 0 : 1] })}
+    />
+  );
+  const nNew = markIds.filter((x) => marks.get(x) === 'new').length;
+  const nCh = markIds.length - nNew;
+  const parts = (n: number) => (lang === 'ru' ? `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'часть' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'части' : 'частей'}` : `${n} part${n === 1 ? '' : 's'}`);
+  const layerText = allMarked
+    ? t('отчёт написан заново', 'the report was rewritten')
+    : [nNew ? `${t('дописал', 'added')} ${parts(nNew)}` : '', nCh ? `${t('поправил', 'edited')} ${parts(nCh)}` : '', gone.length ? `${t('убрал', 'removed')} ${parts(gone.length)}` : ''].filter(Boolean).join(', ') || t('части отчёта не менялись', 'no parts changed');
+
+  const prevId = useStore((s) => s.trail[s.trail.length - 1]);
+  // шаг цели (решение 277): «назад» ведёт в его цель всегда — даже если шаг открыли прямо с графа
+  const goalOfStep = bubble.goal ? graph.bubbles.find((b) => b.id === bubble.goal) : null;
+  const prev = prevId ? graph.bubbles.find((b) => b.id === prevId) : goalOfStep;
+  const dx = origin ? origin.x - window.innerWidth / 2 : 0;
+  const dy = origin ? origin.y - window.innerHeight / 2 : 40;
+  // листнули от соседа — отчёт выезжает сбоку; открыли с графа — вырастает из своего пузыря
+  const from = reduced ? { opacity: 0 } : nav ? { opacity: 0, x: nav * 110, scale: 0.985 } : { opacity: 0, scale: origin ? 0.16 : 0.94, x: dx, y: dy, borderRadius: origin ? 200 : 30 };
+
+  return (
+    <>
+      <motion.div className="sheet-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: shot ? 0 : 0.3 }} onClick={() => actions.close()} />
+      <div className="sheet-wrap">
+        <motion.article
+          className={`sheet hue${wide ? ' has-talk' : ''}`}
+          style={{ ['--h' as string]: cat?.hue ?? 265 }}
+          initial={shot ? false : from}
+          animate={{ opacity: 1, scale: 1, x: 0, y: 0, borderRadius: 30 }}
+          ref={sheetRef}
+          // Уходит по-разному: листнули к соседу — уезжает вбок; закрыли — на графе сворачивается в свой пузырь.
+          variants={{
+            exit: (dir: number) =>
+              reduced
+                ? { opacity: 0 }
+                : dir
+                  ? { opacity: 0, x: dir * -110, scale: 0.985, transition: { duration: 0.2, ease: [0.4, 0, 1, 1] } }
+                  : onGraph
+                    ? { opacity: 0, scale: 0.1, x: 0, y: 0, borderRadius: 220, transition: { duration: 0.36, ease: [0.4, 0, 0.2, 1], opacity: { duration: 0.22, delay: 0.14 } } }
+                    : { opacity: 0, scale: 0.9, y: 24, transition: { duration: 0.18, ease: [0.4, 0, 1, 1] } },
+          }}
+          exit="exit"
+          transition={{ type: 'spring', stiffness: 260, damping: 28, mass: 0.9 }}
+          role="dialog"
+          aria-label={bubble.title}
+        >
+          <header className="sheet-bar">
+            {prev && (
+              <button className="sheet-back" onClick={() => (prevId ? actions.back() : actions.openBubble(prev.id))} title={prevId ? t('Назад  ⌫', 'Back  ⌫') : t('В цель', 'To the goal')}>
+                <Icon name="left" size={15} stroke={2.2} />
+                <span>{prev.title}</span>
+              </button>
+            )}
+            <span className={`sheet-cat${prev ? ' with-back' : ''}`}>
+              <span className="dot" />
+              {(lang === 'en' ? cat?.titleEn : cat?.title) ?? cat?.title ?? bubble.category}
+              {!kind && bubble.sub && <em>— {bubble.sub}</em>}
+            </span>
+            <span className="sheet-bar-space" />
+            <div className="pop-anchor">
+              <button className={`tool${moreOpen ? ' on' : ''}`} onClick={() => setMoreOpen((o) => !o)} title={t('Действия', 'Actions')}>
+                <Icon name="dots" stroke={2.6} />
+              </button>
+              <AnimatePresence>
+                {moreOpen && (
+                  <Pop onClose={() => setMoreOpen(false)}>
+                    <button onClick={() => void actions.pin(bubble.id, !bubble.pinned)}>
+                      <Icon name="pin" size={16} />
+                      {bubble.pinned ? (bubble.archived ? t('Открепить', 'Unpin') : t('Открепить: вернуть на граф', 'Unpin: back to the graph')) : t('Закрепить слева', 'Pin to the side')}
+                    </button>
+                    <button onClick={() => void actions.focus(graph.focus?.id === bubble.id ? null : bubble.id)}>
+                      <Icon name="target" size={16} />
+                      {graph.focus?.id === bubble.id ? t('Снять фокус дня', 'Clear focus') : t('Сделать фокусом дня', 'Make focus of the day')}
+                    </button>
+                    <button
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(`${location.origin}/#/${bubble.archived ? 'back/' : ''}b/${bubble.id}`);
+                      }}
+                    >
+                      <Icon name="link" size={16} />
+                      {t('Скопировать ссылку', 'Copy link')}
+                    </button>
+                    {bubble.archived && (
+                      <>
+                        <hr />
+                        <button
+                          onClick={() => {
+                            void actions.restore(bubble.id).then(() => actions.close());
+                          }}
+                        >
+                          <Icon name="restore" size={16} />
+                          {t('Вернуть с Изнанки', 'Bring back from the Underside')}
+                        </button>
+                      </>
+                    )}
+                  </Pop>
+                )}
+              </AnimatePresence>
+            </div>
+            <button className="tool sheet-close" onClick={() => actions.close()} title={t('Закрыть  Esc', 'Close  Esc')}>
+              <Icon name="close" />
+            </button>
+          </header>
+
+          <div className="sheet-cols">
+          <div className="sheet-scroll scroll" ref={scroller}>
+            <div className="sheet-body">
+              <div className="sheet-head">
+                <div className="sheet-meta">
+                  <div className="pop-anchor">
+                    <button className="status-btn" onClick={() => setStatusOpen((o) => !o)} title={t('Что можно сделать с задачей', 'What you can do with the task')}>
+                      {turn ? (
+                        <span className="status-pill" style={{ ['--sc' as string]: 'var(--work)' }}>
+                          <StatusGlyph status="new" size={14} />
+                          {t('Ход за Claude', "Claude's move")}
+                        </span>
+                      ) : (
+                        <StatusPill status={bubble.status} lang={lang} />
+                      )}
+                      <Icon name="down" size={12} stroke={2.2} />
+                    </button>
+                    <AnimatePresence>
+                      {statusOpen && (
+                        <Pop onClose={() => setStatusOpen(false)} align="left">
+                          {/* статус — отчёт Claude о работе, не кнопка (решение 260); здесь — что можно сделать с задачей */}
+                          <p className="status-explain">{STATUS_HINT[bubble.status][lang]}</p>
+                          <BubbleActions bubble={bubble} onDone={() => setStatusOpen(false)} where="отчёта" />
+                        </Pop>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                  {turnLine && (
+                    <span className={`turn-line is-${turnLine.who}`} title={turnLine.text}>
+                      {turnLine.text}
+                    </span>
+                  )}
+                  {/* отложенная до срока: её нет на графе, поэтому здесь видно, когда она вернётся, и её можно вернуть сразу (ловушка 26.11: «не могу его обратно достать») */}
+                  {bubble.remind && (
+                    <span className="sheet-remind">
+                      <button
+                        className="sheet-remind-when"
+                        onClick={(e) => {
+                          const r = e.currentTarget.getBoundingClientRect();
+                          set({ remindAt: { id: bubble.id, x: r.left, y: r.bottom + 6 } });
+                        }}
+                        title={t('Поменять время', 'Change the time')}
+                      >
+                        <Icon name="clock" size={13} stroke={2} />
+                        {bubble.remind.who === 'claude' ? t('Claude вернётся', 'Claude returns') : t('Напомню', 'Reminder')} {remindWhen(bubble.remind.at, lang)}
+                      </button>
+                      <button className="sheet-remind-off" onClick={() => void actions.remind(bubble.id, null)} title={t('Убрать напоминание: задача сразу вернётся на граф', 'Remove the reminder: the task returns to the graph now')} aria-label={t('Убрать напоминание', 'Remove the reminder')}>
+                        <Icon name="close" size={11} stroke={2.4} />
+                      </button>
+                    </span>
+                  )}
+                  {bubble.demo && <span className="sheet-form demo">{t('демо-данные', 'demo data')}</span>}
+                  {bubble.lesson && <span className="sheet-form lesson">{lang === 'ru' ? `урок ${bubble.lesson} из 3` : `lesson ${bubble.lesson} of 3`}</span>}
+                  {bubble.archived && <span className="sheet-form">{t('на Изнанке', 'on the Underside')}</span>}
+                  <span className="sheet-when">{fmtWhen(report?.updatedAt ?? bubble.updatedAt, lang)}</span>
+                </div>
+                {bubble.archived?.reason && (
+                  <p className="sheet-archived selectable">
+                    <Icon name="archive" size={15} />
+                    {bubble.archived.reason}
+                  </p>
+                )}
+              </div>
+
+              {/* Отчёт без ярлыков сбоку: одна фраза-ответ, под ней то, что нужно показать. Остальное свёрнуто. */}
+              <p className="lead selectable">
+                {/* Одно название, а не два: короткое имя пузыря — начало главной фразы, дальше она его продолжает. */}
+                {!leadHasTitle && <b className="lead-title">{/[.!?:…]$/.test(bubble.title.trim()) ? bubble.title.trim() : `${bubble.title.trim()}.`} </b>}
+                <Inline text={report?.tldr ?? bubble.summary} />
+              </p>
+
+              {/* Цель с шагами (решение 255): шаги видны прямо в цели — какой готов, какой в работе, какой ждёт тебя */}
+              <GoalSteps id={bubble.id} />
+
+              {/* Строка «что от тебя нужно» есть, только когда и правда что-то нужно или задача стоит в очереди. */}
+              {!bubble.archived && (turn || bubble.status === 'waiting' || bubble.status === 'blocked' || bubble.status === 'new') && !(wide && openQs.length > 0) && <TurnStrip bubble={bubble} turn={turn} openQs={openQs} />}
+              {!wide && talk}
+
+              {/* Ответ на вопрос пользователя стоит сразу под главной фразой, вместе с вопросом. Свежий — на виду, прежние — в строке ниже. */}
+              {!feed && z.answers.length > 0 && (
+                <div className="answers">
+                  {z.answers.slice(0, 1).map((a) => (
+                    <AnswerCard key={a.block.id} a={a} mark={markOf(a.block.id)} bubbleId={bubble.id} comments={mine} lang={lang} />
+                  ))}
+                  {z.answers.length > 1 && (
+                    <details className="answers-more">
+                      <summary>
+                        {t('Ещё ответы', 'Earlier answers')} <em>{z.answers.length - 1}</em>
+                      </summary>
+                      {z.answers.slice(1).map((a) => (
+                        <AnswerCard key={a.block.id} a={a} mark={markOf(a.block.id)} bubbleId={bubble.id} comments={mine} lang={lang} />
+                      ))}
+                    </details>
+                  )}
+                </div>
+              )}
+
+              {!report && (
+                <div className="sheet-empty">
+                  <Persona mood={bubble.status === 'working' ? 'working' : bubble.status === 'new' ? 'thinking' : 'idle'} size={52} still={shot} />
+                  <p>
+                    {bubble.status === 'new'
+                      ? t('К этому пузырю я ещё не приступал. Отчёт появится, когда начну.', "I haven't started on this one yet. A report will appear once I do.")
+                      : t('Отчёта пока нет — он появится здесь, когда работа продвинется.', 'No report yet — it will appear here as work progresses.')}
+                  </p>
+                </div>
+              )}
+
+              {report && !feed && (layers || gone.length > 0 || focus != null || rewriteWhy) && (
+                <div className={`layer-strip${focus != null ? ' is-focus' : ''}`}>
+                  <i className="fresh-dot" />
+                  <div className="layer-text">
+                    <b>{focus != null ? `${t('Заход', 'Round')} ${focus}` : t('С твоего прошлого захода', 'Since you last looked')}</b>
+                    <span>{layerText}</span>
+                  </div>
+                  {markIds.length > 0 && !allMarked && (
+                    <button className="layer-go" onClick={jump}>
+                      {jumpAt < 0 ? t('Показать', 'Show') : `${jumpAt + 1} ${t('из', 'of')} ${markIds.length}`}
+                      <Icon name="down" size={13} stroke={2.4} />
+                    </button>
+                  )}
+                  <button className="layer-x" onClick={() => (focus != null ? pickRound(null) : setCalm(true))} title={t('Убрать подсветку', 'Hide the highlight')} aria-label={t('Убрать подсветку', 'Hide the highlight')}>
+                    <Icon name="close" size={13} stroke={2.4} />
+                  </button>
+                </div>
+              )}
+
+              {!feed && z.middle.flatMap((g) => g.blocks).map((b, i) => shell(b, i))}
+
+              {/* Лента. Сверху остаётся итог — главная фраза. Ниже каждый заход лежит своей карточкой: сверху твои слова, под ними то,
+                  что я тогда ответил. Старые карточки свёрнуты в строку, последняя и непрочитанные раскрыты. */}
+              {feed && (
+                <div className="feed">
+                  {feed.map((c, k) => {
+                    const last = k === feed.length - 1;
+                    const fresh = seenBefore > 0 && +new Date(c.at) > seenBefore;
+                    const count = c.answers.length + c.middle.length + c.more.length;
+                    return (
+                      <details
+                        key={c.n}
+                        className={`feed-card${last ? ' is-last' : ''}`}
+                        data-round={c.n}
+                        ref={(el) => {
+                          if (!el || el.dataset.set) return;
+                          el.dataset.set = '1';
+                          el.open = last || fresh;
+                        }}
+                      >
+                        <summary>
+                          <span className="feed-who">
+                            {c.said ? t('ты', 'you') : 'Claude'}, {fmtWhen(c.saidAt, lang)}
+                          </span>
+                          <span className="feed-said">{c.said || c.what || t('дописал сам', 'added on his own')}</span>
+                          {fresh && <i className="fresh-dot" title={t('Ты этого ещё не видел', "You haven't seen this yet")} />}
+                          <span className="feed-n">{count}</span>
+                          <Icon name="right" size={14} stroke={2.2} />
+                        </summary>
+                        <div className="feed-body">
+                          {c.said && c.what && <p className="feed-what">{c.what}</p>}
+                          {c.answers.map((a) => (
+                            <AnswerCard key={a.block.id} a={a} bubbleId={bubble.id} comments={mine} lang={lang} inFeed onAbout={a.about && a.about.type !== 'needs' ? () => toBlock(a.about!.id) : undefined} />
+                          ))}
+                          {c.middle.map((b, i) => shell(b, i))}
+                          {c.more.length > 0 && (
+                            <div className="fold z-more">
+                              {c.more.map((b, i) => (
+                                <details key={b.id} className="more-row">
+                                  <summary>
+                                    <i className="more-dot" />
+                                    {moreTitle(b, lang)}
+                                    {moreCount(b) != null && <span>{moreCount(b)}</span>}
+                                    <Icon name="right" size={14} stroke={2.2} />
+                                  </summary>
+                                  {shell(b, i, true)}
+                                </details>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </details>
+                    );
+                  })}
+                </div>
+              )}
+
+              {(z.unverified.length > 0 || z.verified.length > 0 || (!feed && z.more.length > 0) || gone.length > 0 || !!touched?.length) && (
+                <div className="fold z-more">
+                  {z.unverified.length > 0 && (
+                    <details className={`more-row is-warn${!allMarked && !!checksId && marks.has(checksId) ? ' is-fresh' : ''}`} data-block={z.unverified[0].blockId}>
+                      <summary>
+                        <i className="more-dot warn" />
+                        {t('Не проверено', 'Not verified')}
+                        <span>{z.unverified.length}</span>
+                        <Icon name="right" size={14} stroke={2.2} />
+                      </summary>
+                      <ul className="z-nv selectable">
+                        {z.unverified.map((it, i) => (
+                          <li key={i}>
+                            <span>
+                              <Inline text={it.text.replace(/^(Не проверил|Not checked|Not verified):\s*/i, '')} />
+                            </span>
+                            {it.note && (
+                              <em>
+                                <Inline text={it.note} />
+                              </em>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                  {(feed ? [] : z.more).map((b, i) => (
+                    <details key={b.id} className={`more-row${markOf(b.id) ? ' is-fresh' : ''}`}>
+                      <summary>
+                        <i className="more-dot" />
+                        {moreTitle(b, lang)}
+                        {moreCount(b) != null && <span>{moreCount(b)}</span>}
+                        <Icon name="right" size={14} stroke={2.2} />
+                      </summary>
+                      {shell(b, i, true)}
+                    </details>
+                  ))}
+                  {!!touched?.length && (
+                    <details className="more-row">
+                      <summary>
+                        <i className="more-dot" />
+                        {t('Что задача трогала', 'Files this task touched')}
+                        <span>{touched.length}</span>
+                        <Icon name="right" size={14} stroke={2.2} />
+                      </summary>
+                      <BlockView block={{ type: 'files', id: 'touched', items: touched.map((x) => ({ path: x.path, change: x.kind })) } as Block} bubbleId={bubble.id} comments={mine} />
+                    </details>
+                  )}
+                  {z.verified.length > 0 && (
+                    <details className="more-row" data-block={z.unverified.length ? undefined : z.verified[0].blockId}>
+                      <summary>
+                        <i className="more-dot ok" />
+                        {t('Проверено', 'Verified')}
+                        <span>{z.verified.length}</span>
+                        <Icon name="right" size={14} stroke={2.2} />
+                      </summary>
+                      <ul className="z-ok selectable">
+                        {z.verified.map((it, i) => (
+                          <li key={i}>
+                            <span>
+                              <Inline text={it.text} />
+                            </span>
+                            {it.note && (
+                              <em>
+                                <Inline text={it.note} />
+                              </em>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                  {/* убранное не шумит: одна строка, внутри — что именно убрано */}
+                  {gone.length > 0 && (
+                    <details className="more-row">
+                      <summary>
+                        <i className="more-dot" />
+                        {t('Убрано', 'Removed')}
+                        <span>{gone.length}</span>
+                        <Icon name="right" size={14} stroke={2.2} />
+                      </summary>
+                      <div className="gone-list">
+                        {gone.map((d) => (
+                          <details key={`gone-${d.block.id}`} className="more-row">
+                            <summary>
+                              <i className="more-dot" />
+                              {moreTitle(d.block, lang)}
+                              <em className="more-when">{fmtWhen(d.at, lang)}</em>
+                              <Icon name="right" size={14} stroke={2.2} />
+                            </summary>
+                            <section className={`block block-${d.block.type} block-gone`}>
+                              <BlockView block={{ ...d.block, title: undefined } as Block} bubbleId={bubble.id} comments={mine} />
+                            </section>
+                          </details>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                </div>
+              )}
+
+              {(chain.up.length > 0 || chain.next.length > 0) && (
+                <section className="sheet-links sheet-chain">
+                  <h3>{t('С чего началось и что дальше', 'How it started and what came next')}</h3>
+                  <div>
+                    {chain.up.map((o) => (
+                      <span key={o.id} className="chain-step">
+                        {linkChip(o)}
+                        <i className="chain-arrow">→</i>
+                      </span>
+                    ))}
+                    <span className="chain-here">{t('эта задача', 'this task')}</span>
+                    {chain.next.map((o, n) => (
+                      <span key={o.id} className="chain-step">
+                        <i className="chain-arrow">{n === 0 ? '→' : '→'}</i>
+                        {linkChip(o)}
+                      </span>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              <StepNav bubble={bubble} />
+              {rest.length > 0 && (
+                <section className="sheet-links">
+                  <h3>{chain.up.length + chain.next.length > 0 ? t('Ещё связано', 'Also linked') : t('Связано', 'Related')}</h3>
+                  <div>
+                    {rest.map((l) =>
+                      linkChip(
+                        l.other,
+                        l.kind === 'part'
+                          ? l.out
+                            ? t('часть', 'part of')
+                            : t('включает', 'includes')
+                          : l.kind === 'depends'
+                            ? l.out
+                              ? t('ждёт', 'waits for')
+                              : t('его ждёт', 'awaited by')
+                            : l.kind === 'continues'
+                              ? l.out
+                                ? t('выросло из', 'grew from')
+                                : t('дальше', 'next')
+                              : t('рядом', 'related'),
+                        !!(l.guess || l.disputed),
+                      ),
+                    )}
+                  </div>
+                  {links
+                    .filter((l) => l.guess || l.disputed)
+                    .map((l) => (
+                      <div key={`q-${l.from}-${l.to}`} className={`guess-ask${l.disputed ? ' disputed' : ''}`}>
+                        <span>
+                          <b>?</b>
+                          {l.disputed
+                            ? t(`Ты сказал, что связь с «${l.other.title}» неверная. Уберу или поправлю.`, `You said the link to “${l.other.title}” is wrong. I will fix it.`)
+                            : t(`Связь с «${l.other.title}» я додумал сам. Верно?`, `I guessed the link to “${l.other.title}”. Right?`)}
+                        </span>
+                        {!l.disputed && (
+                          <span className="guess-btns">
+                            <button onClick={() => void actions.guess({ kind: 'link', from: l.from, to: l.to, ok: true })}>{t('Да, верно', 'Yes')}</button>
+                            <button onClick={() => void actions.guess({ kind: 'link', from: l.from, to: l.to, ok: false })}>{t('Нет', 'No')}</button>
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                </section>
+              )}
+
+            </div>
+          </div>
+          {wide && talk}
+          </div>
+        </motion.article>
+      </div>
+    </>
+  );
+}
+
+function useWide() {
+  const q = '(min-width: 1000px)';
+  const [wide, setWide] = useState(() => window.matchMedia(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia(q);
+    const on = () => setWide(m.matches);
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, []);
+  return wide;
+}
+
+/** Часть «Твой ход»: чей сейчас ход и что именно нужно. Кнопок здесь нет — ответить и принять можно справа, в одном месте. */
+function TurnStrip({ bubble, turn, openQs }: { bubble: Bubble; turn: boolean; openQs: { id: string; question: string; blockId: string }[] }) {
+  const t = useT();
+  // сторож работает — чат узнаёт об ответе сам, через несколько секунд; не работает — только при следующем сообщении
+  const awake = useStore((s) => !!s.data.watch?.alive);
+  const graph = useStore((s) => s.data.graph);
+  let tone: 'you' | 'claude' | 'done' | 'idle' = 'idle';
+  let title: string;
+  let text: string;
+  if (bubble.archived) {
+    title = bubble.archived.by === 'user' ? t('Принято', 'Accepted') : t('Снято', 'Dropped');
+    text = bubble.archived.reason ?? t('Лежит на Изнанке. От тебя ничего не нужно.', 'It is on the Underside. Nothing is needed from you.');
+  } else if (turn) {
+    tone = 'claude';
+    title = t('Ты ответил — ход за Claude', "You answered — it's Claude's move");
+    title = awake ? t('Ты ответил — я уже берусь', 'You answered — I am on it') : t('Ты ответил — ход за мной', "You answered — it's my move");
+    text = awake ? t('В чат писать не нужно.', 'No need to write in chat.') : t('Увижу при твоём следующем сообщении в чате.', "I'll see it with your next chat message.");
+  } else if (bubble.status === 'waiting' || bubble.status === 'blocked') {
+    // Просить ответ без вопроса нельзя: человек не понимает, чего от него хотят.
+    // Нет ни вопроса, ни слов «что нужно» — говорим, чего пузырь ждёт на деле: другую задачу или объяснения Claude.
+    const held = graph && !openQs.length && !bubble.needs ? blockersOf(graph, bubble) : [];
+    if (openQs.length || bubble.needs) {
+      tone = 'you';
+      title = openQs.length ? openQs[0].question : bubble.needs!;
+      text = openQs.length ? t('Ответь справа — там кнопки.', 'Answer on the right — the buttons are there.') : t('Напиши справа или скажи в чате.', 'Write on the right or say it in chat.');
+    } else if (held.length) {
+      title = t(`Ждёт задачу ${held.map((x) => `«${x.title}»`).join(', ')}`, `Waits for ${held.map((x) => `“${x.title}”`).join(', ')}`);
+      text = t('От тебя здесь ничего не нужно.', 'Nothing is needed from you here.');
+    } else {
+      title = t('Claude не написал, чего здесь ждёт', 'Claude did not say what this waits for');
+      text = t('Спроси его справа — ответит здесь же.', 'Ask on the right — the answer comes here.');
+    }
+  } else if (bubble.status === 'done') {
+    tone = 'done';
+    // Закончена ли задача — главный вопрос вернувшегося. Отвечаем на него прямо, словами Claude, если он их оставил.
+    const why = [...(bubble.history ?? [])].reverse().find((e) => e.type === 'status' && e.to === 'done')?.note;
+    title = t('Задача закончена. Осталось только принять', 'The task is finished. Just accept it');
+    text = `${why ? `${why.replace(/[.\s]+$/, '')}. ` : ''}${t('Кнопка «Принять» — справа. Не то — напиши там же, что не так.', 'The Accept button is on the right. If it is off, say what is wrong there.')}`;
+  } else if (bubble.status === 'idea') {
+    title = t('Это идея — делать ещё не решили', "It's an idea — not decided yet");
+    text = t('Лежит в Копилке. Взять в работу или снять — справа.', 'It sits in the stash. Take it or drop it — on the right.');
+  } else if (bubble.status === 'working') {
+    tone = 'claude';
+    title = t('Задача ещё не закончена — я работаю', "Not finished yet — I'm working");
+    text = t('От тебя ничего не нужно. Когда закончу или понадобится решение, здесь это будет написано.', 'Nothing is needed from you. When I finish or need a decision, it will say so here.');
+  } else {
+    // новая задача стоит в очереди: говорим, какая она по счёту и чего ждёт
+    const spot = graph ? queueOf(graph).get(bubble.id) : undefined;
+    const name = (bid: string) => `«${graph?.bubbles.find((x) => x.id === bid)?.title ?? bid}»`;
+    title = !spot ? t('Ещё не начато', 'Not started yet') : spot.n === 1 ? t('Следующая на очереди', 'Next in line') : t(`В очереди: ${spot.n}-я из ${spot.of}`, `Queued: #${spot.n} of ${spot.of}`);
+    text = spot?.waits.length
+      ? t(`Ждёт задачу ${spot.waits.map(name).join(', ')}. Возьмусь сразу после неё.`, `Waits for ${spot.waits.map(name).join(', ')}. I will take it right after.`)
+      : t('Возьмусь, когда закончу то, что в работе. Нужно раньше — напиши справа.', 'I will take it once the current work is done. Need it sooner — say so on the right.');
+  }
+  return (
+    <div className={`turn turn-${tone}`}>
+      <div>
+        <b>
+          <Inline text={title} />
+        </b>
+        <span className="selectable">{text}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Часть отчёта с ярлыком слева. Ярлыки — из постоянного словаря, порядок частей не меняется. */
+function Zone({ label, tone, fresh, blockId, children }: { label: string; tone?: 'warn' | 'quiet'; fresh?: boolean; blockId?: string; children: React.ReactNode }) {
+  const t = useT();
+  return (
+    <section className={`zone${tone ? ` zone-${tone}` : ''}${fresh ? ' zone-fresh' : ''}`} data-block={blockId}>
+      <div className="zone-label">
+        {label}
+        {fresh && <em>{t('изменилось', 'changed')}</em>}
+      </div>
+      <div className="zone-body">{children}</div>
+    </section>
+  );
+}
+
+const EVENT_RU: Record<string, string> = { idea: 'идея', new: 'новая', working: 'в работе', waiting: 'ждёт тебя', done: 'готово', blocked: 'заблокировано' };
+const EVENT_EN: Record<string, string> = { idea: 'idea', new: 'new', working: 'in progress', waiting: 'waiting for you', done: 'done', blocked: 'blocked' };
+
+/**
+ * Правая колонка — единственное место, где пользователь отвечает и пишет.
+ * Сверху разговор по заходам: слова пользователя → что сделал Claude → что изменилось. Служебные записи спрятаны.
+ * Снизу — карточка «твой ход» с вариантами ответа и одно поле ввода.
+ */
+function Talk({
+  bubble,
+  report,
+  comments,
+  rounds,
+  turn,
+  seenBefore,
+  toBlock,
+  focus,
+  onFocus,
+  inline,
+  target,
+  setTarget,
+  accept,
+  caveat,
+  caveats,
+  tryIt,
+}: {
+  bubble: Bubble;
+  report: Report | undefined;
+  comments: Comment[];
+  rounds: Round[];
+  turn: boolean;
+  seenBefore: number;
+  toBlock: (id: string) => void;
+  /** Заход, который сейчас подсвечен в отчёте слева. */
+  focus: number | null;
+  onFocus: (n: number | null) => void;
+  inline: boolean;
+  target: Target;
+  setTarget: (t: Target) => void;
+  accept: () => void;
+  /** Первое непроверенное и сколько их всего: стоят у кнопки «Принять», чтобы было видно, на что соглашаешься. */
+  caveat?: { text: string; blockId: string };
+  caveats: number;
+  /** Один шаг «проверь сам за минуту». */
+  tryIt?: string;
+}) {
+  const t = useT();
+  const graph = useStore((s) => s.data.graph)!;
+  const lang = useStore((s) => s.settings.lang);
+  const shot = useStore((s) => s.shot);
+  const awake = useStore((s) => !!s.data.watch?.alive);
+  const bubbles = useStore((s) => s.data.graph?.bubbles);
+  const feed = useRef<HTMLDivElement>(null);
+  // служебные записи раскрыты или нет — пузырь помнит (remember-open)
+  const [svc, setSvc] = useDraft(`open:svc:${bubble.id}`, false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const qs = useMemo(() => new Map(questionsOf(report).map((q) => [q.id, q.question])), [report]);
+  const L = lang === 'ru' ? 0 : 1;
+  const blockLabel = (id: string) => {
+    const b = report?.blocks.find((x) => x.id === id);
+    if (!b) return id;
+    if (b.type === 'needs') return t('вопрос', 'question');
+    // сноска называется по части, под которой стоит
+    const par = b.under ? report?.blocks.find((x) => x.id === b.under) : undefined;
+    if (par) return `${t('сноска к', 'note on')} «${par.title ?? ROLE_LABEL[roleOf(par)][L]}»`;
+    return b.title ?? ROLE_LABEL[roleOf(b)][L];
+  };
+  const isNew = (r: Round) => seenBefore > 0 && (+new Date(r.at) > seenBefore || r.replies.some((c) => +new Date(c.at) > seenBefore));
+  const firstNew = rounds.findIndex(isNew);
+  const events = useMemo(() => {
+    const S = lang === 'ru' ? EVENT_RU : EVENT_EN;
+    const out: { at: string; text: string; note?: string }[] = [];
+    for (const e of bubble.history ?? []) {
+      const who = e.by === 'user' ? t('Ты', 'You') : 'Claude';
+      let text: string | null = null;
+      if (e.type === 'created') text = t('Пузырь появился', 'Bubble created');
+      else if (e.type === 'status') text = `${who}: ${S[e.from ?? 'new']} → ${S[e.to ?? 'new']}`;
+      else if (e.type === 'archived') text = e.by === 'user' ? t('Ты принял — пузырь ушёл на Изнанку', 'You accepted it — moved to the Underside') : t('Claude убрал на Изнанку', 'Claude moved it to the Underside');
+      else if (e.type === 'restored') text = `${who}: ${t('вернул с Изнанки', 'brought back from the Underside')}`;
+      else if (e.type === 'report') text = t('Отчёт обновлён', 'Report updated');
+      else if (e.type === 'note') text = '';
+      if (text !== null) out.push({ at: e.at, text, note: e.note });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bubble.history, lang]);
+
+  // открытые вопросы: варианты ответа стоят здесь, а не в теле отчёта
+  const open = useMemo(() => {
+    const answered = new Set(comments.filter((c) => c.author === 'user' && c.answerTo).map((c) => c.answerTo));
+    const out: { id: string; blockId: string; question: string; hint?: string; options?: string[] }[] = [];
+    for (const b of report?.blocks ?? []) if (b.type === 'needs') for (const q of b.items) if (!answered.has(q.id)) out.push({ id: q.id, blockId: b.id, question: q.question, hint: q.hint, options: q.options });
+    return bubble.archived ? [] : out;
+  }, [report, comments, bubble.archived]);
+  const answer = async (q: { id: string; blockId: string }, text: string) => {
+    setBusy(q.id);
+    try {
+      await actions.comment(bubble.id, text, { blockId: q.blockId, answerTo: q.id });
+    } finally {
+      setBusy(null);
+    }
+  };
+  // пока открыт один вопрос, написанное в поле — ответ на него (пометку можно снять)
+  const auto: Target = open.length === 1 && !target ? { answerTo: open[0].id, blockId: open[0].blockId, label: t('ответ на вопрос', 'answer to the question') } : null;
+  const [noAuto, setNoAuto] = useState(false);
+  const eff = target ?? (noAuto ? null : auto);
+
+  useEffect(() => {
+    const el = feed.current;
+    if (!el) return;
+    const mark = el.querySelector('.talk-new');
+    if (mark) el.scrollTop = Math.max(0, (mark as HTMLElement).offsetTop - 12);
+    else el.scrollTop = el.scrollHeight;
+  }, [rounds.length, svc]);
+
+  // написал в готовом пузыре — вопрос «Принимаешь?» уступает место строке «Ты ответил», пока Claude не ответит
+  const done = bubble.status === 'done' && !bubble.archived && !turn;
+  const idea = bubble.status === 'idea' && !bubble.archived;
+
+  return (
+    <aside className={`sheet-talk${inline ? ' inline' : ''}`}>
+      <header>
+        <Icon name="talk" size={17} />
+        <b>{t('Разговор', 'Conversation')}</b>
+      </header>
+      <div className="talk-feed scroll" ref={feed}>
+        {rounds.map((r, i) => (
+          <div key={r.n}>
+            {i === firstNew && <div className="talk-new">{t('новое с твоего прошлого захода', 'new since you last looked')}</div>}
+            <div className={`round${isNew(r) || i === rounds.length - 1 ? ' now' : ''}${focus === r.n ? ' picked' : ''}`}>
+              <h5>{fmtWhen(r.at, lang)}</h5>
+              {r.said.map((sd) => (
+                <div key={sd.key} className="talk-bubble talk-user">
+                  <b className="talk-who">{t('Ты', 'You')}</b>
+                  {sd.comment && (sd.comment.blockId || sd.comment.answerTo) && (
+                    <button className="talk-ref" onClick={() => sd.comment!.blockId && toBlock(sd.comment!.blockId)}>
+                      {sd.comment.answerTo ? (qs.get(sd.comment.answerTo) ? `${t('ответ на', 'answer to')}: ${qs.get(sd.comment.answerTo)}` : t('ответ на вопрос', 'answer to a question')) : `${t('к части', 'on')}: ${blockLabel(sd.comment.blockId!)}`}
+                    </button>
+                  )}
+                  {sd.text && <LongText text={sd.text} />}
+                  {sd.comment?.files?.length ? <TalkFiles files={sd.comment.files} /> : null}
+                  {sd.comment && !sd.comment.read && <span className="thread-meta">{awake ? t('Claude уже видит и ответит здесь', 'Claude already sees it and will answer here') : t('Claude увидит при следующем сообщении', 'Claude will see it with your next message')}</span>}
+                </div>
+              ))}
+              {r.what.length === 0 && r.replies.length === 0 && i === rounds.length - 1 && report?.tldr && +new Date(report.updatedAt) >= +new Date(r.said.at(-1)?.at ?? r.at) && (
+                <div className="talk-bubble talk-claude">
+                  <b className="talk-who">
+                    <Persona mood="idle" size={16} still={shot} />
+                    Claude
+                  </b>
+                  <p className="selectable">
+                    <Inline text={report.tldr} />
+                  </p>
+                </div>
+              )}
+              {(r.what.length > 0 || r.replies.length > 0) && (
+                <div className="talk-bubble talk-claude">
+                  <b className="talk-who">
+                    <Persona mood="idle" size={16} still={shot} />
+                    Claude
+                  </b>
+                  {r.what.length > 0 && (
+                    <p className="selectable">
+                      <Inline text={r.what[r.what.length - 1]} />
+                    </p>
+                  )}
+                  {r.replies
+                    .filter((c, k, all) => all.findIndex((x) => x.text === c.text) === k)
+                    .map((c) => (
+                      <p key={c.id} className="selectable">
+                        <Inline text={c.text} />
+                      </p>
+                    ))}
+                  {r.rewrite && <p className="round-rewrite selectable">{t('Переписал прочитанное:', 'Rewrote what you had read:')} {r.rewrite}</p>}
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+        {rounds.length === 0 && <p className="talk-none">{t('Пока тихо.', 'Quiet so far.')}</p>}
+        {events.length > 0 && (
+          <button className="link talk-svc" onClick={() => setSvc((v) => !v)}>
+            {t('Служебные записи', 'Service log')}, {events.length} {svc ? '‹' : '›'}
+          </button>
+        )}
+        {svc &&
+          events.map((e, i) => (
+            <div key={i} className="talk-item talk-event">
+              <span className="talk-dot" />
+              <span className="talk-event-text">
+                {e.text}
+                {e.note && <em>{e.text ? ' — ' : ''}{e.note}</em>}
+              </span>
+              <time>{fmtTime(e.at)}</time>
+            </div>
+          ))}
+      </div>
+
+      {(open.length > 0 || done || idea || turn) && (
+        <div className={`move-card scroll${open.length ? ' ask' : done ? ' ok' : ''}`}>
+          {open.length > 1 && <span className="move-count">{t(`Вопросов: ${open.length} — листай вниз`, `${open.length} questions — scroll down`)}</span>}
+          {turn && open.length === 0 && !idea && (
+            <p className="move-note">
+              {awake ? t('Ты ответил. Я уже вижу и берусь — в чат писать не нужно.', 'You answered. I already see it and I am on it — no need to write in chat.') : t('Ты ответил. Я продолжу при твоём следующем сообщении в чате.', 'You answered. I will carry on with your next chat message.')}
+            </p>
+          )}
+          {open.map((q) => (
+            <div key={q.id} className="move-q">
+              <b className="selectable">
+                <Inline text={q.question} />
+              </b>
+              {q.hint && <span className="selectable">{q.hint}</span>}
+              {q.options && (
+                <div className="move-options">
+                  {q.options.map((o) => {
+                    // Вариант-ссылка на пузырь живёт вместе с ним: если тот уже принят или снят, вариант гаснет.
+                    const live = liveItem(o, bubbles);
+                    const label = live ? /^\[([^\]]+)\]/.exec(o.trim())![1] : o;
+                    if (live?.archived)
+                      return (
+                        <span key={o} className="b-needs-gone" title={liveNote(live, lang)}>
+                          <s>{label}</s>
+                        </span>
+                      );
+                    return (
+                      <button key={o} disabled={busy === q.id} onClick={() => void answer(q, label)}>
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ))}
+          {done && open.length === 0 && (
+            <div className="move-q">
+              <b>{t('Готово. Принимаешь?', 'Done. Accept it?')}</b>
+              {caveat && (
+                <button className="move-nv" onClick={() => toBlock(caveat.blockId)} title={t('Показать в отчёте', 'Show in the report')}>
+                  <em>
+                    {t('Не проверено', 'Not verified')}
+                    {caveats > 1 ? `, ${caveats}` : ''}
+                  </em>
+                  <span>
+                    <Inline text={caveat.text.replace(/^(Не проверил|Not checked|Not verified):\s*/i, '')} />
+                  </span>
+                </button>
+              )}
+              {tryIt && (
+                <p className="move-try selectable">
+                  <em>{t('Проверь сам за минуту', 'Check it yourself in a minute')}</em>
+                  <span>
+                    <Inline text={tryIt} />
+                  </span>
+                </p>
+              )}
+              <div className="move-options is-accept">
+                {/* шаг цели принимается вместе с целью (решение 277) */}
+                {bubble.goal && graph.bubbles.some((x) => x.id === bubble.goal && !x.archived) ? (
+                  <span className="move-later">{t('Примется вместе с целью', 'Accepted with its goal')}</span>
+                ) : (
+                  <button className="primary" onClick={accept} title={stepsOf(graph.bubbles, bubble.id).length ? t(`Цель и её ${stepsOf(graph.bubbles, bubble.id).filter((x) => !x.archived).length} шагов уйдут на Изнанку вместе`, 'The goal and its steps move to the Underside together') : undefined}>
+                    <Icon name="check" size={15} stroke={2.4} />
+                    {stepsOf(graph.bubbles, bubble.id).length ? t('Принять всё', 'Accept all') : t('Принять', 'Accept')}
+                  </button>
+                )}
+                <button onClick={() => void actions.sendBack(bubble.id, '', 'отчёта')} title={t('Не готово — Claude сам поймёт, что не так, и доделает', 'Not done — Claude works out what is wrong and continues')}>
+                  {t('Доделать', 'Send back')}
+                </button>
+              </div>
+            </div>
+          )}
+          {idea && (
+            <div className="move-q">
+              <b>{t('Это идея. Берём в работу?', 'An idea. Take it?')}</b>
+              <div className="move-options">
+                <button className="primary" onClick={() => void actions.status(bubble.id, 'new', 'Взято из Копилки')}>{t('Берём', 'Take it')}</button>
+                <button onClick={() => void actions.cancel(bubble.id, 'идея снята').then(() => actions.close())}>{t('Снять', 'Drop')}</button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      <Composer
+        bubbleId={bubble.id}
+        compact
+        target={eff}
+        onClearTarget={() => {
+          if (target) setTarget(null);
+          else setNoAuto(true);
+        }}
+        onSent={() => setTarget(null)}
+        placeholder={eff?.answerTo ? t('Свой ответ…', 'Your own answer…') : t('Написать Claude…', 'Write to Claude…')}
+      />
+    </aside>
+  );
+}
+
+function Pop({ children, onClose, align = 'right' }: { children: React.ReactNode; onClose: () => void; align?: 'left' | 'right' }) {
+  useEffect(() => {
+    const off = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement).closest('.pop')) onClose();
+    };
+    const t = window.setTimeout(() => window.addEventListener('pointerdown', off), 0);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('pointerdown', off);
+    };
+  }, [onClose]);
+  return (
+    <motion.div
+      className={`pop glass pop-${align}`}
+      initial={{ opacity: 0, scale: 0.9, y: -6 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      exit={{ opacity: 0, scale: 0.94, y: -4, transition: { duration: 0.12 } }}
+      transition={{ type: 'spring', stiffness: 480, damping: 32 }}
+      onClick={onClose}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
+function BlockShell({
+  block,
+  index,
+  bubbleId,
+  comments,
+  mark,
+  dim,
+  layers,
+  kids = [],
+  markOf,
+  roundOf,
+  onRound,
+  onComment,
+}: {
+  block: Block;
+  index: number;
+  bubbleId: string;
+  comments: Comment[];
+  /** Часть новая или поправлена — с прошлого захода пользователя или в заходе, выбранном справа. */
+  mark?: Mark;
+  /** Идёт показ нового, а эта часть старая: она отступает на второй план. */
+  dim?: boolean;
+  layers?: boolean;
+  /** Сноски под этой частью. */
+  kids?: Block[];
+  markOf?: (id: string) => Mark | undefined;
+  roundOf?: (id: string) => number | undefined;
+  onRound?: (n: number) => void;
+  onComment?: () => void;
+}) {
+  const t = useT();
+  const lang = useStore((s) => s.settings.lang);
+  const shot = useStore((s) => s.shot);
+  const [was, setWas] = useState(false);
+  // Новое вспыхивает один раз — в тот момент, когда до него долистали.
+  const ref = useRef<HTMLElement>(null);
+  const [lit, setLit] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!mark || !el || lit) return;
+    const io = new IntersectionObserver(
+      (es) => {
+        if (es.some((e) => e.isIntersecting)) {
+          setLit(true);
+          io.disconnect();
+        }
+      },
+      { threshold: 0.35 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [mark, lit]);
+  const own = comments.filter((c) => c.blockId === block.id && !c.answerTo);
+  const roundN = roundOf?.(block.id);
+  return (
+    <motion.section
+      ref={ref}
+      className={`block block-${block.type}${mark ? ` is-mark is-${mark}` : ''}${dim ? ' dim' : ''}${lit ? ' lit' : ''}`}
+      data-block={block.id}
+      initial={shot ? false : { opacity: 0, y: 18 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ type: 'spring', stiffness: 240, damping: 30, delay: 0.12 + Math.min(index, 6) * 0.05 }}
+    >
+      {/* тихих подписей «дописано в заходе N» больше нет: они шумели. Метка есть, только когда показывается новое. */}
+      {(mark || block.prev) && (
+        <div className="block-layer">
+          {mark ? (
+            <span className="mark-tag">{mark === 'new' ? t('новое', 'new') : t('поправлено', 'edited')}</span>
+          ) : roundN ? (
+            <button className="layer-note" onClick={() => onRound?.(roundN)} title={t('Показать всё, что добавилось в этом заходе', 'Show everything this round added')}>
+              {t('дописано в заходе', 'added in round')} {roundN}
+            </button>
+          ) : (
+            <span className="layer-note">{t('поправлено', 'edited')}</span>
+          )}
+          {block.prev && (
+            <button className="layer-was" onClick={() => setWas((v) => !v)}>
+              {was ? t('скрыть, как было', 'hide the old version') : t('как было', 'how it was')}
+            </button>
+          )}
+        </div>
+      )}
+      {block.title && <h3>{block.title}</h3>}
+      {/* одна испорченная часть не роняет весь отчёт */}
+      <Boundary resetKey={block.changedAt} fallback={() => <p className="block-broken">{t('Эта часть не показывается: в её данных ошибка.', 'This part cannot be shown: its data are damaged.')}</p>}>
+        <BlockView block={block} bubbleId={bubbleId} comments={comments} />
+      </Boundary>
+      {was && block.prev && (
+        <div className="block-was">
+          <span>
+            {t('Так было до', 'It was like this until')} {fmtWhen(block.prev.at, lang)}
+          </span>
+          <BlockView block={{ ...block.prev.block, title: undefined } as Block} bubbleId={bubbleId} comments={comments} />
+        </div>
+      )}
+      {/* Сноски: пояснение по просьбе пользователя встаёт под той частью, о которой он спросил. Саму часть не трогаем. */}
+      {kids.length > 0 && (
+        <div className="addenda">
+          {kids.map((k) => {
+            const km = markOf?.(k.id);
+            const rn = roundOf?.(k.id);
+            return (
+              <div key={k.id} className={`addendum${km ? ' is-mark' : ''}${layers && !km ? ' dim' : ''}`} data-block={k.id}>
+                <div className="addendum-head">
+                  <b>{t('Дополнение', 'Addition')}</b>
+                  {km && <span className="mark-tag">{km === 'new' ? t('новое', 'new') : t('поправлено', 'edited')}</span>}
+                  <span>
+                    {rn ? `${t('заход', 'round')} ${rn}, ` : ''}
+                    {fmtWhen(k.addedAt ?? k.changedAt ?? '', lang)}
+                  </span>
+                </div>
+                {k.ask && (
+                  <p className="addendum-ask selectable">
+                    {t('Ты сказал:', 'You said:')} «{k.ask}»
+                  </p>
+                )}
+                {k.title && <h4>{k.title}</h4>}
+                <BlockView block={k} bubbleId={bubbleId} comments={comments} />
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {/* Писать можно в одном месте — справа. Кнопка только говорит полю ввода, к какой части относится комментарий. */}
+      {onComment && (
+        <button className={`block-comment${own.length ? ' has' : ''}`} onClick={onComment} title={t('Написать про эту часть — поле справа', 'Write about this part — the box on the right')}>
+          <Icon name="comment" size={15} />
+          {own.length > 0 && <em>{own.length}</em>}
+        </button>
+      )}
+    </motion.section>
+  );
+}
+
+/** Файлы, прикреплённые к комментарию: картинка — миниатюрой, другое — значком с именем. Щелчок открывает файл. */
+export function TalkFiles({ files }: { files: string[] }) {
+  return (
+    <div className="talk-files">
+      {files.map((f) => {
+        const name = f.split('/').pop() ?? f;
+        return (
+          <a key={f} className={`talk-file${isImageName(f) ? ' is-image' : ''}`} href={media(f)} target="_blank" rel="noreferrer" title={name}>
+            {isImageName(f) ? (
+              <img src={media(f)} alt={name} loading="lazy" draggable={false} />
+            ) : (
+              <>
+                <Icon name="file" size={15} />
+                <span>{name}</span>
+              </>
+            )}
+          </a>
+        );
+      })}
+    </div>
+  );
+}
+
+type Attach = { key: string; name: string; image: boolean; preview?: string; path?: string; error?: string };
+
+export function Composer({
+  bubbleId,
+  blockId,
+  placeholder,
+  autoFocus,
+  compact,
+  onSent,
+  target,
+  onClearTarget,
+}: {
+  bubbleId: string;
+  blockId?: string;
+  placeholder: string;
+  autoFocus?: boolean;
+  compact?: boolean;
+  onSent?: () => void;
+  target?: Target;
+  onClearTarget?: () => void;
+}) {
+  const t = useT();
+  // черновик разговора в этом пузыре (решение 242): закрыл пузырь, вернулся, перезагрузил — написанное на месте
+  const [text, setText] = useDraft(`talk:${bubbleId}`, '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Файлы к комментарию (решение 21A): загружаются сразу, как только их бросили, вставили или выбрали скрепкой; уходят вместе с текстом.
+  // и прикреплённые файлы тоже; недогруженные к прошлому разу не возвращаем — их уже нет
+  const [files, setFiles] = useDraft<Attach[]>(`talk-files:${bubbleId}`, []);
+  useEffect(() => {
+    setFiles((fs) => fs.filter((f) => f.path || f.error).map((f) => ({ ...f, preview: undefined })));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bubbleId]);
+  const [over, setOver] = useState(false);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (autoFocus) ref.current?.focus();
+  }, [autoFocus]);
+  // Текст не влез в одну строку рядом с кнопками — поле встаёт во всю ширину, кнопки уходят строкой ниже.
+  // Иначе текст тянется узким столбиком, прокрутка торчит посередине, а над кнопками пусто.
+  // Считаем по ширине самого текста, а не по высоте поля: так вид не скачет туда-обратно на границе.
+  const box = useRef<HTMLDivElement>(null);
+  const [tall, setTall] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const host = box.current;
+    if (!el || !host) return;
+    const fits = () => {
+      if (!text) return true;
+      if (text.includes('\n')) return false;
+      const cs = getComputedStyle(el);
+      const ctx = (measure.canvas ??= document.createElement('canvas')).getContext('2d');
+      if (!ctx) return true;
+      ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      let room = host.clientWidth - 22;
+      host.querySelectorAll<HTMLElement>(':scope > button').forEach((b) => (room -= b.offsetWidth + 8));
+      return ctx.measureText(text).width <= room - 4;
+    };
+    const check = () => setTall(!fits());
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(host);
+    return () => ro.disconnect();
+  }, [text]);
+  // превью до загрузки — адрес на сам файл в памяти браузера; ушёл с поля — освобождаем
+  const previews = useRef<string[]>([]);
+  useEffect(() => () => previews.current.forEach((u) => URL.revokeObjectURL(u)), []);
+  // выбрали часть отчёта — курсор сразу в поле
+  const tkey = target ? `${target.blockId ?? ''}:${target.answerTo ?? ''}` : '';
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (tkey && !target?.answerTo) ref.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tkey]);
+  const attach = (list: File[]) => {
+    for (const file of list.slice(0, 10)) {
+      const key = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      // картинка из буфера обмена приходит безымянной («image.png») — даём ей имя со временем
+      const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '-');
+      const name = !file.name || /^image\.(png|jpe?g|gif|webp)$/i.test(file.name) ? `${t('вставка', 'pasted')}-${stamp}.${(file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}` : file.name;
+      const image = file.type.startsWith('image/') || isImageName(name);
+      const preview = image ? URL.createObjectURL(file) : undefined;
+      if (preview) previews.current.push(preview);
+      setFiles((fs) => [...fs, { key, name, image, preview }]);
+      upload(bubbleId, file, name).then(
+        (r) => setFiles((fs) => fs.map((f) => (f.key === key ? { ...f, path: r.path, name: r.name } : f))),
+        (e) => setFiles((fs) => fs.map((f) => (f.key === key ? { ...f, error: (e as Error).message } : f))),
+      );
+    }
+  };
+  const loading = files.some((f) => !f.path && !f.error);
+  const ready = files.filter((f) => f.path).map((f) => f.path!);
+  const send = async () => {
+    if ((!text.trim() && !ready.length) || busy || loading) return;
+    setBusy(true);
+    setError(null);
+    // Поле очищается сразу, в момент отправки, а не когда сервер ответил: иначе слова, набранные следом,
+    // стирались вместе с отправленными (обзор 30.11). Не ушло — текст и файлы возвращаются в поле.
+    const sentText = text;
+    const sentFiles = files;
+    setText('');
+    setFiles([]);
+    try {
+      await actions.comment(bubbleId, sentText.trim(), { blockId: target?.blockId ?? blockId, answerTo: target?.answerTo, ...(ready.length ? { files: ready } : {}) });
+      onSent?.();
+    } catch (e) {
+      setText((now) => (now ? `${sentText}\n${now}` : sentText));
+      setFiles((now) => [...sentFiles, ...now]);
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
+  return (
+    <div
+      ref={box}
+      className={`composer${compact ? ' compact' : ''}${tall ? ' is-tall' : ''}${target ? ' has-target' : ''}${files.length ? ' has-files' : ''}${over ? ' is-over' : ''}`}
+      onDragOver={(e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        if (!over) setOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
+      }}
+      onDrop={(e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        setOver(false);
+        attach(Array.from(e.dataTransfer.files));
+        ref.current?.focus();
+      }}
+    >
+      {target && (
+        <span className="composer-target">
+          {target.answerTo ? target.label : `${t('к части', 'on')}: ${target.label}`}
+          <button onClick={onClearTarget} aria-label={t('Убрать пометку', 'Remove the tag')}>
+            ×
+          </button>
+        </span>
+      )}
+      {files.length > 0 && (
+        <div className="composer-files">
+          {files.map((f) => (
+            <span key={f.key} className={`composer-file${f.image ? ' is-image' : ''}${!f.path && !f.error ? ' is-loading' : ''}${f.error ? ' is-error' : ''}`} title={f.error ? `${f.name}: ${f.error}` : f.name}>
+              {f.image && (f.preview || f.path) ? <img src={f.preview ?? media(f.path!)} alt="" draggable={false} /> : <Icon name="file" size={14} />}
+              {!f.image && <em>{f.name}</em>}
+              <button type="button" onClick={() => setFiles((fs) => fs.filter((x) => x.key !== f.key))} aria-label={t('Убрать файл', 'Remove the file')}>
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <textarea
+        ref={ref}
+        value={text}
+        rows={compact ? 1 : 2}
+        placeholder={placeholder}
+        onChange={(e) => setText(e.target.value)}
+        onPaste={(e) => {
+          // ⌘V с картинкой или файлом из Finder — прикрепляем; обычный текст вставляется как всегда
+          const list = Array.from(e.clipboardData.files);
+          if (!list.length) return;
+          e.preventDefault();
+          attach(list);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
+            e.preventDefault();
+            void send();
+          }
+          e.stopPropagation();
+        }}
+      />
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          attach(Array.from(e.currentTarget.files ?? []));
+          e.currentTarget.value = '';
+          ref.current?.focus();
+        }}
+      />
+      <button type="button" className="clip" onClick={() => picker.current?.click()} aria-label={t('Прикрепить файл', 'Attach a file')} title={t('Прикрепить файл — или перетащи на поле, или ⌘V', 'Attach a file — or drop it on the box, or ⌘V')}>
+        <Icon name="clip" size={16} />
+      </button>
+      {/* голос: распознанный текст встаёт в поле, отправляет человек сам */}
+      <MicButton
+        field={() => ref.current}
+        onText={(said) => {
+          setText((v) => (v.trim() ? `${v.replace(/\s*$/, '')} ${said}` : said));
+          ref.current?.focus();
+        }}
+      />
+      <button onClick={() => void send()} disabled={(!text.trim() && !ready.length) || busy || loading} aria-label={t('Отправить', 'Send')}>
+        <Icon name="up" size={17} stroke={2.4} />
+      </button>
+      {error && <span className="composer-error">{error}</span>}
+    </div>
+  );
+}
+
+
+/** Ответ на вопрос пользователя: его слова, мой ответ и подпись, о какой части отчёта шла речь. */
+function AnswerCard({ a, mark, bubbleId, comments, lang, inFeed, onAbout }: { a: { block: Block; about?: Block }; mark?: Mark; bubbleId: string; comments: Comment[]; lang: 'ru' | 'en'; inFeed?: boolean; onAbout?: () => void }) {
+  const ru = lang === 'ru';
+  const about = a.about ? moreTitle(a.about, lang) : '';
+  // Свежий ответ раскрыт целиком. Прочитанный длинный — первые строки и «читать дальше», чтобы не отодвигать сам отчёт.
+  const long = a.block.type === 'text' && a.block.md.length > 360;
+  const [open, setOpen] = useState(!!mark || !!inFeed);
+  return (
+    <section className={`answer-card${mark ? ' is-mark' : ''}${inFeed ? ' in-feed' : ''}`} data-block={a.block.id}>
+      {/* В ленте твои слова уже стоят в шапке карточки захода — второй раз их не повторяем. */}
+      {!inFeed && (
+        <>
+          <div className="answer-head">
+            <b>{ru ? 'Ты спросил' : 'You asked'}</b>
+            {mark && <span className="mark-tag">{ru ? 'новое' : 'new'}</span>}
+            <span>{fmtWhen(a.block.addedAt ?? a.block.changedAt ?? '', lang)}</span>
+          </div>
+          <p className="answer-ask selectable">{a.block.ask}</p>
+        </>
+      )}
+      <div className={`answer-body${long && !open ? ' clamp' : ''}`}>
+        <BlockView block={{ ...a.block, title: undefined } as Block} bubbleId={bubbleId} comments={comments} />
+      </div>
+      {long && (
+        <button className="answer-toggle" onClick={() => setOpen((v) => !v)}>
+          {open ? (ru ? 'Свернуть' : 'Show less') : ru ? 'Читать дальше' : 'Read on'}
+        </button>
+      )}
+      {about &&
+        (onAbout ? (
+          // «на что это ответ»: нажал — отчёт подвёл к той части в прежней карточке
+          <button className="answer-about is-link" onClick={onAbout}>
+            <Icon name="up" size={12} stroke={2.4} />
+            {ru ? `Это ответ про «${about}»` : `This answers “${about}”`}
+          </button>
+        ) : (
+          <p className="answer-about">{ru ? `Это о части «${about}»` : `About the part “${about}”`}</p>
+        ))}
+    </section>
+  );
+}
+
+/**
+ * Итог по шагам в отчёте цели (решения 255, 257, 277): кольцо прогресса, состояние автопилота и карточка на каждый шаг —
+ * номер, название, одна строка «что вышло» (главная фраза отчёта шага, живьём) и кто его делает. Нажал — открылся шаг.
+ */
+function GoalSteps({ id }: { id: string }) {
+  const t = useT();
+  const all = useStore((s) => s.data.graph?.bubbles);
+  const reports = useStore((s) => s.data.reports);
+  const helpers = useStore((s) => s.data.helpers);
+  const goal = (all ?? []).find((x) => x.id === id);
+  const sorted = stepsOf(all ?? [], id);
+  if (!sorted.length || !goal) return null;
+  const done = sorted.filter((x) => x.status === 'done').length;
+  const on = !!goal.autopilot?.on;
+  const left = done < sorted.length;
+  const next = sorted.find((x) => x.status !== 'done');
+  const state = !left
+    ? t('все шаги готовы — цель можно принять', 'all steps done — the goal can be accepted')
+    : on
+      ? t('автопилот идёт', 'autopilot running')
+      : goal.autopilot?.at
+        ? t('на паузе', 'paused')
+        : t('не запущена', 'not started');
+  const p = done / sorted.length;
+  // свёрнуто по умолчанию (решение 280): строка прогресса и кружки шагов; развернул — короткие строки, что вышло
+  // и помнит это для каждой цели (remember-open): зашёл снова — список такой же, как оставил
+  const [open, setOpen] = useDraft(`open:goal:${id}`, false);
+  const helperOf = (sid: string) => helpers?.find((h) => h.bubble === sid);
+  return (
+    <section className={`goal-steps${open ? ' is-open' : ''}`}>
+      <header onClick={() => setOpen((v) => !v)} role="button" aria-expanded={open}>
+        <svg className="gs-ring" width="34" height="34" viewBox="0 0 36 36" aria-hidden="true">
+          <circle cx="18" cy="18" r="15" />
+          <circle cx="18" cy="18" r="15" className="on" style={{ strokeDasharray: `${(p * 94.2).toFixed(1)} 94.2` }} />
+          <text x="18" y="22" textAnchor="middle">{done}</text>
+        </svg>
+        <span className="gs-head">
+          <b>{t(`Шаги: ${done} из ${sorted.length}`, `Steps: ${done} of ${sorted.length}`)}</b>
+          <span>
+            {state}
+            {left && next ? t(`, дальше «${next.title}»`, `, next “${next.title}”`) : ''}
+          </span>
+        </span>
+        {left && !goal.archived && (
+          <button
+            className="goal-run"
+            onClick={(e) => {
+              e.stopPropagation();
+              void actions.autopilot(id, !on);
+            }}
+          >
+            {on ? t('Пауза', 'Pause') : t('Запустить', 'Start')}
+          </button>
+        )}
+        <Icon name={open ? 'up' : 'down'} size={14} stroke={2} />
+      </header>
+      {!open && (
+        <div className="gs-dots">
+          {sorted.map((x, i) => (
+            <button
+              key={x.id}
+              className={`is-${x.status}${x.status === 'working' || x.status === 'waiting' ? ' is-now' : ''}`}
+              title={x.title}
+              onClick={() => actions.openBubble(x.id)}
+            >
+              {x.status === 'done' ? <Icon name="check" size={11} stroke={2.8} /> : i + 1}
+            </button>
+          ))}
+        </div>
+      )}
+      {open && (
+      <ol>
+        {sorted.map((x, i) => {
+          const res = reports[x.id]?.tldr;
+          const h = helperOf(x.id);
+          const now = x.status === 'working' || x.status === 'waiting';
+          // дорожка шагов (goal-view): у сделанного — итог, у текущего — что с ним, у следующего — метка, дальше — одно название
+          const next = !now && x.status !== 'done' && sorted.findIndex((y) => y.status !== 'done') === i && !sorted.some((y) => y.status === 'working' || y.status === 'waiting');
+          return (
+            <li key={x.id} className={`is-${x.status}${now ? ' is-now' : ''}${next ? ' is-next' : ''}`}>
+              <button onClick={() => actions.openBubble(x.id)}>
+                <i>{x.status === 'done' ? <Icon name="check" size={12} stroke={2.6} /> : i + 1}</i>
+                <span className="gs-text">
+                  <b>{x.title}</b>
+                  {x.status === 'done' && res ? <span>{res}</span> : now ? <span>{x.status === 'waiting' ? t('ждёт твоего ответа', 'waiting for your answer') : h ? t('делает помощник', 'a helper is on it') : t('делаю я', 'I am on it')}</span> : next ? <span className="gs-next">{t('следующий', 'next')}</span> : null}
+                  {h && !now && <em>{t('делает помощник', 'a helper is on it')}</em>}
+                </span>
+                <Icon name="right" size={13} stroke={2} />
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      )}
+      {open && <p className="gs-close">{t(`Принять цель — уйдёт на Изнанку вместе со всеми ${sorted.length} шагами.`, `Accepting the goal moves it to the Underside with all ${sorted.length} steps.`)}</p>}
+    </section>
+  );
+}
+
+/** Внизу отчёта шага (решение 277): к соседним шагам той же цели — «‹ шаг 3» и «шаг 5 ›». */
+function StepNav({ bubble }: { bubble: Bubble }) {
+  const t = useT();
+  const all = useStore((s) => s.data.graph?.bubbles);
+  if (!bubble.goal) return null;
+  const sorted = stepsOf(all ?? [], bubble.goal);
+  const i = sorted.findIndex((x) => x.id === bubble.id);
+  if (i < 0) return null;
+  const a = sorted[i - 1];
+  const b = sorted[i + 1];
+  // одна стеклянная плашка: слева прошлый шаг, справа следующий
+  const side = (o: Bubble | undefined, n: number, next: boolean) =>
+    o ? (
+      <button className={`sn-side${next ? ' is-next' : ''}`} onClick={() => actions.openBubble(o.id)}>
+        <i className="sn-arrow">
+          <Icon name={next ? 'right' : 'left'} size={14} stroke={2.2} />
+        </i>
+        <span className="sn-text">
+          <em>{next ? t(`Дальше, шаг ${n}`, `Next, step ${n}`) : t(`Назад, шаг ${n}`, `Back, step ${n}`)}</em>
+          <b>{o.title}</b>
+        </span>
+      </button>
+    ) : (
+      <span className={`sn-side is-end${next ? ' is-next' : ''}`}>
+        <span className="sn-text">
+          <em>{next ? t('Последний шаг', 'Last step') : t('Первый шаг', 'First step')}</em>
+        </span>
+      </span>
+    );
+  return (
+    <nav className="step-nav">
+      {side(a, i, false)}
+      <i className="sn-sep" />
+      {side(b, i + 2, true)}
+    </nav>
+  );
+}
+
+/** Что значит статус — одной строкой над действиями: статус ставит Claude, человек выбирает действие (решение 260). */
+const STATUS_HINT: Record<Status, { ru: string; en: string }> = {
+  idea: { ru: 'Лежит в Копилке: Claude её не возьмёт, пока не скажешь.', en: 'In the stash: Claude won’t take it until you say so.' },
+  new: { ru: 'Ждёт Claude: возьмётся по очереди.', en: 'Waiting for Claude: it will be taken in turn.' },
+  working: { ru: 'Claude делает её сейчас.', en: 'Claude is working on it now.' },
+  waiting: { ru: 'Ждёт твоего ответа на вопрос в отчёте.', en: 'Waiting for your answer in the report.' },
+  blocked: { ru: 'Без тебя не сдвинуть: ответ — в отчёте.', en: 'Stuck without you: see the report.' },
+  done: { ru: 'Claude закончил и проверил. Посмотри и прими.', en: 'Claude finished and checked. Review and accept.' },
+};
+
+/** Твои слова в разговоре пузыря (решение 278): длинные свёрнуты до нескольких строк, «Показать целиком» разворачивает. */
+function LongText({ text }: { text: string }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const long = text.length > 320;
+  return (
+    <>
+      <p className="selectable">{long && !open ? `${text.slice(0, 310).replace(/\s+\S*$/, '')}…` : text}</p>
+      {long && (
+        <button className="talk-more" onClick={() => setOpen((v) => !v)}>
+          {open ? t('Свернуть', 'Show less') : t('Показать целиком', 'Show all')}
+        </button>
+      )}
+    </>
+  );
+}

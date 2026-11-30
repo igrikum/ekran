@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" width="1200" height="600" class="g" role="img">
+<style>
+  .g{--bg:#ffffff;--card:#f6f8fa;--line:#d1d9e0;--ink:#1f2328;--mut:#59636e;--me:#dbe7ff;--skel:#d8dee4;--btn:#ffffff}
+  @media (prefers-color-scheme: dark){.g{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f6fc;--mut:#9198a1;--me:#1f3a6e;--skel:#2a313c;--btn:#21262d}}
+  text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif}
+  .t{fill:var(--ink)}.m{fill:var(--mut)}.w{fill:#fff}
+  .b{font-weight:700}
+
+  .roll{animation:roll 14s linear infinite}
+  @keyframes roll{0%,10%{transform:translateY(0);opacity:1}78%{transform:translateY(-430px);opacity:1}94%{transform:translateY(-430px);opacity:1}97%{opacity:0;transform:translateY(-430px)}98%{opacity:0;transform:translateY(0)}100%{opacity:1;transform:translateY(0)}}
+  .pop{animation:pop 14s ease-out infinite both}
+  .p0{animation-name:pop0}.p1{animation-name:pop1}.p2{animation-name:pop2}.p3{animation-name:pop3}
+  @keyframes pop0{0%,4%{transform:scale(0);opacity:0}9%{transform:scale(1.07);opacity:1}12%,95%{transform:scale(1);opacity:1}99%,100%{transform:scale(.9);opacity:0}}@keyframes pop1{0%,8%{transform:scale(0);opacity:0}13%{transform:scale(1.07);opacity:1}16%,95%{transform:scale(1);opacity:1}99%,100%{transform:scale(.9);opacity:0}}@keyframes pop2{0%,12%{transform:scale(0);opacity:0}17%{transform:scale(1.07);opacity:1}20%,95%{transform:scale(1);opacity:1}99%,100%{transform:scale(.9);opacity:0}}@keyframes pop3{0%,16%{transform:scale(0);opacity:0}21%{transform:scale(1.07);opacity:1}24%,95%{transform:scale(1);opacity:1}99%,100%{transform:scale(.9);opacity:0}}
+  .turn{opacity:0;animation-duration:14s;animation-iteration-count:infinite;animation-timing-function:ease}
+  @keyframes turn40{0%,38%{opacity:0}44%,100%{opacity:1}}
+  @keyframes turn52{0%,50%{opacity:0}56%,100%{opacity:1}}
+  @keyframes turn70{0%,68%{opacity:0}74%,100%{opacity:1}}
+  .need{opacity:0;animation:turn52 14s ease infinite}
+  .qline{animation:blink 14s ease infinite}
+  @keyframes blink{0%,46%{opacity:.55}52%,62%{opacity:1}70%,100%{opacity:.55}}
+  @media (prefers-reduced-motion: reduce){.roll,.pop,.turn,.need,.qline{animation:none;opacity:1;transform:none}}
+</style>
+<defs>
+  <radialGradient id="gb" cx="34%" cy="26%" r="80%"><stop offset="0" stop-color="#a9c6ff"/><stop offset=".55" stop-color="#4f7cff"/><stop offset="1" stop-color="#3559d6"/></radialGradient>
+  <radialGradient id="go" cx="34%" cy="26%" r="80%"><stop offset="0" stop-color="#ffd9a0"/><stop offset=".55" stop-color="#f59e0b"/><stop offset="1" stop-color="#d97706"/></radialGradient>
+  <radialGradient id="gg" cx="34%" cy="26%" r="80%"><stop offset="0" stop-color="#b4f0c8"/><stop offset=".55" stop-color="#2fb564"/><stop offset="1" stop-color="#1f8f4c"/></radialGradient>
+  <filter id="sh" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#1b2a55" flood-opacity=".22"/></filter>
+<clipPath id="cl"><rect x="30" y="70" width="520" height="460" rx="18"/></clipPath></defs>
+<rect width="1200" height="600" fill="var(--bg)"/>
+
+<text x="34" y="46" font-size="24" class="t b">Claude Code chat</text>
+<rect x="30" y="70" width="520" height="460" rx="18" fill="var(--card)" stroke="var(--line)"/>
+<g clip-path="url(#cl)"><g class="roll">
+  <rect x="150" y="96" width="370" height="104" rx="18" fill="var(--me)"/>
+  <text x="172" y="130" font-size="19" class="t">Fix the login bug. Make the logo</text><text x="172" y="157" font-size="19" class="t">bigger. Write the launch email.</text><text x="172" y="184" font-size="19" class="t">And check our prices.</text>
+  <rect x="70" y="232" width="400" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="254" width="430" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="276" width="360" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="298" width="410" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="320" width="280" height="10" rx="5" fill="var(--skel)"/>
+  <rect x="70" y="362" width="420" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="384" width="380" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="406" width="440" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="428" width="300" height="10" rx="5" fill="var(--skel)"/>
+  <rect x="60" y="462" width="400" height="38" rx="10" fill="#f59e0b" fill-opacity=".18" class="qline"/>
+  <text x="74" y="487" font-size="19" class="t qline">Mention the discount in the email?</text>
+  <rect x="70" y="524" width="430" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="546" width="390" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="568" width="420" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="590" width="350" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="612" width="410" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="634" width="260" height="10" rx="5" fill="var(--skel)"/>
+  <rect x="70" y="676" width="400" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="698" width="440" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="720" width="370" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="742" width="420" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="764" width="300" height="10" rx="5" fill="var(--skel)"/>
+  <rect x="70" y="806" width="430" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="828" width="380" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="850" width="410" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="872" width="340" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="894" width="420" height="10" rx="5" fill="var(--skel)"/><rect x="70" y="916" width="280" height="10" rx="5" fill="var(--skel)"/>
+</g></g>
+<text x="290" y="566" font-size="19" text-anchor="middle" class="m">everything scrolls away</text>
+
+<circle cx="600" cy="300" r="26" fill="var(--card)" stroke="var(--line)"/>
+<path d="M590 300h18m-7-8 8 8-8 8" fill="none" stroke="var(--mut)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+
+<text x="654" y="46" font-size="24" class="t b">Ekran, next to the chat</text>
+<rect x="650" y="70" width="520" height="460" rx="18" fill="var(--card)" stroke="var(--line)"/>
+
+    <g class="pop p0" style="transform-origin:790px 200px">
+      <circle cx="790" cy="200" r="64" fill="url(#gb)" filter="url(#sh)"/>
+      <circle cx="790" cy="200" r="64" fill="url(#gg)" class="turn" style="animation-name:turn40"/>
+      <text x="790" y="195.15" text-anchor="middle" font-size="19" class="w b">Login</text><text x="790" y="218.15" text-anchor="middle" font-size="19" class="w b">bug</text>
+    </g>
+
+    <g class="pop p1" style="transform-origin:1030px 196px">
+      <circle cx="1030" cy="196" r="72" fill="url(#gb)" filter="url(#sh)"/>
+      <circle cx="1030" cy="196" r="72" fill="url(#go)" class="turn" style="animation-name:turn52"/>
+      <text x="1030" y="191.15" text-anchor="middle" font-size="19" class="w b">Launch</text><text x="1030" y="214.15" text-anchor="middle" font-size="19" class="w b">email</text>
+    </g>
+
+    <g class="pop p2" style="transform-origin:800px 388px">
+      <circle cx="800" cy="388" r="60" fill="url(#gb)" filter="url(#sh)"/>
+      
+      <text x="800" y="383.15" text-anchor="middle" font-size="19" class="w b">Bigger</text><text x="800" y="406.15" text-anchor="middle" font-size="19" class="w b">logo</text>
+    </g>
+
+    <g class="pop p3" style="transform-origin:1030px 392px">
+      <circle cx="1030" cy="392" r="62" fill="url(#gb)" filter="url(#sh)"/>
+      <circle cx="1030" cy="392" r="62" fill="url(#gg)" class="turn" style="animation-name:turn70"/>
+      <text x="1030" y="387.15" text-anchor="middle" font-size="19" class="w b">Check</text><text x="1030" y="410.15" text-anchor="middle" font-size="19" class="w b">prices</text>
+    </g>
+<g class="need"><circle cx="1084" cy="140" r="17" fill="#fff" stroke="#f59e0b" stroke-width="3"/><text x="1084" y="147" text-anchor="middle" font-size="20" font-weight="800" fill="#d97706">?</text>
+<text x="1030" y="296" text-anchor="middle" font-size="17" font-weight="700" fill="#d97706">needs your answer</text></g>
+<g font-size="17" class="m">
+  <circle cx="700" cy="497" r="8" fill="#4f7cff"/><text x="716" y="503">working</text>
+  <circle cx="850" cy="497" r="8" fill="#f59e0b"/><text x="866" y="503">needs you</text>
+  <circle cx="1020" cy="497" r="8" fill="#2fb564"/><text x="1036" y="503">done</text>
+</g>
+<text x="910" y="566" font-size="19" text-anchor="middle" class="m">everything in sight</text>
+</svg>

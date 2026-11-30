@@ -1,0 +1,263 @@
+<style>
+svg.th{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.g{z-index:3;padding:4px 6px;border-radius:9px;transition:background .2s,box-shadow .2s,opacity .3s}
+.g.tgt{background:color-mix(in oklab,var(--c) 18%,transparent);box-shadow:0 0 0 1.5px var(--c)}
+.g.pale{opacity:.4}
+.g u{text-decoration:none;margin-left:2px;width:18px;height:16px;border-radius:5px;display:grid;place-items:center;color:var(--ink-3);font-weight:800;letter-spacing:1px;cursor:pointer;opacity:0;transition:opacity .2s,background .2s}
+.g:hover u,.g.menu u{opacity:1}
+.g u:hover{background:var(--fill-2)}
+.b{--d:72px;font-size:11px;padding:10px;cursor:grab}
+.g{font-size:12.5px}
+.new{position:absolute;left:0;top:0;z-index:4;padding:3px 8px;border-radius:9px;font-size:10.5px;font-weight:650;white-space:nowrap;color:var(--accent-ink);pointer-events:none;opacity:0;transition:opacity .2s}
+.new.on{opacity:1}
+.plus{position:absolute;left:0;top:0;z-index:6;font-size:12px;font-weight:750;color:var(--c);pointer-events:none;animation:pl 1.1s ease-out forwards}
+@keyframes pl{0%{opacity:0;translate:0 6px}25%{opacity:1;translate:0 0}100%{opacity:0;translate:0 -14px}}
+.pop{position:absolute;z-index:10;width:170px;padding:8px;border-radius:14px;display:none}
+.pop.on{display:block}
+.pop input{width:100%;height:26px;border:0;border-radius:8px;padding:0 8px;font:600 12px/1 inherit;color:var(--ink);background:var(--fill);outline:none}
+.pop .sw{display:flex;gap:6px;margin-top:7px}
+.pop .sw button{width:20px;height:20px;border-radius:50%;background:oklch(.66 .17 var(--h));box-shadow:inset 0 0 0 .5px rgba(0,0,0,.1)}
+.pop .sw button.on{box-shadow:0 0 0 2px var(--card),0 0 0 3.5px oklch(.66 .17 var(--h))}
+</style>
+<div class="st" id="st">
+  <svg class="th" id="th"><line id="ln" stroke-linecap="round"/></svg>
+  <div class="new gl" id="nw"></div>
+  <div class="pop gl" id="pop"><input id="nm" maxlength="22"><div class="sw" id="sw"></div></div>
+</div>
+<script>
+K.go(() => {
+
+const st = K.$('#st'), L = K.L, ln = K.$('#ln'), nw = K.$('#nw'), pop = K.$('#pop');
+const HUES = [330, 200, 160, 265, 20, 230];
+nw.textContent = L('Новая группа', 'New group');
+K.hint(st, L('Тащи пузырь в другую группу или группу за название', 'Drag a bubble to another group, or a group by its name'));
+let G = [], B = [];
+const RING = (n) => (n > 1 ? (n > 2 ? Math.max(43, (n * 74) / 6.283) : 38) : 0);
+const R = (g) => { const n = B.filter((b) => b.g === g).length; return n > 1 ? Math.max(82, RING(n) + 42) : 54; };
+function mkGroup(o) {
+  const g = { ...o, tx: o.x, ty: o.y };
+  g.halo = K.halo(st, o.h, 70);
+  g.el = K.grp(st, { x: o.x, y: o.y, h: o.h, t: o.t, n: 0 });
+  K.el('u', '', g.el, '···').onpointerdown = (e) => { e.stopPropagation(); openPop(g); };
+  g.el.classList.add('grab');
+  K.drag(g.el, st, {
+    start(p) { g.dx = g.tx - p.x; g.dy = g.ty - p.y; g.el.classList.add('held'); pop.classList.remove('on'); },
+    move(p) { g.tx = p.x + g.dx; g.ty = p.y + g.dy; near(g); },
+    end() { g.el.classList.remove('held'); const t = G.find((o) => o.el.classList.contains('tgt')); G.forEach((o) => o.el.classList.remove('tgt')); g.mt = 0; if (t) merge(g, t); },
+  });
+  G.push(g);
+  return g;
+}
+function mkBub(g, t, off) {
+  const b = { g, t, x: g.x, y: g.y };
+  b.el = K.bub(st, { x: g.x, y: g.y, h: g.h, t });
+  b.el.style.zIndex = 2;
+  K.drag(b.el, st, {
+    start(p) { b.held = true; b.dx = b.x - p.x; b.dy = b.y - p.y; b.el.classList.add('held'); pop.classList.remove('on'); },
+    move(p) { b.x = Math.max(36, Math.min(st.clientWidth - 36, p.x + b.dx)); b.y = Math.max(36, Math.min(st.clientHeight - 36, p.y + b.dy)); judge(b); },
+    end() { b.held = false; b.el.classList.remove('held'); drop(b); },
+  });
+  B.push(b);
+  return b;
+}
+// куда ляжет пузырь, который тащат
+function judge(b) {
+  const own = b.g;
+  const edge = b.edge ?? (b.edge = R(own));
+  const tgt = G.find((g) => g !== own && Math.hypot(b.x - g.x, b.y - g.y) < R(g) + 36);
+  const far = Math.hypot(b.x - own.x, b.y - own.y) - edge;
+  G.forEach((g) => g.el.classList.toggle('tgt', g === tgt));
+  b.mode = tgt ? tgt : far > 40 && B.filter((x) => x.g === own).length > 1 ? 'new' : null;
+  const nb = G.filter((g) => g !== own).map((g) => [g, Math.hypot(b.x - g.x, b.y - g.y) - R(g) - 36]).sort((a, c) => a[1] - c[1])[0];
+  b.mo = nb && nb[0]; b.mt = nb ? Math.max(0, Math.min(1, 1 - nb[1] / 70)) : 0;
+  const thread = !tgt && far > 0 && far <= 40;
+  ln.setAttribute('x1', own.x); ln.setAttribute('y1', own.y + 6);
+  ln.setAttribute('x2', b.x); ln.setAttribute('y2', b.y);
+  ln.setAttribute('stroke', `oklch(.66 .16 ${own.h})`);
+  ln.setAttribute('stroke-width', Math.max(0.6, 4 - far / 13));
+  ln.style.opacity = thread ? 0.75 : 0;
+  nw.classList.toggle('on', b.mode === 'new');
+  K.at(nw, b.x - 40, b.y + 42 > st.clientHeight - 24 ? b.y - 64 : b.y + 42);
+  own.el.classList.toggle('pale', b.mode === 'new');
+}
+function drop(b) {
+  const own = b.g;
+  G.forEach((g) => g.el.classList.remove('tgt', 'pale'));
+  ln.style.opacity = 0;
+  nw.classList.remove('on');
+  if (b.mode === 'new') {
+    const used = G.map((g) => g.h);
+    const g = mkGroup({ x: b.x, y: Math.min(b.y, st.clientHeight - 60), h: HUES.find((h) => !used.includes(h)) ?? 265, t: L('Новая группа', 'New group') });
+    b.g = g;
+  } else if (b.mode) b.g = b.mode;
+  b.mode = null;
+  b.edge = null;
+  b.mt = 0; b.mp = 0;
+  if (!B.some((x) => x.g === own)) remove(own);
+  paint();
+}
+function near(g) {
+  const nb = G.filter((o) => o !== g).map((o) => [o, Math.hypot(o.x - g.tx, o.y - g.ty)]).sort((a, c) => a[1] - c[1])[0];
+  g.mo = nb && nb[0]; g.mt = nb ? Math.max(0, Math.min(1, (160 - nb[1]) / 90)) : 0;
+  G.forEach((o) => o.el.classList.toggle('tgt', !!nb && o === g.mo && nb[1] < 70));
+}
+let gen = 0;
+function merge(a, t) {
+  const my = gen, m = B.filter((b) => b.g === a).sort((p, q) => Math.hypot(p.x - t.x, p.y - t.y) - Math.hypot(q.x - t.x, q.y - t.y));
+  a.el.style.opacity = 0; a.halo.style.opacity = 0; a.mt = 1; a.mo = t;
+  m.forEach((b, i) => setTimeout(() => { if (my !== gen) return; b.g = t; paint(); if (i === m.length - 1) { remove(a); paint(); } }, 120 + i * 70));
+  const p = K.el('div', 'plus', st, '+' + m.length);
+  p.style.setProperty('--h', t.h);
+  K.at(p, t.x + 40, t.y + 8 - R(t) - 18);
+  setTimeout(() => p.remove(), 1200);
+}
+function remove(g) {
+  g.el.remove(); g.halo.remove();
+  G = G.filter((x) => x !== g);
+}
+function paint() {
+  for (const g of G) {
+    g.el.querySelector('s').textContent = B.filter((b) => b.g === g).length;
+    g.el.querySelector('b').textContent = g.t;
+    g.el.style.setProperty('--h', g.h);
+    g.halo.style.setProperty('--h', g.h);
+  }
+}
+function openPop(g) {
+  pop.classList.add('on');
+  const lr = g.el.getBoundingClientRect(), sr = st.getBoundingClientRect();
+  pop.style.left = Math.min(lr.right - sr.left + 8, st.clientWidth - 180) + 'px';
+  pop.style.top = Math.max(8, lr.top - sr.top - 6) + 'px';
+  const nm = K.$('#nm');
+  nm.value = g.t;
+  nm.oninput = () => { g.t = nm.value || '…'; paint(); };
+  nm.onkeydown = (e) => e.key === 'Enter' && pop.classList.remove('on');
+  const sw = K.$('#sw');
+  sw.innerHTML = '';
+  for (const h of HUES) {
+    const s = K.el('button', h === g.h ? 'on' : '', sw);
+    s.style.setProperty('--h', h);
+    s.onclick = () => { g.h = h; sw.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === s)); paint(); };
+  }
+  setTimeout(() => nm.focus(), 0);
+}
+st.addEventListener('pointerdown', (e) => { if (!pop.contains(e.target)) pop.classList.remove('on'); });
+function build() {
+  gen++;
+  K.$$('.plus').forEach((p) => p.remove());
+  G.forEach((g) => { g.el.remove(); g.halo.remove(); });
+  B.forEach((b) => b.el.remove());
+  G = []; B = [];
+  const w = st.clientWidth;
+  const a = mkGroup({ x: w * 0.28, y: 128, h: 330, t: L('Отчёт', 'Report') });
+  const c = mkGroup({ x: w * 0.68, y: 118, h: 200, t: L('Граф', 'Graph') });
+  mkBub(a, L('Лента в отчёте', 'Report feed'));
+  mkBub(a, L('Образец с ручками', 'Live knobs'));
+  mkBub(c, L('Колесо приближает', 'Wheel zooms'));
+  mkBub(c, L('Ярче в тёмной', 'Brighter dark'));
+  mkBub(c, L('Один вопрос', 'One question'));
+  paint();
+}
+// группа едет к цели одним куском: каждый кадр — треть пути; пузыри стоят вокруг центра своей группы
+K.frame(() => {
+  for (const g of G) {
+    g.x += (g.tx - g.x) / 3;
+    g.y += (g.ty - g.y) / 3;
+    const mem = B.filter((b) => b.g === g && !b.held);
+    const all = B.filter((b) => b.g === g);
+    const r = RING(all.length);
+    mem.forEach((b) => {
+      const i = all.indexOf(b);
+      const an = -Math.PI / 2 + (i / all.length) * Math.PI * 2 + 0.5;
+      const X = g.x + Math.cos(an) * r, Y = g.y + 8 + Math.sin(an) * r;
+      b.x += (X - b.x) * 0.22;
+      b.y += (Y - b.y) * 0.22;
+    });
+    const rr = R(g) + 14;
+    g.halo.style.width = g.halo.style.height = 2 * rr + 'px';
+    g.halo.style.marginLeft = g.halo.style.marginTop = -rr + 'px';
+    K.at(g.halo, g.x, g.y + 8);
+    K.at(g.el, g.x, g.y + 8 - R(g) - 4);
+  }
+  for (const g of G) { g.mp = (g.mp || 0) + ((g.mt || 0) - (g.mp || 0)) * 0.25; g.vh = g.mo ? mix(g.h, g.mo.h, g.mp) : g.h; g.el.style.setProperty('--h', g.vh); g.halo.style.setProperty('--h', g.vh); }
+  for (const b of B) {
+    K.at(b.el, b.x, b.y);
+    let h = b.g.h;
+    if (b.held && b.mo) { b.mp = (b.mp || 0) + (b.mt - (b.mp || 0)) * 0.3; h = mix(h, b.mo.h, b.mp); }
+    else if (b.g.mo && b.g.mp > 0.001) { const t = b.g.mo, d = Math.hypot(b.x - t.x, b.y - t.y), all = B.filter((x) => x.g === b.g).map((x) => Math.hypot(x.x - t.x, x.y - t.y)), lo = Math.min(...all), hi = Math.max(...all), r = hi > lo ? (d - lo) / (hi - lo) : 0; h = mix(h, t.h, Math.max(0, Math.min(1, b.g.mp * 1.6 - r * 0.6))); }
+    b.el.style.setProperty('--h', h);
+  }
+});
+function mix(a, b, p) { return a + ((((b - a) % 360) + 540) % 360 - 180) * p; }
+build();
+const grabAt = async (c, b, x, y, ms) => {
+  c.show(b.x + 30, b.y + 40);
+  await c.to(b.x, b.y, 600);
+  c.down();
+  b.held = true; b.demo = true; b.el.classList.add('held');
+  await c.to(x, y, ms, (X, Y) => { b.x = X; b.y = Y; judge(b); });
+  await c.wait(250);
+  c.up();
+  b.held = false; b.demo = false; b.el.classList.remove('held');
+  drop(b);
+};
+K.demo(st, {
+  reset() { pop.classList.remove('on'); build(); },
+  stop() {
+    // показ прервали посреди переноса — отпустить то, что несла рука
+    B.filter((b) => b.held && b.demo).forEach((b) => { b.held = false; b.demo = false; b.el.classList.remove('held'); drop(b); });
+    G.forEach((g) => g.el.classList.remove('held'));
+  },
+  async play(c) {
+    await c.wait(500);
+    const a = G[0], b = B[2];
+    await grabAt(c, b, a.x + 30, a.y + 20, 1300);
+    await c.wait(1100);
+    const lab = a.el.getBoundingClientRect(), s = st.getBoundingClientRect();
+    const lx = lab.left - s.left + 30, ly = lab.top - s.top + lab.height / 2;
+    await c.to(lx, ly, 700);
+    c.down(); a.el.classList.add('held');
+    const tx0 = a.tx, ty0 = a.ty;
+    await c.to(lx + 60, ly + 40, 1000, (X, Y) => { a.tx = tx0 + (X - lx); a.ty = ty0 + (Y - ly); });
+    c.up(); a.el.classList.remove('held');
+    await c.wait(700);
+    // три точки у названия: своё имя и цвет
+    const dots = a.el.querySelector('u');
+    a.el.classList.add('menu');
+    let r = dots.getBoundingClientRect();
+    await c.to(r.left - s.left + r.width / 2, r.top - s.top + r.height / 2, 600);
+    c.down(); await c.wait(100); openPop(a); c.up();
+    await c.wait(500);
+    const nm = K.$('#nm');
+    for (const ch of L(' и пузыри', ' & bubbles')) { await c.wait(70); nm.value += ch; nm.oninput(); }
+    await c.wait(400);
+    const sw = K.$$('#sw button')[5];
+    r = sw.getBoundingClientRect();
+    await c.to(r.left - s.left + r.width / 2, r.top - s.top + r.height / 2, 600);
+    c.down(); await c.wait(100); sw.click(); c.up();
+    await c.wait(900);
+    pop.classList.remove('on'); a.el.classList.remove('menu'); nm.blur();
+    await c.wait(700);
+    const d = B[4];
+    await grabAt(c, d, d.x + 30, 268, 1400);
+    await c.wait(1000);
+    // группа к группе: цвет перетекает от расстояния, пузыри вливаются по одному
+    const ng = G[G.length - 1], tg = G[1];
+    if (ng && tg && ng !== tg) {
+      const lb = ng.el.getBoundingClientRect();
+      const gx = lb.left - s.left + 24, gy = lb.top - s.top + lb.height / 2;
+      await c.to(gx, gy, 700);
+      c.down(); ng.el.classList.add('held');
+      const x0 = ng.tx, y0 = ng.ty, ex = tg.x - x0 + 10, ey = tg.y - y0 + 20;
+      await c.to(gx + ex, gy + ey, 1900, (X, Y) => { ng.tx = x0 + (X - gx); ng.ty = y0 + (Y - gy); near(ng); });
+      await c.wait(200);
+      c.up(); ng.el.classList.remove('held');
+      G.forEach((o) => o.el.classList.remove('tgt')); ng.mt = 0;
+      merge(ng, tg);
+    }
+    c.hide();
+    await c.wait(2200);
+  },
+});
+});
+</script>

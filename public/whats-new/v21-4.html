@@ -1,0 +1,36 @@
+<style>
+.col{position:absolute;left:12px;top:12px;width:170px;display:flex;flex-direction:column;gap:7px;z-index:4;scrollbar-width:none}
+.col .wid{position:relative;left:0;width:auto;flex:none}
+.st.now .col{bottom:54px;overflow-y:auto;-webkit-mask-image:linear-gradient(#000 calc(100% - 22px),transparent);mask-image:linear-gradient(#000 calc(100% - 22px),transparent)}
+.back{position:absolute;left:12px;bottom:12px;z-index:3;height:32px;padding:0 12px;border-radius:16px;display:flex;align-items:center;font-size:11.5px;font-weight:650}
+.st.was .back{outline:2px dashed color-mix(in oklab,var(--bad) 60%,transparent);outline-offset:3px}
+.fld .b{--d:60px;font-size:9.5px}
+</style>
+<div class="st" id="st"><div class="fld" id="fld"></div><div class="back gl" id="bk"></div><div class="col" id="col"></div></div>
+<script>
+K.go(() => {
+
+const st = K.$('#st'), L = K.L, col = K.$('#col');
+K.$('#bk').textContent = L('Изнанка', 'Underside');
+const T = [[L('Сроки выпуска', 'Release dates'), 265], [L('Список дел', 'To-do list'), 200], [L('Цифры недели', 'Week numbers'), 330], [L('Картинки фона', 'Backgrounds'), 160], [L('Правила', 'Rules'), 20], [L('Вопросы', 'Questions'), 230], [L('Идеи', 'Ideas'), 300]];
+T.forEach(([t, h]) => { const w = K.el('div', 'wid gl hue', col, `<div class="wh"><i></i><span>${t}</span></div><div class="wt">${L('Главная фраза отчёта', 'Report summary line')}</div>`); w.style.setProperty('--h', h); });
+[[0.5, 0.35, 265, L('Отчёт', 'Report')], [0.72, 0.55, 200, L('Граф', 'Graph')], [0.55, 0.78, 160, L('Вопрос', 'Question')]].forEach(([x, y, h, t]) => K.bub(K.$('#fld'), { x: x * st.clientWidth, y: y * st.clientHeight, h, t }));
+const hint = K.hint(st, L('Покрути столбик слева', 'Scroll the left column'));
+hint.style.left = '62%';
+const seg = K.seg(st, () => (col.scrollTop = 0));
+K.demo(st, {
+  reset() { col.scrollTop = 0; },
+  async play(c) {
+    await c.wait(1300);
+    if (seg.get() === 'now') {
+      const max = col.scrollHeight - col.clientHeight;
+      await c.tween(1600, (k) => (col.scrollTop = k * max));
+      await c.wait(900);
+      await c.tween(1000, (k) => (col.scrollTop = (1 - k) * max));
+    } else await c.wait(3000);
+    await c.wait(700);
+    seg.set(seg.get() === 'was' ? 'now' : 'was');
+  },
+});
+});
+</script>

@@ -1,0 +1,220 @@
+/* ───────────── Экран Claude · токены и основа ───────────── */
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+
+  --bg-0: #f7f8fc;
+  --bg-1: #eceef6;
+  --ink: #1d1d1f;
+  --ink-2: rgba(40, 42, 54, 0.72);
+  --ink-3: rgba(40, 42, 54, 0.46);
+  --ink-4: rgba(40, 42, 54, 0.22);
+  --hairline: rgba(20, 24, 50, 0.09);
+  --fill: rgba(20, 24, 50, 0.05);
+  --fill-2: rgba(20, 24, 50, 0.09);
+
+  --glass: rgba(255, 255, 255, 0.62);
+  --glass-strong: rgba(255, 255, 255, 0.82);
+  --glass-edge: rgba(255, 255, 255, 0.85);
+  --glass-shadow: 0 0.5px 0 rgba(255, 255, 255, 0.9) inset, 0 1px 2px rgba(22, 26, 60, 0.05), 0 10px 30px -10px rgba(22, 26, 60, 0.16), 0 30px 70px -30px rgba(22, 26, 60, 0.2);
+  --sheet: rgba(250, 250, 253, 0.86);
+  --card: rgba(255, 255, 255, 0.7);
+  --scrim: rgba(226, 229, 240, 0.5);
+
+  --accent: #3a6ff2;
+  --accent-ink: #2456d6;
+  --ok: oklch(0.66 0.15 155);
+  --warn: oklch(0.74 0.15 70);
+  --bad: oklch(0.64 0.19 22);
+  --info: oklch(0.64 0.16 255);
+  --work: oklch(0.62 0.17 290);
+  --idea: oklch(0.66 0.13 85);
+  /* надпись на цветной заливке (акцент, «готово», «ждёт»): белая в светлой теме, тёмная в тёмной — там заливки светлые */
+  --on-color: #fff;
+
+  /* множитель насыщенности: на Изнанке палитра приглушается */
+  --cm: 1;
+  --s: 1;
+
+  --spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
+  --spring-soft: linear(0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%, 0.849 31.5%, 0.937 38.1%, 0.968 41.8%, 0.991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001 85.9%, 1);
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  /* почти чёрный, но с холодным оттенком (вариант RD-V1-A): на нём горят пузыри; чистый #000 не берём — стекло и текст на нём режут глаз */
+  --bg-0: #090a0f;
+  --bg-1: #0d0f15;
+  /* Текст в темноте — не чисто белый: белое на почти чёрном «звенит» и расплывается. Чуть приглушённый светлый — 12:1 и выше.
+     Третий уровень (время, счёт, пояснения) поднят до 4,5:1 — раньше был около 3,9:1 и читался с трудом. */
+  --ink: #ececf1;
+  --ink-2: rgba(232, 233, 242, 0.74);
+  --ink-3: rgba(232, 233, 242, 0.56);
+  --ink-4: rgba(232, 233, 242, 0.22);
+  --hairline: rgba(255, 255, 255, 0.1);
+  --fill: rgba(255, 255, 255, 0.06);
+  --fill-2: rgba(255, 255, 255, 0.11);
+
+  --glass: rgba(38, 41, 54, 0.58);
+  --glass-strong: rgba(40, 43, 56, 0.82);
+  --glass-edge: rgba(255, 255, 255, 0.14);
+  /* Тень на тёмном фоне не видна — стекло отделяется светлым верхним краем и тонким ободком, а тень только добавляет глубины. */
+  --glass-shadow: 0 0.5px 0 rgba(255, 255, 255, 0.2) inset, 0 0 0 0.5px rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 34px -10px rgba(0, 0, 0, 0.5), 0 30px 80px -30px rgba(0, 0, 0, 0.6);
+  --sheet: rgba(24, 26, 35, 0.86);
+  --card: rgba(255, 255, 255, 0.055);
+  --scrim: rgba(8, 9, 14, 0.55);
+
+  --accent: #6f9bff;
+  --accent-ink: #9dbbff;
+  --ok: oklch(0.76 0.15 155);
+  --warn: oklch(0.8 0.14 75);
+  --bad: oklch(0.72 0.17 22);
+  --info: oklch(0.74 0.13 255);
+  --work: oklch(0.74 0.14 290);
+  --idea: oklch(0.82 0.12 90);
+  --on-color: #0b1020;
+  color-scheme: dark;
+}
+
+/* Цвета категории: элемент задаёт --h (оттенок), класс .hue раскладывает его в набор тонов. */
+.hue {
+  /* Тёплые оттенки (оранжевый) при той же светлоте выглядят бурыми — им добавляется свет. 1 у оттенка 60, 0 дальше 90° от него. */
+  --warm: max(0, cos(calc((var(--h) - 60) * 1deg)));
+  /* Второй оттенок для перелива в стекле: сосед по кругу на 36°. Тёплые (до 95) уходят к красному, остальные — дальше по кругу:
+     так перелив никогда не попадает в жёлто-оливковую полосу. */
+  --sg: clamp(-1, calc((var(--h) - 95) * 1000), 1);
+  --h2: calc(var(--h) + 36 * var(--sg));
+  --c-accent: oklch(calc(0.6 + 0.09 * var(--warm)) calc(0.19 * var(--cm)) var(--h));
+  --c-ink: oklch(calc(0.33 + 0.05 * var(--warm)) calc(0.11 * var(--cm)) var(--h));
+  --c-soft: oklch(0.95 calc(0.035 * var(--cm)) var(--h));
+  --c-tint: oklch(0.88 calc(0.075 * var(--cm)) var(--h));
+  --c-glow: oklch(0.62 calc(0.17 * var(--cm)) var(--h) / 0.42);
+}
+:root[data-theme='dark'] .hue {
+  /* На Изнанке цвет приглушён (--cm), а приглушённый жёлтый в темноте — хаки. Тёплым оставляем больше цвета: выходит чистое золото. */
+  --c-accent: oklch(0.78 calc(0.13 * max(var(--cm), 0.68 * var(--warm) * clamp(0, (var(--cm) - 0.2) * 100, 1))) var(--h));
+  --c-ink: oklch(0.93 calc(0.05 * var(--cm)) var(--h));
+  /* Тёмный оранжевый и жёлтый — это бурый. Тёплым оттенкам в подложках чуть больше света и меньше цвета: тёплый серый вместо грязи. */
+  --c-soft: oklch(calc(0.3 + 0.02 * var(--warm)) calc(0.045 * var(--cm) * (1 - 0.35 * var(--warm))) var(--h));
+  --c-tint: oklch(calc(0.42 + 0.06 * var(--warm)) calc(0.09 * var(--cm) * (1 - 0.2 * var(--warm))) var(--h));
+  --c-glow: oklch(0.6 calc(0.17 * var(--cm)) var(--h) / 0.4);
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--ink);
+  background: var(--bg-0);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+input, textarea { font: inherit; color: inherit; }
+a { color: var(--accent-ink); text-decoration: none; }
+a:hover { text-decoration: underline; }
+:focus-visible { outline: 2.5px solid color-mix(in oklab, var(--accent) 70%, transparent); outline-offset: 2px; border-radius: 8px; }
+::selection { background: color-mix(in oklab, var(--accent) 28%, transparent); }
+.selectable { user-select: text; -webkit-user-select: text; }
+
+/* Материал панелей и контролов. По HIG стекло — для слоя навигации над контентом; стекло на стекло не кладём. */
+.glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  border: 0.5px solid var(--glass-edge);
+  box-shadow: var(--glass-shadow);
+}
+:root[data-transparency='reduced'] .glass { background: var(--glass-strong); backdrop-filter: none; -webkit-backdrop-filter: none; }
+
+.app {
+  position: fixed; inset: 0; overflow: hidden;
+  background:
+    radial-gradient(1100px 700px at 12% -5%, color-mix(in oklab, var(--bg-0) 60%, white) 0%, transparent 60%),
+    linear-gradient(180deg, var(--bg-0), var(--bg-1));
+  transition: background 0.6s var(--ease);
+}
+:root[data-theme='dark'] .app {
+  background:
+    radial-gradient(1100px 700px at 12% -5%, #141722 0%, transparent 60%),
+    linear-gradient(180deg, var(--bg-0), var(--bg-1));
+}
+/* Изнанка: тот же мир с обратной стороны стекла — свет холоднее и ниже, палитра приглушена. */
+:root[data-side='back'] { --cm: 0.42; --bg-0: #e6e7ee; --bg-1: #d6d8e3; --glass: rgba(244, 245, 250, 0.55); }
+/* в тёмной Изнанка глубже лицевой, но не чёрная: на чистом чёрном стекло и текст режут глаз */
+:root[data-side='back'][data-theme='dark'] { --bg-0: #07080c; --bg-1: #0b0c12; --glass: rgba(30, 32, 42, 0.6); }
+.app::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.7s var(--ease); z-index: 1;
+  background: radial-gradient(120% 90% at 50% 110%, transparent 40%, rgba(40, 44, 80, 0.2) 100%), repeating-linear-gradient(115deg, rgba(255,255,255,0.05) 0 2px, transparent 2px 7px);
+}
+:root[data-side='back'] .app::after { opacity: 1; }
+
+/* Переворот на Изнанку */
+.stage { position: absolute; inset: 0; perspective: 1800px; }
+.stage-inner { position: absolute; inset: 0; transform-origin: 50% 50%; backface-visibility: hidden; }
+.stage[data-flip='out'] .stage-inner { animation: sink-out 0.3s cubic-bezier(0.5, 0, 0.7, 0.5) forwards; }
+.stage[data-flip='in'] .stage-inner { animation: sink-in 0.62s cubic-bezier(0.2, 0.7, 0.2, 1) forwards; }
+@keyframes sink-out { to { transform: scale(0.97); } }
+@keyframes sink-in { from { transform: scale(1.035); } to { transform: none; } }
+/* Переход на Изнанку — ровный круг из кнопки (View Transitions): старая сторона стоит, новая проявляется в растущем круге.
+   Свои анимации браузера выключены — круг и обод задаёт store.flipTo. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+/* Тень у края круга — внутри него, на новой стороне: будто старая сторона лежит сверху и отбрасывает тень в открывшийся круг.
+   Ручки: --fs-a сила, --fs-w ширина, --fs-c цвет. Радиус --sb растёт вместе с кругом. */
+@property --sb { syntax: '<length>'; inherits: false; initial-value: 0px; }
+:root { --fs-a: 0.12; --fs-w: 48px; --fs-c: 0 0 0; } /* подобрал пользователь ручками */
+:root[data-theme='dark'] { --fs-a: 0.45; }
+.flip-shade { position: fixed; inset: 0; z-index: 40; pointer-events: none;
+  background: radial-gradient(circle at var(--sx) var(--sy), transparent calc(var(--sb) - var(--fs-w)), rgb(var(--fs-c) / var(--fs-a)) var(--sb), transparent calc(var(--sb) + 1px)); }
+
+/* мелочи */
+.kbd { font: 500 11px/1 var(--font); padding: 3px 5px; border-radius: 5px; background: var(--fill); color: var(--ink-3); border: 0.5px solid var(--hairline); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-accent); flex: none; }
+.scroll { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--ink-4) transparent; }
+/* Вложенные области с горизонтальной прокруткой (таблица, схема, diff). Вертикальная прокрутка должна
+   проходить сквозь них к листу отчёта: с overscroll-behavior: contain колесо над таблицей «застревало». */
+.scroll-x { overflow-x: auto; overflow-y: hidden; overscroll-behavior: contain auto; scrollbar-width: thin; scrollbar-color: var(--ink-4) transparent; }
+.scroll::-webkit-scrollbar { width: 9px; }
+.scroll::-webkit-scrollbar-thumb { background: var(--ink-4); border-radius: 9px; border: 3px solid transparent; background-clip: content-box; }
+
+:root[data-motion='reduced'] *, :root[data-motion='reduced'] *::before, :root[data-motion='reduced'] *::after { animation: none !important; transition: none !important; }
+
+.boot { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 24px; }
+.boot h2 { margin: 12px 0 0; font-size: 24px; font-weight: 680; letter-spacing: -0.02em; }
+.boot p { margin: 0; max-width: 460px; color: var(--ink-2); }
+.problems { position: absolute; left: 50%; bottom: 70px; transform: translateX(-50%); z-index: 30; display: flex; flex-direction: column; gap: 2px; padding: 10px 16px; border-radius: 16px; font-size: 12.5px; max-width: min(560px, 92vw); color: var(--ink-2); }
+.problems b { color: var(--bad); font-size: 13px; }
+
+/* «Понизить прозрачность»: материалы становятся плотными, размытие отключается */
+:root[data-transparency='reduced'] { --glass: var(--glass-strong); --sheet: color-mix(in oklab, var(--bg-0) 96%, var(--ink)); --scrim: color-mix(in oklab, var(--bg-1) 88%, transparent); }
+:root[data-transparency='reduced'] .sheet, :root[data-transparency='reduced'] .sheet-scrim, :root[data-transparency='reduced'] .inbox, :root[data-transparency='reduced'] .stories-scrim, :root[data-transparency='reduced'] .spot-scrim { -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-transparency='reduced'] .inbox { background: var(--bg-0); }
+/* «Увеличить контраст»: плотнее вторичный текст и заметные границы */
+:root[data-contrast='more'] { --ink-2: color-mix(in oklab, var(--ink) 88%, transparent); --ink-3: color-mix(in oklab, var(--ink) 70%, transparent); --ink-4: color-mix(in oklab, var(--ink) 40%, transparent); --hairline: color-mix(in oklab, var(--ink) 38%, transparent); --glass-edge: color-mix(in oklab, var(--ink) 45%, transparent); }
+
+/* экран споткнулся: вместо белой страницы */
+.crash { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 24px; text-align: center; background: var(--bg-0, #f6f7fb); color: var(--ink, #1d1d1f); font: 16px/1.45 -apple-system, "SF Pro Text", system-ui, sans-serif; }
+.crash h1 { margin: 0; font-size: 28px; font-weight: 720; letter-spacing: -0.02em; }
+.crash p { margin: 0; max-width: 460px; color: var(--ink-2, #55566a); }
+.crash button { margin-top: 8px; height: 42px; padding: 0 20px; border: 0; border-radius: 21px; font: inherit; font-weight: 650; color: #fff; background: var(--accent, #3b6cf6); cursor: pointer; }
+.crash-note { font-size: 12.5px; color: var(--ink-3, #8a8b99) !important; overflow-wrap: anywhere; }
+
+/* плашка о проблемах с данными не ложится на открытый отчёт: её видно на графе, отчёт говорит о своём сам */
+.app:has(.sheet) .problems { display: none; }
+
+/* встроенный в отчёт Экран (решение 254): только граф — без шапки, строки внизу, полки слева и кнопок по углам */
+:root[data-embed='1'] .chrome { display: none; }
+.embed-merge { position: fixed; z-index: 50; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 18px; }
+.embed-merge button { height: 28px; padding: 0 14px; border-radius: 14px; font-size: 13px; font-weight: 640; color: var(--ink-2); transition: background 0.2s, color 0.2s; }
+.embed-merge button:hover { background: var(--fill-2); color: var(--ink); }
+.embed-merge button.on { color: var(--ink); background: var(--card); box-shadow: 0 1px 3px rgba(20, 24, 50, 0.14), inset 0 0 0 0.5px var(--hairline); }
+.embed-merge span { padding: 0 10px 0 6px; font-size: 12px; color: var(--ink-3); white-space: nowrap; }

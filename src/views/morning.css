@@ -1,0 +1,215 @@
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 44px; padding: 0 20px; border-radius: 22px; font-size: 15px; font-weight: 620; letter-spacing: -0.005em; background: var(--fill-2); white-space: nowrap; transition: transform 0.35s var(--spring), background 0.2s, filter 0.2s; }
+.btn:hover { transform: scale(1.035); background: var(--ink-4); }
+.btn:active { transform: scale(0.96); }
+.btn.primary { color: var(--on-color); background: var(--accent); box-shadow: 0 10px 24px -10px color-mix(in oklab, var(--accent) 80%, transparent); }
+:root[data-theme='dark'] .btn.primary { color: #0b1020; }
+.btn.primary:hover { filter: brightness(1.07); background: var(--accent); }
+.btn.ghost { padding: 0; width: 44px; background: none; color: var(--ink-2); }
+.btn.ghost:hover { background: var(--fill-2); }
+
+.morning { pointer-events: auto; width: min(560px, 100%); max-height: 100%; overflow-y: auto; scrollbar-width: none; padding: 30px 30px 26px; border-radius: 34px; text-align: center; background: var(--sheet); }
+.morning-face { display: grid; place-items: center; height: 92px; margin-bottom: 6px; }
+.morning h1 { margin: 0; font-size: clamp(32px, 6vw, 42px); line-height: 1.05; font-weight: 730; letter-spacing: -0.034em; }
+.morning-sub { margin: 10px auto 0; max-width: 400px; font-size: 16.500px; line-height: 1.4; color: var(--ink-2); text-wrap: pretty; }
+.morning-groups { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 24px 0 22px; text-align: left; }
+.morning-group { padding: 14px 14px 12px; border-radius: 22px; background: color-mix(in oklab, var(--gc) 11%, var(--card)); box-shadow: inset 0 0 0 0.500px color-mix(in oklab, var(--gc) 30%, transparent); min-width: 0; }
+.morning-group.empty { opacity: 0.45; }
+.morning-group-head b { display: block; font-size: 40px; line-height: 1; font-weight: 730; letter-spacing: -0.04em; color: color-mix(in oklab, var(--gc) 78%, var(--ink)); font-variant-numeric: tabular-nums; }
+.morning-group-head span { display: block; margin-top: 4px; font-size: 13.500px; font-weight: 640; }
+.morning-group ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 2px; }
+.morning-group li button { display: flex; align-items: flex-start; gap: 7px; width: 100%; padding: 4px 6px; margin-left: -6px; border-radius: 8px; font-size: 13px; line-height: 1.25; text-align: left; color: var(--ink-2); transition: background 0.15s, color 0.15s; }
+.morning-group li button:hover { background: var(--fill-2); color: var(--ink); }
+.morning-group li button .dot { width: 6px; height: 6px; margin-top: 5px; }
+.morning-group li.more { font-size: 12.500px; color: var(--ink-3); padding: 3px 0; }
+.morning-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+
+@media (max-width: 640px) {
+  .morning { padding: 24px 18px 20px; border-radius: 30px; }
+  .morning-groups { grid-template-columns: 1fr; }
+  .morning-group { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 10px; }
+  .morning-group ul { margin: 0; }
+}
+
+/* Сводка «Пока тебя не было»: окно-карусель над живым графом. Граф за окном мягко размыт и притушен (не заслонка),
+   а у пузыря текущей карточки в дымке ясное «окошко» (--reel-x/y/r ставит сводка) и кольцо его цвета. */
+.sheet-scrim:has(+ .sheet-wrap > .morning.reel) {
+  --reel-x: -999px; --reel-y: -999px; --reel-r: -60px;
+  background: color-mix(in oklab, var(--bg-0) 34%, transparent);
+  -webkit-backdrop-filter: blur(3.5px) saturate(0.85); backdrop-filter: blur(3.5px) saturate(0.85);
+  -webkit-mask-image: radial-gradient(circle at var(--reel-x) var(--reel-y), transparent var(--reel-r), #000 calc(var(--reel-r) + 22px));
+  mask-image: radial-gradient(circle at var(--reel-x) var(--reel-y), transparent var(--reel-r), #000 calc(var(--reel-r) + 22px));
+}
+:root[data-theme='dark'] .sheet-scrim:has(+ .sheet-wrap > .morning.reel) { background: rgba(6, 7, 12, 0.44); }
+.reel-ring-layer { position: absolute; inset: 0; z-index: 20; overflow: hidden; pointer-events: none; }
+.reel-ring { position: absolute; left: 0; top: 0; width: 0; height: 0; transition: opacity 0.3s; }
+.reel-ring i { position: absolute; left: calc(-1 * (var(--rr, 20px) + 7px)); top: calc(-1 * (var(--rr, 20px) + 7px)); width: calc(2 * (var(--rr, 20px) + 7px)); height: calc(2 * (var(--rr, 20px) + 7px)); border-radius: 50%; border: 2.5px solid var(--c-accent); box-shadow: 0 0 18px var(--c-glow), inset 0 0 10px var(--c-glow); }
+.reel-ring i:first-child { animation: reel-breathe 1.7s ease-in-out infinite; }
+.reel-ring i:last-child { border-width: 2px; box-shadow: none; animation: reel-echo 2.2s cubic-bezier(0.2, 0.7, 0.3, 1) infinite; }
+@keyframes reel-breathe { 50% { opacity: 0.45; } }
+@keyframes reel-echo { from { opacity: 0.75; transform: scale(1); } to { opacity: 0; transform: scale(1.45); } }
+
+/* окно — плотное стекло Экрана */
+.morning.reel { width: min(500px, 100%); height: min(572px, 100%); max-height: none; padding: 14px 16px 12px; border-radius: 28px; overflow: hidden; text-align: left; display: flex; flex-direction: column;
+  background: color-mix(in oklab, var(--sheet) 80%, var(--bg-0)); box-shadow: var(--glass-shadow), 0 40px 90px -36px rgba(20, 24, 60, 0.4); }
+.reel-view { flex: 1; min-height: 0; display: flex; flex-direction: column; touch-action: pan-y; }
+.reel-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 2px 2px 0 6px; font-size: 13px; font-weight: 640; color: var(--ink-3); }
+.reel-count { font-variant-numeric: tabular-nums; }
+.reel-x { margin-left: auto; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); background: var(--fill-2); transition: background 0.2s, color 0.2s; }
+.reel-x:hover { color: var(--ink); background: var(--ink-4); }
+.reel-stage { position: relative; flex: 1 1 auto; min-height: 0; margin-top: 10px; overflow: hidden; }
+.reel-frame { position: absolute; inset: 0; }
+.reel-card { position: relative; height: 100%; display: flex; flex-direction: column; }
+.reel-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 0 0 6px; -webkit-mask-image: linear-gradient(#000 calc(100% - 14px), transparent); mask-image: linear-gradient(#000 calc(100% - 14px), transparent); }
+
+/* сценка сверху: рисунок задачи целиком; нет его — картинка; нет и её — сценка по виду задачи */
+.reel-scene { position: relative; height: 196px; border-radius: 18px; overflow: hidden; background: color-mix(in oklab, var(--ink) 3%, var(--card)); box-shadow: inset 0 0 0 1px var(--hairline); }
+.reel-fit { position: absolute; inset: 0; overflow: hidden; }
+.reel-fit-in { padding: 8px 12px; transform-origin: 50% 0; }
+.reel-fit-in figure { margin: 0; }
+.reel-play { display: block; width: 100%; border: 0; border-radius: 12px; background: transparent; }
+.reel-scene.is-img img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.reel-scene.is-stub { background: radial-gradient(120% 90% at 50% 40%, color-mix(in oklab, var(--c-accent) 12%, var(--card)), color-mix(in oklab, var(--ink) 3%, var(--card))); }
+.reel-stub { display: block; width: 100%; height: 100%; }
+.reel-stub .rs-mates circle { fill: color-mix(in oklab, var(--c-accent) 30%, transparent); }
+.reel-stub .rs-halo { fill: color-mix(in oklab, var(--c-accent) 16%, transparent); transform-origin: 220px 95px; animation: rs-halo 2.8s ease-in-out infinite; }
+.reel-stub .rs-bub circle:first-child { fill: var(--c-accent); }
+.reel-stub .rs-bub { filter: drop-shadow(0 10px 18px var(--c-glow)); transform-origin: 220px 95px; animation: rs-bob 3.4s ease-in-out infinite; }
+.reel-stub .rs-check { fill: none; stroke: var(--on-color); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 64; stroke-dashoffset: 64; animation: rs-draw 3.4s var(--ease) infinite; }
+.reel-stub .rs-tail { fill: #fff; stroke: color-mix(in oklab, var(--c-accent) 45%, transparent); stroke-width: 1.5; }
+:root[data-theme='dark'] .reel-stub .rs-tail { fill: color-mix(in oklab, var(--c-accent) 18%, var(--bg-1)); }
+.reel-stub .rs-ask circle { fill: var(--c-accent); animation: rs-dot 1.3s ease-in-out infinite; }
+.reel-stub .rs-ask .rs-d2 { animation-delay: 0.16s; }
+.reel-stub .rs-ask .rs-d3 { animation-delay: 0.32s; }
+.reel-stub .rs-sparks circle { fill: var(--c-accent); transform-origin: 220px 95px; animation: rs-spark 2.6s var(--ease) infinite; }
+.reel-stub.is-news .rs-bub { animation: rs-pop 2.6s var(--spring) infinite; }
+@keyframes rs-halo { 50% { transform: scale(1.12); opacity: 0.6; } }
+@keyframes rs-bob { 50% { transform: translateY(-4px); } }
+@keyframes rs-draw { 0%, 12% { stroke-dashoffset: 64; } 38%, 100% { stroke-dashoffset: 0; } }
+@keyframes rs-dot { 0%, 60%, 100% { transform: translateY(0); opacity: 0.55; } 30% { transform: translateY(-5px); opacity: 1; } }
+@keyframes rs-spark { 0% { transform: scale(0.45); opacity: 0; } 25% { opacity: 1; } 70%, 100% { transform: scale(1.12); opacity: 0; } }
+@keyframes rs-pop { 0% { transform: scale(0.82); } 30%, 100% { transform: scale(1); } }
+
+/* метка вида с точкой цвета, крупное название, одна-две фразы */
+.reel-kind { display: flex; align-items: center; gap: 7px; margin: 14px 2px 0; font-size: 12.5px; font-weight: 720; letter-spacing: 0.01em; color: var(--k-ink); --k: oklch(0.62 0.18 292); --k-ink: oklch(0.48 0.17 292); }
+.reel-kind i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--k); box-shadow: 0 0 0 3px color-mix(in oklab, var(--k) 20%, transparent); }
+.reel-kind span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink-3); }
+.is-done .reel-kind { --k: oklch(0.66 0.16 150); --k-ink: oklch(0.5 0.14 150); }
+.is-news .reel-kind { --k: oklch(0.62 0.16 245); --k-ink: oklch(0.48 0.15 250); }
+.reel-kind.is-end { --k: var(--accent); --k-ink: var(--accent-ink); }
+:root[data-theme='dark'] .reel-kind { --k: oklch(0.74 0.15 292); --k-ink: oklch(0.82 0.11 292); }
+:root[data-theme='dark'] .is-done .reel-kind { --k: oklch(0.76 0.15 150); --k-ink: oklch(0.84 0.12 150); }
+:root[data-theme='dark'] .is-news .reel-kind { --k: oklch(0.74 0.13 245); --k-ink: oklch(0.84 0.1 245); }
+:root[data-theme='dark'] .reel-kind.is-end { --k: var(--accent); --k-ink: var(--accent-ink); }
+.reel-title { margin: 6px 2px 0; font-size: 23px; line-height: 1.17; font-weight: 740; letter-spacing: -0.02em; color: var(--ink); text-wrap: balance; overflow-wrap: anywhere; }
+.reel-text { margin: 7px 2px 0; font-size: 14.5px; line-height: 1.45; color: var(--ink-2); text-wrap: pretty; overflow-wrap: anywhere; }
+
+/* низ карточки — вопрос и настоящие кнопки ответа */
+.reel-panel { flex: none; margin-top: 8px; padding: 4px 2px 0; }
+.reel-q { margin: 0 0 9px; padding: 9px 12px; border-radius: 14px; font-size: 14.5px; line-height: 1.35; font-weight: 640; color: var(--ink); background: color-mix(in oklab, var(--c-accent) 9%, var(--card)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-accent) 20%, transparent); overflow-wrap: anywhere; }
+.reel-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.reel-opts .btn { height: auto; min-height: 40px; padding: 8px 17px; font-size: 14.5px; line-height: 1.2; white-space: normal; text-align: center; }
+.reel-card .btn.primary { background: var(--c-accent); color: var(--on-color); box-shadow: 0 10px 22px -10px var(--c-glow); }
+.reel-card .btn.primary:hover { background: var(--c-accent); }
+.reel-end .btn.primary { background: var(--accent); }
+.reel-side { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; padding-left: 4px; }
+.reel-side button, .reel-link { font-size: 13px; font-weight: 620; color: var(--ink-3); transition: color 0.15s; }
+.reel-side button:hover, .reel-link:hover { color: var(--ink); }
+.reel-link.is-right { margin-left: auto; }
+.reel-said { display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; font-size: 14px; font-weight: 640; color: var(--c-ink); }
+.reel-err { margin: 8px 0 0; font-size: 13px; color: var(--bad); }
+.reel-compose { display: flex; flex-direction: column; gap: 6px; }
+.reel-compose .reel-link { align-self: center; }
+.reel-won { display: flex; align-items: center; gap: 11px; min-height: 52px; padding: 0 4px; }
+.reel-check { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--on-color); background: var(--c-accent); box-shadow: 0 8px 20px -8px var(--c-glow); animation: reel-check 0.45s var(--spring) both; }
+@keyframes reel-check { from { opacity: 0; transform: scale(0.5); } }
+.reel-won b { display: block; font-size: 15.5px; font-weight: 720; color: var(--ink); }
+.reel-won > div > span { font-size: 13.5px; color: var(--ink-2); }
+.reel-fx { position: absolute; inset: 0; z-index: 3; overflow: hidden; pointer-events: none; }
+.reel-fx i { position: absolute; display: block; border-radius: 50%; will-change: transform, opacity; }
+
+/* последняя карточка: что идёт и что следом — номерами очереди в цветах задач */
+.reel-queue { list-style: none; margin: 14px 0 4px; padding: 0; display: grid; gap: 4px; }
+.reel-row { display: flex; align-items: center; gap: 11px; width: 100%; padding: 6px 8px 6px 4px; border-radius: 12px; text-align: left; transition: background 0.15s; }
+.reel-row:hover { background: var(--fill); }
+.reel-row b { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 12.5px; font-weight: 760; color: var(--on-color); background: var(--c-accent); box-shadow: 0 6px 14px -7px var(--c-glow); font-variant-numeric: tabular-nums; }
+.reel-row b.is-now { background: transparent; color: var(--c-accent); box-shadow: inset 0 0 0 2px var(--c-accent); }
+.reel-row span { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; line-height: 1.3; color: var(--ink); overflow-wrap: anywhere; }
+.reel-row em { flex: none; font-style: normal; font-size: 12px; font-weight: 680; color: var(--c-ink); padding: 2px 8px; border-radius: 9px; background: color-mix(in oklab, var(--c-accent) 14%, transparent); }
+
+/* низ окна: стрелки и точки (где ты; отвеченные — цветом задачи) */
+.reel-nav { flex: none; display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.reel-arrow { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: var(--ink); background: var(--fill-2); transition: background 0.2s, opacity 0.2s; }
+.reel-arrow:hover { background: var(--ink-4); }
+.reel-arrow:disabled { opacity: 0.3; pointer-events: none; }
+.reel-dots { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
+.reel-dots button { width: 7px; height: 7px; border-radius: 4px; background: var(--ink-4); transition: width 0.3s var(--ease), background 0.2s; }
+.reel-dots button.won { background: var(--c-accent); }
+.reel-dots button.is-end { margin-left: 4px; border-radius: 2px; }
+.reel-dots button.on { width: 20px; background: var(--accent); }
+.reel-dots button.on.won { background: var(--c-accent); }
+.reel-dots button:hover:not(.on) { background: var(--ink-3); }
+
+/* «меньше движения»: всё стоит, кольцо — ровное */
+:root[data-motion='reduced'] .reel-ring i, :root[data-motion='reduced'] .reel-stub *, :root[data-motion='reduced'] .reel-check { animation: none !important; }
+:root[data-motion='reduced'] .reel-ring i:last-child { display: none; }
+:root[data-motion='reduced'] .reel-stub .rs-check { stroke-dashoffset: 0; }
+:root[data-motion='reduced'] .reel-stub .rs-sparks circle { opacity: 0.8; }
+@media (max-width: 560px) {
+  .morning.reel { padding: 12px 12px 10px; border-radius: 24px; }
+  .reel-scene { height: 160px; }
+  .reel-title { font-size: 20px; }
+}
+
+/* Окно «Что нового»: то же стекло и та же ширина, что у сводки. Шапка и кнопка стоят, версии листаются внутри окна. */
+.morning.wn { display: flex; flex-direction: column; overflow: hidden; max-height: min(820px, 100%); padding-bottom: 22px; }
+.wn-face { height: 70px; margin-bottom: 4px; flex: none; }
+.morning.wn h1, .morning.wn .morning-sub { flex: none; }
+.wn-list { flex: 1 1 auto; min-height: 0; margin: 18px -12px 0; padding: 0 12px 4px; text-align: left; display: flex; flex-direction: column; gap: 18px; -webkit-mask-image: linear-gradient(transparent, #000 10px, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(transparent, #000 10px, #000 calc(100% - 18px), transparent); }
+.wn-ver header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 8px 2px 8px; }
+.wn-ver header b { font-size: 17px; font-weight: 740; letter-spacing: -0.012em; color: var(--ink); }
+.wn-ver header span { font-size: 13px; color: var(--ink-3); }
+.wn-ver ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.wn-ver li { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; align-items: start; padding: 12px 14px 12px 12px; border-radius: 18px; background: var(--card); box-shadow: inset 0 0 0 0.5px var(--hairline); }
+.wn-ic { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; color: var(--c-accent); background: color-mix(in oklab, var(--c-accent) 15%, transparent); }
+.wn-ver li b { display: block; font-size: 15px; font-weight: 680; line-height: 1.3; color: var(--ink); }
+.wn-ver li p { margin: 3px 0 0; font-size: 14px; line-height: 1.42; color: var(--ink-2); text-wrap: pretty; overflow-wrap: anywhere; }
+.morning.wn .morning-actions { flex: none; margin-top: 16px; }
+.morning.wn .morning-actions .btn { min-width: 160px; }
+@media (max-width: 640px) {
+  .wn-ver li { padding: 11px 12px 11px 10px; gap: 10px; }
+}
+
+/* полоски сторис (решение 247): пройденные — полные, текущая наполняется, вопросы — отмечены тёплым и ждут */
+.reel-bars { flex: none; display: flex; gap: 4px; padding: 0 6px; }
+.reel-bars i { position: relative; flex: 1; height: 3px; border-radius: 2px; overflow: hidden; background: color-mix(in oklab, var(--ink) 12%, transparent); }
+.reel-bars i.full { background: color-mix(in oklab, var(--ink) 55%, transparent); }
+.reel-bars i.is-ask { background: color-mix(in oklab, var(--warn) 30%, transparent); }
+.reel-bars i.is-ask.full { background: var(--warn); }
+.reel-bars i.here { background: color-mix(in oklab, var(--ink) 40%, transparent); }
+.reel-bars i.is-ask.here { background: var(--warn); }
+.reel-bars i b { position: absolute; inset: 0; width: 0; border-radius: inherit; background: color-mix(in oklab, var(--ink) 55%, transparent); animation: reel-fill linear forwards; }
+@keyframes reel-fill { to { width: 100%; } }
+:root[data-motion='reduced'] .reel-bars i b { animation: none; width: 100%; }
+.reel-endlink { min-width: 60px; font-size: 12.5px; font-weight: 600; color: var(--ink-3); font-variant-numeric: tabular-nums; border-radius: 10px; padding: 4px 8px; }
+.reel-endlink:hover { color: var(--ink); background: var(--fill-2); }
+
+/* заставка и плитки решений (решение 247, шаг 2) */
+.reel-intro { display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 8px; padding: 34px 24px; }
+.reel-intro .reel-title { font-size: 30px; }
+.reel-nums { display: flex; gap: 26px; justify-content: center; margin: 14px 0 6px; }
+.reel-nums div { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.reel-nums b { font-size: 40px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.reel-nums span { font-size: 12.5px; color: var(--ink-3); }
+.reel-nums .is-done b { color: var(--ok); }
+.reel-nums .is-ask b { color: var(--warn); }
+.reel-hint { margin: 6px 0 0; font-size: 12.5px; color: var(--ink-3); }
+.reel-tray { display: flex; flex-direction: column; gap: 10px; }
+.reel-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; max-height: 420px; overflow-y: auto; padding: 2px; }
+.reel-tile { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 16px; text-align: left; background: var(--fill); transition: transform 0.3s var(--spring), background 0.2s; }
+.reel-tile:hover { transform: translateY(-2px); background: color-mix(in oklab, var(--c, var(--accent)) 10%, var(--fill)); }
+.reel-tile:active { transform: scale(0.97); }
+.reel-tile-vis { height: 84px; border-radius: 11px; overflow: hidden; display: grid; place-items: center; background: color-mix(in oklab, oklch(0.8 0.1 var(--h)) 40%, var(--fill-2)); }
+.reel-tile-vis img { width: 100%; height: 100%; object-fit: cover; }
+.reel-tile-vis i { width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff, oklch(0.78 0.14 var(--h))); box-shadow: 0 0 0 2px var(--warn); }
+.reel-tile b { font-size: 13px; line-height: 1.25; }
+.reel-tile em { font-style: normal; font-size: 11.5px; line-height: 1.3; color: var(--ink-3); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

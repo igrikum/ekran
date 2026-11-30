@@ -1,0 +1,650 @@
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { flushSync } from 'react-dom';
+import { actions, get, reducedMotion, resolvedTheme, set, useStore, useT } from '../store';
+import { type Block, type Bubble, type MediaRef, type Status } from '../types';
+import { byTopic, changesSince, clamp, claudeTurn, fmtDay, fmtTime, groupOf, hash01, media, plural, shownAt } from '../lib';
+import { Boundary } from './Boundary';
+import { Icon } from './Icon';
+import { WishTool } from './Wish';
+import { ViewTool } from './ViewTool';
+import { PomoTool } from './Pomodoro';
+import { Persona, type Mood } from './Persona';
+import { StatusGlyph, STATUS_META } from './status';
+import { zoomSignal } from '../graph/GraphView';
+import { Lightbox } from '../report/blocks';
+import { isVideoSrc } from '../report/CompareBoard';
+import '../views/morning.css';
+import './chrome.css';
+
+export function useMood(): Mood {
+  const graph = useStore((s) => s.data.graph);
+  const reports = useStore((s) => s.data.reports);
+  const comments = useStore((s) => s.data.comments);
+  return useMemo(() => {
+    const live = graph?.bubbles.filter((b) => !b.archived) ?? [];
+    const turn = graph ? claudeTurn(graph, reports, comments) : new Set<string>();
+    if (live.some((b) => b.status === 'waiting' && !turn.has(b.id))) return 'waiting';
+    if (live.some((b) => b.status === 'blocked')) return 'problem';
+    if (live.some((b) => b.status === 'working')) return 'working';
+    return live.length ? 'done' : 'idle';
+  }, [graph, reports, comments]);
+}
+
+export function Brand() {
+  const t = useT();
+  const graph = useStore((s) => s.data.graph);
+  const side = useStore((s) => s.side);
+  const shot = useStore((s) => s.shot);
+  const lang = useStore((s) => s.settings.lang);
+  const mood = useMood();
+  const project = graph?.project?.name;
+  // Второй экран (другой проект) должен отличаться и во вкладке браузера.
+  useEffect(() => {
+    if (project) document.title = project === 'Экран Claude' ? project : `${project} — ${lang === 'en' ? 'Ekran' : 'Экран Claude'}`;
+  }, [project, lang]);
+  // язык страницы: его читают сценки в отчётах, общие функции и программы чтения с экрана
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+  const live = graph?.bubbles.filter((b) => !b.archived && b.status !== 'idea') ?? [];
+  const archived = graph?.bubbles.filter((b) => b.archived).length ?? 0;
+  const reports = useStore((s) => s.data.reports);
+  const comments = useStore((s) => s.data.comments);
+  const turn = useMemo(() => (graph ? claudeTurn(graph, reports, comments) : new Set<string>()), [graph, reports, comments]);
+  const waiting = live.filter((b) => (b.status === 'waiting' || b.status === 'blocked') && !turn.has(b.id)).length;
+  // «в работе» — только то, что Claude действительно делает; отвеченное им ещё не взято и считается отдельно
+  const working = live.filter((b) => b.status === 'working').length;
+  const answered = turn.size;
+  // Есть ли новое с прошлого захода — точкой у Блика; нажатие на плашку и открывает «что нового».
+  // Цифрой больше не считаем: «31 изменение» ничего не говорило и налезало на название.
+  const since = useStore((s) => s.since);
+  const acks = useStore((s) => s.acks);
+  const unread = useStore((s) => s.unread);
+  const fresh = useMemo(() => (graph ? changesSince(graph, comments, since, 'ru', acks, unread).length : 0), [graph, comments, since, acks, unread]);
+  // Пока Claude работает, строка говорит, что он делает прямо сейчас. Но то, что ждёт тебя, — первым: это главное для человека.
+  const nowText = useStore((s) => s.data.now?.main?.text);
+  const yours = waiting ? (lang === 'ru' ? `${waiting} ${plural(waiting, 'ждёт', 'ждут', 'ждут')} тебя` : `${waiting} waiting for you`) : '';
+  let line: string;
+  if (side === 'back') line = lang === 'ru' ? `архив, ${archived} ${plural(archived, 'задача', 'задачи', 'задач')}` : `archive, ${archived}`;
+  else {
+    const parts: string[] = [];
+    if (yours) parts.push(yours);
+    if (working) parts.push(lang === 'ru' ? `${working} в работе` : `${working} in progress`);
+    if (answered) parts.push(lang === 'ru' ? `${answered} ${plural(answered, 'ждёт', 'ждут', 'ждут')} Claude` : `${answered} waiting for Claude`);
+    line = parts.length ? parts.join(', ') : t('всё спокойно', 'all quiet');
+  }
+  const dot = fresh > 0 && side !== 'back';
+  return (
+    <button className="brand glass" onClick={() => set({ morning: 'summary' })} title={dot ? t('Есть новое — что нового', "Something new — what's new") : t('Что нового', "What's new")}>
+      <span className="brand-face">
+        <Persona mood={side === 'back' ? 'idle' : mood} size={32} still={shot} />
+        {dot && <i className="brand-dot" aria-label={t('есть новое', 'something new')} />}
+      </span>
+      <span className="brand-text">
+        <span className="brand-name">{side === 'back' ? t('Изнанка', 'Underside') : project && project !== 'Экран Claude' ? project : t('Экран Claude', 'Claude Screen')}</span>
+        {nowText && side !== 'back' ? (
+          <span className="brand-line is-now" title={nowText}>
+            {yours && <b className="brand-yours">{yours}</b>}
+            <i />
+            <span>{nowText}</span>
+          </span>
+        ) : (
+          <span className={`brand-line${yours ? ' has-yours' : ''}`}>{line}</span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+export function ViewSwitch() {
+  const t = useT();
+  // Входящие — окно поверх (решение 236): вкладки показывают тот вид, что под окном, и не меняются
+  const view = useStore((s) => (s.view === 'inbox' ? s.inboxFrom : s.view));
+  const inInbox = useStore((s) => s.view === 'inbox');
+  const side = useStore((s) => s.side);
+  const group = useStore((s) => s.archiveGroup);
+  const topics = useStore((s) => (s.data.graph ? byTopic(s.data.graph) : false));
+  const ideas = useStore((s) => s.data.graph?.bubbles.filter((b) => b.status === 'idea' && !b.archived).length ?? 0);
+  // точка у Копилки (stash-flow): в Копилку что-то легло с тех пор, как ты в неё заглядывал — видно, куда пузырь делся
+  const newest = useStore((s) => s.data.graph?.bubbles.filter((b) => b.status === 'idea' && !b.archived).reduce((m, b) => Math.max(m, +new Date(b.updatedAt)), 0) ?? 0);
+  const [seen, setSeen] = useState(() => Number(localStorage.getItem('ekran:stashSeen') ?? 0));
+  useEffect(() => {
+    if (view !== 'ideas') return;
+    const t = Date.now();
+    localStorage.setItem('ekran:stashSeen', String(t));
+    setSeen(t);
+  }, [view, newest]);
+  const stashNew = view !== 'ideas' && newest > seen;
+  if (side === 'back') {
+    return (
+      <div className="seg glass" role="tablist">
+        <button role="tab" aria-selected={group === 'cat'} onClick={() => set({ archiveGroup: 'cat' })}>
+          <Icon name="graph" size={16} />
+          <span>{topics ? t('По темам', 'By topic') : t('По категориям', 'By category')}</span>
+        </button>
+        <button role="tab" aria-selected={group === 'date'} onClick={() => set({ archiveGroup: 'date' })}>
+          <Icon name="clock" size={16} />
+          <span>{t('По датам', 'By date')}</span>
+        </button>
+      </div>
+    );
+  }
+  // Вкладки — значками; слово видно только у открытой, у остальных — быстрая подпись при наведении.
+  // «Входящие» отсюда ушли: они значком с цифрой в строке внизу, а сама страница осталась (I, #/inbox).
+  const tab = (v: 'graph' | 'list' | 'ideas' | 'inbox', icon: string, word: string, tip: string, extra?: ReactNode) => {
+    const on = view === v;
+    return (
+      <button
+        role="tab"
+        aria-selected={on}
+        aria-label={word}
+        className={on ? undefined : 'seg-icon'}
+        onClick={() => (inInbox ? set({ view: v, open: null }) : v === 'graph' && on ? actions.fly('fit') : set({ view: v, open: null }))}
+        title={on ? (v === 'graph' ? t('Показать весь граф  0', 'Show the whole graph  0') : undefined) : tip}
+      >
+        <Icon name={icon} size={16} />
+        {on && <span>{word}</span>}
+        {extra}
+      </button>
+    );
+  };
+  return (
+    <div className="seg glass seg-views" role="tablist">
+      {tab('graph', 'graph', t('Граф', 'Graph'), t('Граф  G', 'Graph  G'))}
+      {tab('list', 'list', t('Список', 'List'), t('Список  L', 'List  L'))}
+      {tab('ideas', 'bulb', t('Копилка', 'Stash'), t(`Копилка: идеи, по которым ещё не решили${ideas ? ` (${ideas})` : ''}  K`, `Stash: ideas not decided yet${ideas ? ` (${ideas})` : ''}  K`), ideas > 0 ? <em className={`seg-count${stashNew ? ' is-new' : ''}`}>{ideas}</em> : null)}
+      {/* Галерея переехала в строку внизу, к Входящим (решение 249): наверху — только места, целые страницы */}
+    </div>
+  );
+}
+
+export function Tools() {
+  const t = useT();
+  const settingsOpen = useStore((s) => s.settingsOpen);
+  const viewOpen = useStore((s) => s.viewOpen);
+  const dark = useStore((s) => resolvedTheme(s) === 'dark');
+  const [wish, setWish] = useState(false);
+  const [pomo, setPomo] = useState(false);
+  // Справа вверху — пожелание, тема, помидор и настройки. Пожелание и помидор раскрываются в поле на месте группы,
+  // настройки вырастают из неё в панель. Поиск и фильтры живут в строке внизу.
+  return (
+    <div className={`tools glass${wish ? ' is-wish' : ''}${pomo ? ' is-pomo' : ''}${settingsOpen || viewOpen ? ' is-set' : ''}`}>
+      {/* «Вид» на месте пожелания (решение 244); пожелание открывается из настроек и раскрывается здесь же */}
+      <ViewTool />
+      <WishTool onOpen={setWish} bare />
+      <button className="tool" onClick={() => switchTheme(dark ? 'light' : 'dark')} title={dark ? t('Светлая тема', 'Light theme') : t('Тёмная тема', 'Dark theme')} aria-label={dark ? t('Светлая тема', 'Light theme') : t('Тёмная тема', 'Dark theme')}>
+        <Icon name={dark ? 'sun' : 'moon'} />
+      </button>
+      <PomoTool onOpen={setPomo} />
+      <button className={`tool${settingsOpen ? ' on' : ''}`} data-settings-toggle onClick={() => set((s) => ({ settingsOpen: !s.settingsOpen, viewOpen: false }))} title={t('Настройки  ,', 'Settings  ,')}>
+        <Icon name="gear" />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Сменить тему одним щелчком: явная противоположная той, что на экране сейчас (и при «как в системе» тоже).
+ * Смена — переливом за четверть секунды: браузер снимает экран «до», новая тема проявляется поверх, без мигания.
+ */
+function switchTheme(theme: 'light' | 'dark') {
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void> } };
+  if (reducedMotion(get()) || !doc.startViewTransition) return void actions.settings({ theme });
+  const vt = doc.startViewTransition(() => {
+    flushSync(() => void actions.settings({ theme }));
+    document.documentElement.dataset.theme = theme; // тема на странице — сразу, в том же кадре «после»
+  });
+  vt.ready
+    .then(() => document.documentElement.animate({ opacity: [0, 1] }, { duration: 250, easing: 'ease-out', pseudoElement: '::view-transition-new(root)' }))
+    .catch(() => {});
+}
+
+export function SideSwitch() {
+  const t = useT();
+  const side = useStore((s) => s.side);
+  const lang = useStore((s) => s.settings.lang);
+  const n = useStore((s) => s.data.graph?.bubbles.filter((b) => b.archived).length ?? 0);
+  // Круглая кнопка того же вида, что часы справа: низ экрана уравновешен — круг · строка · круг. Сколько на Изнанке — в подписи.
+  const label = side === 'front' ? (lang === 'ru' ? `Изнанка${n ? `, ${n} ${plural(n, 'принятая задача', 'принятые задачи', 'принятых задач')}` : ''}  U` : `Underside${n ? `, ${n} accepted` : ''}  U`) : t('Лицевая сторона  U', 'Front side  U');
+  return (
+    <button className={`sideswitch glass${side === 'back' ? ' back' : ''}`} onClick={() => actions.flipTo(side === 'front' ? 'back' : 'front')} title={label} aria-label={side === 'front' ? t('Изнанка', 'Underside') : t('Лицевая сторона', 'Front side')}>
+      <span className="coin">
+        <Icon name="flip" size={19} />
+      </span>
+    </button>
+  );
+}
+
+/** Готовое не должно висеть на графе вечно: одна кнопка принимает всё сделанное и убирает на Изнанку. */
+/**
+ * Лента времени: круглая кнопка с часами справа внизу. По нажатию от неё вверх вырастает лента из полосок.
+ * Низ ленты — «сейчас», верх — самое начало. Двигаться можно мышью, колесом и пальцем. Нажал мимо ленты и часов — она исчезает.
+ */
+export function TimeBar() {
+  const t = useT();
+  const open = useStore((s) => s.timeOpen);
+  const time = useStore((s) => s.time);
+  const graph = useStore((s) => s.data.graph);
+  const side = useStore((s) => s.side);
+  const lang = useStore((s) => s.settings.lang);
+  const wrap = useRef<HTMLDivElement>(null);
+  const rail = useRef<HTMLDivElement>(null);
+  const wheel = useRef(0);
+
+  // Шкала идёт не по часам, а по событиям: пузырь появился, сменил статус, ушёл на Изнанку — один шаг.
+  // По часам день, когда сделано сорок дел, сжимался в точку рядом с неделей тишины.
+  const { stamps, days } = useMemo(() => {
+    const list = (graph?.bubbles ?? []).filter((b) => side === 'front' || !!b.archived);
+    const all = [
+      ...new Set(
+        list.flatMap((b) => [
+          +new Date(b.createdAt),
+          ...(b.history ?? []).filter((e) => e.type !== 'report' && e.type !== 'note').map((e) => +new Date(e.at)),
+          ...(b.archived ? [+new Date(b.archived.at)] : []),
+        ]),
+      ),
+    ]
+      .filter(Number.isFinite)
+      .sort((x, y) => x - y);
+    const marks: { i: number; label: string }[] = [];
+    let prev = '';
+    all.forEach((st, i) => {
+      const d = new Date(st).toDateString();
+      if (d !== prev) {
+        prev = d;
+        marks.push({ i, label: fmtDay(st, lang) });
+      }
+    });
+    return { stamps: all, days: marks };
+  }, [graph, side, lang]);
+  const n = stamps.length; // позиция n — «сейчас»
+  const idx = time == null ? n : Math.max(0, stamps.findLastIndex((st) => st <= time));
+  const go = (i: number) => {
+    const v = Math.max(0, Math.min(n, Math.round(i)));
+    set({ time: v >= n ? null : stamps[v] });
+  };
+  const at = (clientY: number) => {
+    const r = rail.current?.getBoundingClientRect();
+    if (!r) return;
+    const pad = 18;
+    go(Math.min(1, Math.max(0, (clientY - r.top - pad) / Math.max(1, r.height - pad * 2))) * n);
+  };
+
+  // нажал мимо ленты и часов — лента исчезает
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: PointerEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) set({ timeOpen: false, time: null });
+    };
+    window.addEventListener('pointerdown', down, true);
+    return () => window.removeEventListener('pointerdown', down, true);
+  }, [open]);
+
+  const TICKS = 72;
+  const value = time ?? Date.now();
+  const count = (graph?.bubbles ?? []).filter((b) => shownAt(b, time ?? Date.now(), side)).length;
+  // подписи дней не должны слипаться: рядом с уже подписанным днём следующий остаётся без подписи
+  let lastLabel = -1;
+  const dayMarks = days.map((d) => {
+    const m = n ? d.i / n : 0;
+    const show = m - lastLabel > 0.07 && m < 0.94;
+    if (show) lastLabel = m;
+    return { ...d, m, show };
+  });
+  return (
+    <div className="timewrap" ref={wrap}>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            ref={rail}
+            className="timerail"
+            role="slider"
+            aria-orientation="vertical"
+            aria-label={t('Лента времени', 'Timeline')}
+            aria-valuemin={0}
+            aria-valuemax={n}
+            aria-valuenow={idx}
+            style={{ transformOrigin: '50% 100%', ['--p' as string]: n ? idx / n : 1 }}
+            initial={{ scaleY: 0.15, opacity: 0 }}
+            animate={{ scaleY: 1, opacity: 1 }}
+            exit={{ scaleY: 0.15, opacity: 0 }}
+            transition={{ type: 'spring', stiffness: 300, damping: 26 }}
+            onPointerDown={(e) => {
+              at(e.clientY);
+              try {
+                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+              } catch {
+                /* указатель уже отпущен — лента всё равно встала на место нажатия */
+              }
+            }}
+            onPointerMove={(e) => {
+              if (e.buttons & 1) at(e.clientY);
+            }}
+            onWheel={(e) => {
+              // колесо листает по одному событию: накопили шаг — сдвинулись на одно
+              wheel.current += e.deltaY;
+              if (Math.abs(wheel.current) < 24) return;
+              go(idx + Math.sign(wheel.current));
+              wheel.current = 0;
+            }}
+          >
+            <div className="timerail-ticks" aria-hidden="true">
+              {Array.from({ length: TICKS }, (_, i) => (
+                <i key={i} style={{ ['--m' as string]: i / (TICKS - 1), ['--i' as string]: TICKS - 1 - i }} />
+              ))}
+            </div>
+            {dayMarks.map((d) => (
+              <i key={d.i} className="timerail-day" style={{ ['--m' as string]: d.m }} title={d.label}>
+                {d.show && <em>{d.label}</em>}
+              </i>
+            ))}
+            <div className="timerail-knob">
+              <span className="timerail-label glass">
+                <b>{time == null ? t('Сейчас', 'Now') : `${fmtDay(value, lang)}, ${fmtTime(value)}`}</b>
+                <em>
+                  {count} {lang === 'ru' ? plural(count, 'пузырь', 'пузыря', 'пузырей') : 'bubbles'}
+                </em>
+              </span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <button
+        className={`timebtn glass${open ? ' on' : ''}`}
+        onClick={() => (open ? set({ timeOpen: false, time: null }) : set({ timeOpen: true, filtersOpen: false }))}
+        title={t('Лента времени: как шла работа  T', 'Timeline: how the work went  T')}
+        aria-pressed={open}
+      >
+        <Icon name="clock" size={19} />
+      </button>
+    </div>
+  );
+}
+
+export function InboxBack() {
+  const t = useT();
+  const back = useStore((s) => (s.view === 'inbox' && s.returnTo && !s.open ? s.data.graph?.bubbles.find((b) => b.id === s.returnTo) ?? null : null));
+  if (!back) return null;
+  return (
+    <button className="inbox-back glass" onClick={() => actions.back()} title={t('Назад в отчёт  ⌫', 'Back to the report  ⌫')}>
+      <Icon name="left" size={16} stroke={2.2} />
+      <span>
+        {t('Назад в', 'Back to')} «{back.title}»
+      </span>
+    </button>
+  );
+}
+
+/** Док: фокус дня и закреплённые пузыри — всегда под рукой. */
+export function Dock() {
+  const t = useT();
+  const graph = useStore((s) => s.data.graph);
+  const reports = useStore((s) => s.data.reports);
+  const comments = useStore((s) => s.data.comments);
+  const side = useStore((s) => s.side);
+  const view = useStore((s) => s.view);
+  // ход перешёл к Claude — у виджета тот же спокойный значок, что был бы у пузыря
+  const turn = useMemo(() => (graph ? claudeTurn(graph, reports, comments) : new Set<string>()), [graph, reports, comments]);
+  if (!graph || side === 'back' || view !== 'graph') return null;
+  // Плашки «Фокус дня» больше нет: задачу в фокусе показывает кольцо на пузыре и строка «что делается сейчас» наверху.
+  // принятый пузырь уходит с графа, а его виджет остаётся, пока пузырь закреплён
+  // (старые принятые пузыри с забытой отметкой «закреплён» не всплывают: у них нет archived.widget)
+  const pinned = graph.bubbles.filter((b) => b.pinned && (!b.archived || b.archived.widget));
+  if (!pinned.length) return null;
+  const hue = (b: Bubble) => groupOf(graph, b)?.hue ?? 265;
+  const go = (b: Bubble) => {
+    if (!b.archived) actions.fly('bubble', b.id);
+    actions.openBubble(b.id);
+  };
+  // Виджет можно утащить за шапку в любое место экрана: место запоминается в самой задаче (pinAt).
+  // Переставленные стоят свободно поверх графа, остальные — колонкой слева, как раньше.
+  const docked = pinned.filter((b) => !b.pinAt);
+  const free = pinned.filter((b) => b.pinAt);
+  const card = (b: Bubble) => {
+        // испорченный отчёт закреплённого пузыря не должен ронять весь экран: виджет тогда показывает только название и фразу
+        let main: ShelfMain | null = null;
+        let pics: MediaRef[] = [];
+        try {
+          main = mainOf(reports[b.id]?.blocks as Block[] | undefined);
+          pics = main ? [] : shelfOf(reports[b.id]?.blocks);
+        } catch {
+          main = null;
+          pics = [];
+        }
+        // пузыря на графе нет — всё, что он показывал, показывает виджет: статус значком, главное из отчёта, меню по правой кнопке
+        return (
+          <Boundary key={b.id} resetKey={reports[b.id]?.updatedAt} fallback={() => null}>
+          <Shelf
+            at={b.pinAt}
+            onMove={(at) => void actions.pinMove(b.id, at)}
+            title={b.title}
+            pics={pics}
+            main={main}
+            line={reports[b.id]?.tldr}
+            away={!b.archived}
+            onUnpin={() => void actions.pin(b.id, false)}
+            status={b.archived ? undefined : turn.has(b.id) ? 'new' : b.status}
+            hue={hue(b)}
+            onOpen={() => go(b)}
+            onMenu={(x, y) => set({ menu: { id: b.id, x, y } })}
+          />
+          </Boundary>
+        );
+  };
+  return (
+    <>
+      {docked.length > 0 && <div className="dock">{docked.map(card)}</div>}
+      {free.length > 0 && <div className="dock-free">{free.map(card)}</div>}
+    </>
+  );
+}
+
+/**
+ * Что виджет показывает, кроме картинок: главную часть отчёта, если она — список, цифры или шаги со сроками.
+ * Главная — первая такая часть на виду (не сноска и не свёрнутая), стоящая раньше галерей. Список проверки («Что проверено и как») не в счёт.
+ */
+type ShelfMain = Extract<Block, { type: 'checklist' | 'stats' | 'timeline' }>;
+function mainOf(blocks: Block[] | undefined): ShelfMain | null {
+  for (const b of blocks ?? []) {
+    if (b.under || b.role === 'more') continue;
+    if (b.type === 'gallery') return null;
+    // неправильно оформленная часть (items не список) виджет не роняет: он просто показывает название и главную фразу
+    const items = (b as { items?: unknown }).items;
+    const full = Array.isArray(items) && items.length > 0 && items.every((i) => i && typeof i === 'object');
+    if (b.type === 'stats' || b.type === 'timeline') return full ? b : null;
+    if (b.type === 'checklist' && !/провер|verif|check/i.test(b.title ?? '')) return full ? b : null;
+  }
+  return null;
+}
+
+/** Сколько дней до даты шага. Дата — та, что с годом («2026-11-27»); время вроде «12:15» сроком не считается. */
+function daysTo(at: string | undefined): number | null {
+  if (!at || !/\d{4}/.test(at)) return null;
+  const d = new Date(at);
+  if (Number.isNaN(+d)) return null;
+  const day = (x: Date) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+  return Math.round((day(d) - day(new Date())) / 864e5);
+}
+
+/**
+ * Картинки для виджета — из галерей отчёта закреплённого пузыря, в каком бы виде чат их ни собрал: лентой, сеткой или «плавают».
+ * Есть галерея «плавают» — берём только такие: это прямой выбор «вот что показывать». Сноски к частям не берём. Видео в виджет не идут.
+ */
+function shelfOf(blocks: { type: string }[] | undefined): MediaRef[] {
+  const all = (blocks ?? []).filter((x) => x.type === 'gallery') as unknown as { layout?: string; under?: string; items?: MediaRef[] }[];
+  const float = all.filter((g) => g.layout === 'float');
+  const seen = new Set<string>();
+  return (float.length ? float : all.filter((g) => !g.under))
+    .flatMap((g) => g.items ?? [])
+    .filter((it) => !isVideoSrc(it.src) && !seen.has(it.src) && !!seen.add(it.src));
+}
+
+
+/**
+ * Виджет на экране с пузырями: закреплённые картинки плавают (нажал — картинка во весь экран); у пузыря без картинок — его главная фраза.
+ * Видны все картинки: виджет растёт до четырёх рядов, дальше они листаются внутри него. Название открывает пузырь.
+ */
+function Shelf({ title, pics, main, line, status, hue, away, at, onMove, onOpen, onUnpin, onMenu }: { title: string; pics: MediaRef[]; main?: ShelfMain | null; line?: string; status?: Status; hue: number; away: boolean; at?: { x: number; y: number }; onMove: (at: { x: number; y: number } | null) => void; onOpen: () => void; onUnpin: () => void; onMenu: (x: number, y: number) => void }) {
+  const t = useT();
+  const [zoom, setZoom] = useState<number | null>(null);
+  // Перетаскивание за шапку. Пока тащат, виджет стоит под курсором сам по себе (fixed), поэтому колонка его не обрезает.
+  // Отпустили у левого края — виджет возвращается в колонку; в другом месте — запоминает его долями экрана.
+  const box = useRef<HTMLDivElement>(null);
+  const grab = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
+  const [drag, setDrag] = useState<{ left: number; top: number; width: number } | null>(null);
+  const dragged = useRef(false);
+  const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !box.current) return;
+    const el = box.current;
+    const r = el.getBoundingClientRect();
+    const g = { x: e.clientX, y: e.clientY, left: r.left, top: r.top, moved: false };
+    grab.current = g;
+    let last: { left: number; top: number; width: number } | null = null;
+    // движение слушаем по всему окну: быстрый рывок уводит курсор с шапки раньше, чем виджет «схватится»
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - g.x;
+      const dy = ev.clientY - g.y;
+      if (!g.moved) {
+        if (Math.hypot(dx, dy) < 6) return;
+        g.moved = true;
+        dragged.current = true;
+      }
+      const w = el.offsetWidth;
+      last = { left: clamp(g.left + dx, 4, window.innerWidth - w - 4), top: clamp(g.top + dy, 4, window.innerHeight - 40), width: w };
+      setDrag(last);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      grab.current = null;
+      if (!g.moved || !last) return setDrag(null);
+      // место считается в долях того слоя, в котором стоят виджеты: так оно не зависит от размера окна
+      const area = (el.closest('.dock, .dock-free')?.parentElement ?? document.body).getBoundingClientRect();
+      const left = last.left - area.left;
+      const top = last.top - area.top;
+      setDrag(null);
+      onMove(left < 28 ? null : { x: clamp(left / Math.max(1, area.width), 0, 1), y: clamp(top / Math.max(1, area.height), 0, 1) });
+      // отпускание после перетаскивания не должно «нажать» название: щелчок придёт сразу следом
+      window.setTimeout(() => (dragged.current = false), 60);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+  return (
+    <div
+      ref={box}
+      className={`shelf glass hue${at ? ' is-free' : ''}${drag ? ' is-drag' : ''}`}
+      style={{ ['--h' as string]: hue, ...(drag ? { position: 'fixed', left: drag.left, top: drag.top, width: drag.width } : at ? { ['--fx' as string]: at.x, ['--fy' as string]: at.y } : {}) }}
+      // после перетаскивания отпускание мыши не должно «нажать» название или булавку
+      onClickCapture={(e) => {
+        if (!dragged.current) return;
+        e.stopPropagation();
+        e.preventDefault();
+        dragged.current = false;
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onMenu(e.clientX, e.clientY);
+      }}
+    >
+      {/* Шапка у всех виджетов одна: булавка, название, статус. Булавка и есть путь назад: нажал — пузырь вернулся на граф. */}
+      <div className="shelf-head" onPointerDown={onDown} title={t('Потяни, чтобы переставить', 'Drag to move')}>
+        <button className="shelf-pin" onClick={onUnpin} aria-label={t('Открепить', 'Unpin')} title={away ? t('Открепить: пузырь вернётся на граф', 'Unpin: the bubble goes back to the graph') : t('Открепить: пузырь останется на Изнанке', 'Unpin: the bubble stays on the Underside')}>
+          <Icon name="pin" size={14} />
+        </button>
+        <button className="shelf-title" onClick={onOpen} title={t('Открыть отчёт', 'Open the report')}>
+          <span className="dock-title">{title}</span>
+          {status && (
+            <span className="shelf-status" title={STATUS_META[status][t('ru', 'en') as 'ru' | 'en']}>
+              <StatusGlyph status={status} size={16} />
+            </span>
+          )}
+        </button>
+      </div>
+      {/* Под шапкой у всех одно и то же: главная фраза отчёта. Картинки, список или цифры идут ниже — если они в отчёте есть. */}
+      {line && (
+        <button className={`shelf-line${pics.length || main ? ' is-short' : ''}`} onClick={onOpen}>
+          {line}
+        </button>
+      )}
+      {main && <ShelfMainView main={main} onOpen={onOpen} />}
+      {pics.length > 0 && (
+        <div className={`shelf-pics${pics.length > 12 ? ' is-long' : ''}`}>
+          {pics.map((it, i) => (
+            <button
+              key={it.src}
+              className="shelf-pic"
+              title={it.caption}
+              onClick={() => setZoom(i)}
+              style={{ '--d': hash01(`${it.src}d`).toFixed(2), '--r': (hash01(`${it.src}r`) * 3 - 1.5).toFixed(2) } as CSSProperties}
+            >
+              <img src={media(it.src)} alt={it.caption ?? ''} loading="lazy" draggable={false} />
+            </button>
+          ))}
+        </div>
+      )}
+      <Lightbox items={pics} index={zoom} onIndex={setZoom} />
+    </div>
+  );
+}
+
+/** Список, цифры, сроки и шаги в виджете: та же часть отчёта, только мелко. Нажатие открывает пузырь. */
+function ShelfMainView({ main, onOpen }: { main: ShelfMain; onOpen: () => void }) {
+  const t = useT();
+  if (main.type === 'checklist')
+    return (
+      <button className="shelf-list" onClick={onOpen}>
+        {main.items.map((it, i) => (
+          <span key={i} className={it.done ? 'is-done' : ''}>
+            <i>{it.done && <Icon name="check" size={11} stroke={3} />}</i>
+            <em>{it.text}</em>
+          </span>
+        ))}
+      </button>
+    );
+  if (main.type === 'stats')
+    return (
+      <button className={`shelf-stats${main.items.length === 1 ? ' is-one' : ''}`} onClick={onOpen}>
+        {main.items.slice(0, 4).map((it, i) => (
+          <span key={i}>
+            <b>{it.value}</b>
+            <em>{it.label}</em>
+          </span>
+        ))}
+      </button>
+    );
+  // шаги с датами — сроки: сколько дней осталось, ближайший первым; считается само, каждый день заново
+  const dated = main.items.map((it) => ({ it, n: daysTo(it.at) })).filter((x) => x.n != null && x.it.state !== 'done') as { it: (typeof main.items)[number]; n: number }[];
+  if (dated.length)
+    return (
+      <button className="shelf-dates" onClick={onOpen}>
+        {dated
+          .sort((a, b) => a.n - b.n)
+          .slice(0, 4)
+          .map(({ it, n }, i) => (
+            <span key={i} className={n < 0 ? 'is-late' : ''}>
+              <b>{n === 0 ? t('сегодня', 'today') : n < 0 ? t(`−${-n} ${plural(-n, 'день', 'дня', 'дней')}`, `${-n}d late`) : t(`${n} ${plural(n, 'день', 'дня', 'дней')}`, `${n}d`)}</b>
+              <em>{it.title}</em>
+            </span>
+          ))}
+      </button>
+    );
+  // шаги без дат — ход дела: сколько сделано и что идёт сейчас
+  const done = main.items.filter((it) => it.state === 'done').length;
+  const now = main.items.find((it) => it.state === 'now') ?? main.items.find((it) => it.state !== 'done');
+  return (
+    <button className="shelf-steps" onClick={onOpen}>
+      <span>
+        <b>{done}</b>
+        <em>
+          {t('из', 'of')} {main.items.length} {t('готово', 'done')}
+        </em>
+      </span>
+      <i style={{ ['--p' as string]: main.items.length ? done / main.items.length : 0 }} />
+      {now && <em className="shelf-now">{now.title}</em>}
+    </button>
+  );
+}

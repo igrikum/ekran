@@ -1,0 +1,12 @@
+.sg-spin { transform-origin: 8px 8px; animation: sg-spin 1.1s linear infinite; }
+@keyframes sg-spin { to { transform: rotate(360deg); } }
+/* спокойное ожидание: кольцо выходит из центра, расширяется до края и гаснет; следующее выходит, пока первое ещё гаснет */
+.sg-breath { transform-origin: 8px 8px; animation: sg-breath 1.8s cubic-bezier(0.3, 0.45, 0.6, 1) infinite; }
+.sg-breath-2 { animation-delay: -0.9s; }
+@keyframes sg-breath { 0% { transform: scale(0.3); opacity: 0; } 14% { opacity: 0.85; } 100% { transform: scale(1.08); opacity: 0; } }
+:root[data-motion='reduced'] .sg-breath { animation: none; }
+.status-pill {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px 0 7px; border-radius: 13px;
+  font-size: 13px; font-weight: 590; letter-spacing: -0.01em; white-space: nowrap;
+  color: color-mix(in oklab, var(--sc) 62%, var(--ink)); background: color-mix(in oklab, var(--sc) 15%, transparent);
+}

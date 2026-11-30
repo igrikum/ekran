@@ -1,0 +1,114 @@
+/* Окно напоминания (решение 230, третья версия): стекло Экрана, размером с меню пузыря.
+   Всё мелкое и в одну линию; выбранное — цветом акцента; выходные в ленте дней — бледнее. */
+.rsheet {
+  position: fixed; z-index: 60; width: 316px; padding: 10px; border-radius: 18px;
+  display: flex; flex-direction: column; gap: 8px; color: var(--ink); font-size: 13px;
+}
+.rs-head { display: flex; align-items: center; gap: 6px; padding: 0 2px; min-height: 20px; }
+.rs-title { flex: 1; min-width: 0; display: block; line-height: 20px; font-size: 12px; font-weight: 600; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rs-title svg { display: inline-block; vertical-align: -2.5px; margin-right: 6px; color: var(--warn); }
+.rs-x { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-3); transition: background 0.15s, color 0.15s; }
+.rs-x:hover { color: var(--ink); background: var(--fill-2); }
+
+/* «когда» словами или голосом; понял — тонкая зелёная рамка, не понял — серая пунктирная */
+.rs-words { position: relative; display: flex; align-items: center; height: 34px; border-radius: 11px; background: var(--fill); box-shadow: inset 0 0 0 0.5px var(--hairline); transition: box-shadow 0.2s; }
+.rs-words:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--accent) 55%, transparent); }
+.rs-words.ok { box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--ok) 60%, transparent); }
+.rs-words.no { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink-3) 45%, transparent); }
+.rs-words input { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 11px; border: 0; font: 13.5px var(--font); color: var(--ink); background: none; outline: none; }
+.rs-words input::placeholder { color: var(--ink-3); }
+.rs-mic { flex: none; display: grid; place-items: center; margin-right: 3px; }
+.rs-mic button.mic { width: 28px; height: 28px; padding: 0; border-radius: 50%; display: grid; place-items: center; color: var(--ink-3); background: none; transition: background 0.15s, color 0.15s; }
+.rs-mic button.mic:hover { color: var(--ink); background: var(--fill-2); }
+.rs-mic button.mic.is-rec { width: auto; height: 26px; padding: 0 9px 0 8px; gap: 6px; display: inline-flex; align-items: center; border-radius: 999px; color: var(--bad); background: color-mix(in oklab, var(--bad) 14%, transparent); }
+.rs-mic button.mic.is-busy { background: none; }
+
+.rs-quick { display: flex; gap: 4px; }
+.rs-quick button {
+  flex: 1 1 auto; height: 24px; padding: 0 7px; border-radius: 12px; font-size: 12px; font-weight: 600; color: var(--ink-2); white-space: nowrap;
+  background: var(--fill-2); transition: background 0.18s, color 0.18s, transform 0.25s var(--spring);
+}
+.rs-quick button:hover { color: var(--ink); background: color-mix(in oklab, var(--accent) 14%, transparent); }
+.rs-quick button.on { color: var(--on-color); background: var(--accent); }
+
+.rs-days { display: flex; gap: 3px; overflow-x: auto; margin: 0 -2px; padding: 0 2px 2px; scrollbar-width: none; scroll-snap-type: x proximity; }
+.rs-days::-webkit-scrollbar { display: none; }
+.rs-days button {
+  /* в ряд встаёт ровно неделя: седьмой день не обрезается и край не тает; вторая неделя листается вбок */
+  flex: none; width: calc((100% - 18px) / 7); height: 38px; border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0;
+  scroll-snap-align: start; transition: background 0.18s, transform 0.25s var(--spring);
+}
+.rs-days button small { font-size: 9.5px; font-weight: 600; line-height: 1.1; color: var(--ink-3); text-transform: lowercase; }
+.rs-days button b { font-size: 14px; font-weight: 680; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--ink); }
+.rs-days button.we b { color: var(--ink-3); }
+.rs-days button:hover { background: var(--fill-2); }
+.rs-days button.on { background: var(--accent); }
+.rs-days button.on small, .rs-days button.on b { color: var(--on-color); }
+.rs-quick button:active, .rs-days button:active { transform: scale(0.94); }
+
+/* одна строка мелких плашек: время, повтор, кому */
+.rs-pills { display: flex; gap: 4px; }
+.rs-pill { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border-radius: 13px; color: var(--ink-2); background: var(--fill-2); cursor: pointer; transition: background 0.18s, color 0.18s; min-width: 0; }
+.rs-pill:hover { color: var(--ink); background: color-mix(in oklab, var(--accent) 12%, transparent); }
+.rs-pill.on { color: var(--accent); background: color-mix(in oklab, var(--accent) 14%, transparent); }
+.rs-pill svg { flex: none; }
+.rs-pill select + svg { margin-left: -1px; opacity: 0.55; pointer-events: none; }
+.rs-pill span { font-size: 12px; font-weight: 700; }
+.rs-pill input, .rs-pill select {
+  border: 0; padding: 0; margin: 0; font: 600 12px var(--font); font-variant-numeric: tabular-nums; color: inherit; background: none; outline: none; cursor: pointer; appearance: none; -webkit-appearance: none; min-width: 0; text-overflow: ellipsis;
+}
+.rs-pill input, .rs-pill select { field-sizing: content; }
+.rs-pill input[type='time'] { min-width: 40px; }
+.rs-pill input[type='time']::-webkit-calendar-picker-indicator { display: none; }
+
+.rs-note { width: 100%; height: 30px; padding: 0 10px; border: 0; border-radius: 10px; font: 13px var(--font); color: var(--ink); background: var(--fill); box-shadow: inset 0 0 0 0.5px var(--hairline); outline: none; }
+.rs-note:focus { box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--accent) 55%, transparent); }
+.rs-addnote { align-self: flex-start; height: 20px; padding: 0 4px; font-size: 12px; font-weight: 600; color: var(--ink-3); border-radius: 6px; }
+.rs-addnote:hover { color: var(--ink); }
+
+.rs-foot { display: flex; align-items: center; gap: 6px; padding-top: 8px; border-top: 0.5px solid var(--hairline); }
+.rs-foot p { flex: 1; min-width: 0; margin: 0 2px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rs-foot p::first-letter { text-transform: uppercase; }
+.rs-foot p.past { color: var(--bad, #d1453b); }
+.rs-off { flex: none; height: 28px; padding: 0 9px; border-radius: 14px; font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
+.rs-off:hover { color: var(--bad); background: color-mix(in oklab, var(--bad) 10%, transparent); }
+.rs-go { flex: none; height: 28px; padding: 0 13px; border-radius: 14px; font-size: 12.5px; font-weight: 680; color: var(--on-color); background: var(--accent); box-shadow: 0 3px 10px -4px color-mix(in oklab, var(--accent) 80%, transparent); transition: transform 0.25s var(--spring), opacity 0.2s; }
+.rs-go:active { transform: scale(0.95); }
+.rs-go:disabled { opacity: 0.4; cursor: default; }
+
+/* сработавшее напоминание в подсказке у пузыря: «Готово» и «Отложить» */
+.hn-ask.is-remind { background: color-mix(in oklab, var(--warn) 16%, transparent); }
+
+:root[data-motion='reduced'] .rsheet button { transition: none; }
+
+/* циферблат времени (решение 246) — как в TickTick: крупное «09 : 30» сверху, под ним часы; стрелку тянешь */
+.clock { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0 2px; animation: clock-in 0.28s var(--spring) both; }
+@keyframes clock-in { from { opacity: 0; transform: scale(0.92) translateY(-6px); } to { opacity: 1; transform: none; } }
+.clock-head { display: flex; align-items: center; gap: 2px; font-size: 30px; font-weight: 300; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.clock-head span { color: var(--ink-3); padding: 0 1px 3px; }
+.clock-head button { padding: 0 6px; border-radius: 10px; color: var(--ink-3); transition: color 0.2s, background 0.2s; }
+.clock-head button.on { color: var(--accent); background: color-mix(in oklab, var(--accent) 12%, transparent); font-weight: 500; }
+.clock-face { width: 196px; height: 196px; touch-action: none; cursor: grab; user-select: none; }
+.clock-face:active { cursor: grabbing; }
+.clock-bg { fill: var(--fill-2); }
+.clock-hand { stroke: var(--accent); stroke-width: 2; stroke-linecap: round; transition: x2 0.18s var(--ease), y2 0.18s var(--ease); }
+.clock-pin { fill: var(--accent); }
+.clock-tip { fill: color-mix(in oklab, var(--accent) 22%, transparent); stroke: var(--accent); stroke-width: 1.5; transition: cx 0.18s var(--ease), cy 0.18s var(--ease); }
+.clock-face:active .clock-hand, .clock-face:active .clock-tip { transition: none; }
+.clock-n { font: 600 12.5px var(--font); fill: var(--ink); pointer-events: none; }
+.clock-n.is-inner { font-size: 10.5px; fill: var(--ink-3); }
+.clock-n.on { fill: var(--accent); font-weight: 750; }
+.rs-time { font: 600 12px var(--font); font-variant-numeric: tabular-nums; }
+/* свои меню вместо системных: то же стекло, галочка у выбранного */
+.pillmenu { position: relative; }
+.pillmenu-list { position: absolute; z-index: 5; left: 0; top: calc(100% + 6px); min-width: 170px; padding: 5px; border-radius: 14px; display: flex; flex-direction: column; animation: clock-in 0.2s var(--spring) both; }
+.pillmenu-list button { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 6px; border-radius: 9px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); text-align: left; white-space: nowrap; }
+.pillmenu-list button i { width: 14px; font-style: normal; color: var(--accent); }
+.pillmenu-list button:hover { color: var(--ink); background: color-mix(in oklab, var(--accent) 12%, transparent); }
+.pillmenu-list button.on { color: var(--ink); }
+
+/* напомнить или срок (решение 248) */
+.rs-mode { margin-top: -2px; }
+
+/* значки в переключателе «Напомнить / Срок» — наши, одной линией, а не эмодзи (30.11) */
+.rs-mode button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }

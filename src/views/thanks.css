@@ -1,0 +1,91 @@
+/* Поздравление при входе в новую версию — первая страница окна «Что нового» (Thanks.tsx).
+   Чистая карточка в обычном стекле окна; всё внимание на номере версии (вариант B, выбранный пользователем):
+   плотные цифры с мягким переливом наших цветов и один блик при появлении. Без шаров, лент и холстов. */
+
+.wn-thanks { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 6px 0 4px; }
+
+/* сцена под числом: своя мягкая подложка, число ровно посередине по обеим осям */
+.wn-thanks-stage {
+  position: relative; width: 100%; height: 236px; margin-bottom: 22px; border-radius: 20px; overflow: hidden; isolation: isolate;
+  background:
+    radial-gradient(60% 80% at calc(50% + var(--px, 0) * 4%) calc(40% + var(--py, 0) * 4%), color-mix(in oklab, oklch(0.75 0.12 295) 16%, transparent), transparent 70%),
+    radial-gradient(40% 60% at 85% 85%, color-mix(in oklab, oklch(0.8 0.1 220) 14%, transparent), transparent 70%),
+    radial-gradient(40% 60% at 12% 80%, color-mix(in oklab, oklch(0.8 0.12 335) 12%, transparent), transparent 70%),
+    color-mix(in oklab, var(--ink) 3.5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 7%, transparent), inset 0 1px 0 color-mix(in oklab, #fff 55%, transparent);
+}
+:root[data-theme='dark'] .wn-thanks-stage { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.06); }
+.wn-thanks-mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  transform: translate(calc(var(--px, 0) * -9px), calc(var(--py, 0) * -7px)); }
+.wn-thanks-spark { --sp-w: oklch(0.72 0.14 280); position: absolute; inset: 0; pointer-events: none; transform: translate(calc(var(--px, 0) * -16px), calc(var(--py, 0) * -12px)); }
+:root[data-theme='dark'] .wn-thanks-spark { --sp-w: #fff; }
+/* блёстка — четырёхлучевая звёздочка; вспыхивает, поворачивается и гаснет за 0,8 с, один раз */
+.wn-thanks-spark i {
+  position: absolute; display: block; translate: -50% -50%; opacity: 0;
+  background: currentColor; filter: drop-shadow(0 0 5px currentColor) drop-shadow(0 0 12px currentColor);
+  clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
+  animation: wn-th-spark 0.8s both cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+@keyframes wn-th-spark { 0% { opacity: 0; transform: scale(0) rotate(0); } 35% { opacity: 1; transform: scale(1.15) rotate(45deg); } 100% { opacity: 0; transform: scale(0.2) rotate(90deg); } }
+.wn-thanks-ver { font-size: 12.5px; font-weight: 650; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 8px; animation: wn-th-fade 0.5s 0.05s both var(--ease); }
+
+/* номер: SF Pro Display Heavy, плотная посадка; точка — отдельно, чтобы «0.25» не читалось как «025» */
+.wn-thanks-num-big {
+  position: relative; display: inline-flex; align-items: baseline; line-height: 0.92; margin: 2px 0 6px; padding: 0 0.04em;
+  font-family: 'SF Pro Display', -apple-system, system-ui, sans-serif; font-weight: 800; font-size: 128px; letter-spacing: -0.055em;
+  font-variant-numeric: lining-nums;
+  animation: wn-th-rise 0.75s 0.08s both cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.wn-thanks-num-big > .tw {
+  /* поля, чтобы перелив покрывал хвостики цифр целиком: без них у «5» справа срезался край */
+  padding: 0.04em 0.1em; margin: -0.04em -0.1em;
+  --th-fill: linear-gradient(100deg, oklch(0.55 0.2 265) 0%, oklch(0.58 0.2 295) 38%, oklch(0.66 0.17 335) 70%, oklch(0.72 0.12 220) 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.wn-thanks-num-big .dot { margin: 0 0.05em 0 0.04em; }
+:root[data-theme='dark'] .wn-thanks-num-big > .tw {
+  --th-fill: linear-gradient(100deg, oklch(0.72 0.16 265) 0%, oklch(0.74 0.16 295) 38%, oklch(0.8 0.13 335) 70%, oklch(0.84 0.1 220) 100%);
+}
+/* один блик при появлении — светлая полоса проходит по всему числу слева направо */
+.wn-thanks-num-big > .tw {
+  background-image: linear-gradient(100deg, transparent 40%, rgba(255, 255, 255, 0.8) 50%, transparent 60%), var(--th-fill);
+  background-size: 300% 100%, 100% 100%; background-repeat: no-repeat; background-position: 150% 0, 0 0;
+  animation: wn-th-sheen 1.2s 0.55s both cubic-bezier(0.4, 0, 0.2, 1);
+}
+.wn-thanks h2 { margin: 0 0 8px; font-size: 24px; font-weight: 740; letter-spacing: -0.015em; color: var(--ink); }
+.wn-thanks p { margin: 0 auto; max-width: 460px; font-size: 14.5px; line-height: 1.45; color: var(--ink-2); text-wrap: pretty; }
+.wn-thanks .wn-thanks-num { margin-top: 8px; color: var(--ink-3); font-size: 13px; }
+.wn-thanks .btn { margin-top: 22px; }
+
+/* окно, пока стоит поздравление, — блестящее стекло: переливчатая кромка и блик по поверхности идут за мышью */
+.sheet-wrap:has(.wn-thanks) { perspective: 1500px; }
+.morning.wn.wn-live:has(.wn-thanks) { position: relative; transition: transform 0.2s linear; will-change: transform; }
+.morning.wn.wn-live:has(.wn-thanks)::before {
+  content: ''; position: absolute; inset: 0; z-index: 3; border-radius: inherit; padding: 2px; pointer-events: none; opacity: 0.9;
+  background: conic-gradient(from calc(200deg + var(--mx, 0) * 70deg + var(--my, 0) * 30deg) at calc(50% + var(--mx, 0) * 26%) calc(50% + var(--my, 0) * 26%),
+    #9ef0dc, #d8f0ff, #f4b6e8, #d9a8f4, #c7b4ff, #a6c8ff, #9ee8f0, #9ef0dc);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  transition: opacity 0.3s var(--ease);
+}
+.morning.wn.wn-live:has(.wn-thanks)::after {
+  content: ''; position: absolute; inset: 0; z-index: 2; border-radius: inherit; pointer-events: none; mix-blend-mode: soft-light;
+  background:
+    radial-gradient(42% 30% at calc(30% + var(--mx, 0) * 30%) calc(4% + var(--my, 0) * 20%), rgba(255, 255, 255, 0.8), transparent 70%),
+    linear-gradient(118deg, transparent calc(16% + var(--mx, 0) * 16%), rgba(255, 210, 240, 0.55) calc(28% + var(--mx, 0) * 16%), rgba(200, 235, 255, 0.55) calc(40% + var(--mx, 0) * 16%), transparent calc(54% + var(--mx, 0) * 16%));
+  transition: opacity 0.3s var(--ease);
+}
+:root[data-theme='dark'] .morning.wn.wn-live:has(.wn-thanks)::after { opacity: 0.55; }
+.wn-thanks h2, .wn-thanks p, .wn-thanks .btn { animation: wn-th-fade 0.5s 0.32s both var(--ease); }
+
+@keyframes wn-th-rise { from { opacity: 0; transform: translateY(14px) scale(0.97); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes wn-th-fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes wn-th-sheen { from { background-position: 150% 0, 0 0; } to { background-position: -50% 0, 0 0; } }
+
+/* уход к пунктам: первый пункт въезжает сразу */
+.wn-live.wn-after-thanks .wn-stage, .wn-live.wn-after-thanks .wn-nav { animation: wn-after 0.28s both var(--ease); }
+@keyframes wn-after { from { opacity: 0; transform: translateY(12px) scale(0.985); } }
+
+/* меньше движения — без анимаций */
+.wn-thanks.calm * { animation: none !important; }
+.wn-thanks.calm .wn-thanks-spark { display: none; }

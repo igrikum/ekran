@@ -1,0 +1,142 @@
+<style>
+.ks{position:absolute;inset:0;padding:16px 18px;transition:filter .4s,opacity .4s}
+.st.sort .ks{filter:blur(4px);opacity:.22}
+.kh{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.kh h3{margin:0;font-size:16px;font-weight:750;letter-spacing:-.01em}
+.big{margin-left:auto;display:flex;align-items:center;gap:7px;height:32px;padding:0 13px;border-radius:16px;background:var(--accent);color:#fff;font-size:12px;font-weight:680;box-shadow:0 6px 16px -6px var(--accent)}
+:root[data-theme=dark] .big{color:#0b1020}
+.big em{font-style:normal;opacity:.75}
+.big svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7}
+.row{display:flex;align-items:center;gap:9px;padding:8px 11px;margin-bottom:6px;border-radius:12px;background:var(--card);box-shadow:inset 0 0 0 .5px var(--hairline);font-size:12px;font-weight:620}
+.row i{width:7px;height:7px;border-radius:50%;background:oklch(.66 .17 var(--h))}
+.row span{margin-left:auto;font-size:10.5px;color:var(--ink-3);font-weight:500}
+.sw{position:absolute;inset:0;opacity:0;pointer-events:none;transition:opacity .35s}
+.st.sort .sw{opacity:1;pointer-events:auto}
+.stk{position:absolute;left:50%;top:16px;width:230px;height:244px;margin-left:-115px}
+.cd{position:absolute;inset:0;border-radius:18px;padding:10px;background:#fff;box-shadow:inset 0 0 0 .5px var(--hairline),0 10px 26px -12px rgba(20,24,60,.35);touch-action:none;cursor:grab;transition:transform .45s cubic-bezier(.32,.72,0,1),opacity .35s}
+:root[data-theme=dark] .cd{background:#1b1e29}
+.cd.dr{transition:none;cursor:grabbing}
+.sc{position:relative;height:110px;border-radius:12px;overflow:hidden;background:oklch(.92 .045 var(--h)/.7)}
+:root[data-theme=dark] .sc{background:oklch(.33 .07 var(--h)/.6)}
+.cd h4{margin:9px 2px 3px;font-size:13.5px;font-weight:720;letter-spacing:-.01em}
+.cd p{margin:0 2px;font-size:11px;line-height:1.38;color:var(--ink-2)}
+.cd .tp{position:absolute;left:12px;bottom:10px;display:flex;align-items:center;gap:5px;font-size:10px;font-weight:600;color:var(--ink-3)}
+.cd .tp i{width:6px;height:6px;border-radius:50%;background:oklch(.66 .17 var(--h))}
+.stamp{position:absolute;top:18px;right:16px;padding:3px 9px;border-radius:8px;font-size:12px;font-weight:800;color:#fff;opacity:0;transform:rotate(8deg)}
+.bt{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);display:flex;gap:8px;z-index:3}
+.bt .btn{height:30px}
+.side{position:absolute;right:14px;top:16px;width:118px;font-size:10.5px;color:var(--ink-3);font-weight:600}
+.side div{margin-top:5px;padding:5px 8px;border-radius:9px;color:var(--ink);background:var(--fill-2);font-size:10.5px;animation:sd .4s}
+@keyframes sd{from{opacity:0;transform:translateX(10px)}}
+.side b{color:var(--k)}
+.cnt{position:absolute;left:16px;top:18px;font-size:11px;font-weight:650;color:var(--ink-3)}
+/* сценки идей */
+.a1 i{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px;border-radius:50%;border:2px solid oklch(.62 .17 var(--h));animation:wv 2.2s ease-out infinite}
+.a1 i:nth-child(2){animation-delay:.7s}.a1 i:nth-child(3){animation-delay:1.4s}
+.a1 b{position:absolute;left:50%;top:50%;width:30px;height:30px;margin:-15px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,oklch(.7 .16 var(--h)))}
+@keyframes wv{to{transform:scale(2.6);opacity:0}}
+.a2{display:flex;align-items:flex-end;justify-content:center;gap:9px;padding-bottom:18px}
+.a2 i{width:16px;border-radius:5px 5px 2px 2px;background:oklch(.64 .16 var(--h));animation:gw 2.6s ease-in-out infinite alternate;height:var(--v)}
+@keyframes gw{from{height:12px}}
+.a3 b{position:absolute;top:50%;left:50%;width:56px;height:56px;margin:-28px;border-radius:50%;background:linear-gradient(oklch(.9 .1 85),oklch(.75 .15 60));animation:sm 4s ease-in-out infinite}
+@keyframes sm{50%{background:linear-gradient(oklch(.55 .12 270),oklch(.35 .1 270));box-shadow:inset -14px -6px 0 oklch(.92 .03 270)}}
+.a4 b{position:absolute;top:50%;width:26px;height:26px;margin-top:-13px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,oklch(.68 .16 var(--h)));animation:sz 2.4s ease-in-out infinite alternate}
+@keyframes sz{to{transform:scale(1.7)}}
+.calm *{animation:none!important}
+</style>
+<div class="st" id="st">
+  <div class="ks"><div class="kh"><h3 id="kt"></h3><button class="big" id="big"></button></div><div id="rows"></div></div>
+  <div class="sw"><div class="cnt" id="cnt"></div><div class="stk" id="stk"></div><div class="side" id="side"></div><div class="bt" id="bt"></div></div>
+</div>
+<script>
+K.go(() => {
+
+const st = K.$('#st'), L = K.L, stk = K.$('#stk');
+if (K.calm) st.classList.add('calm');
+const I = [
+  { h: 200, t: L('Звук, когда готово', 'A sound when done'), p: L('Тихий звон, когда задача закончена.', 'A soft chime when a task is finished.'), a: '<div class="sc a1"><i></i><i></i><i></i><b></b></div>' },
+  { h: 160, t: L('Итог дня', 'Daily recap'), p: L('Вечером — сколько сделано за день.', 'In the evening: what got done today.'), a: '<div class="sc a2"><i style="--v:30px"></i><i style="--v:58px"></i><i style="--v:44px"></i><i style="--v:70px"></i></div>' },
+  { h: 265, t: L('Тёмная тема сама', 'Dark theme by itself'), p: L('Вечером экран темнеет без нажатия.', 'The Screen goes dark at night by itself.'), a: '<div class="sc a3"><b></b></div>' },
+  { h: 330, t: L('Пузыри по весу', 'Bubbles by weight'), p: L('Большая задача — большой пузырь.', 'A big task gets a big bubble.'), a: '<div class="sc a4"><b style="left:22%"></b><b style="left:48%;animation-delay:.6s"></b><b style="left:72%;animation-delay:1.2s"></b></div>' },
+];
+const V = { take: [L('Беру', 'Take'), 'var(--ok)', 1], later: [L('Потом', 'Later'), 'var(--ink-3)', 0], drop: [L('Убрать', 'Drop'), 'var(--bad)', -1] };
+K.$('#kt').textContent = L('Копилка', 'Stash');
+K.$('#big').innerHTML = `<svg viewBox="0 0 20 20"><rect x="4" y="6" width="12" height="10" rx="2"/><path d="M6 3.5h8"/></svg>${L('Разобрать по одной', 'Sort one by one')} <em>${I.length}</em>`;
+K.$('#rows').innerHTML = I.map((x) => `<div class="row" style="--h:${x.h}"><i></i>${x.t}<span>${L('3 дня', '3 days')}</span></div>`).join('');
+K.$('#bt').innerHTML = `<button class="btn" data-v="drop">← ${V.drop[0]}</button><button class="btn" data-v="later">↓ ${V.later[0]}</button><button class="btn pri" data-v="take">${V.take[0]} →</button>`;
+K.$$('#bt button').forEach((b) => (b.onclick = () => decide(b.dataset.v)));
+K.$('#big').onclick = open;
+let cards = [], n = 0, T = [];
+function open() { st.classList.add('sort'); deal(); }
+function deal() {
+  T.forEach(clearTimeout); T = [];
+  stk.innerHTML = ''; K.$('#side').innerHTML = L('Решено', 'Decided'); n = 0;
+  cards = I.map((x, i) => {
+    const c = K.el('div', 'cd', stk, `${x.a}<h4>${x.t}</h4><p>${x.p}</p><div class="tp"><i></i>${L('отложено 3 дня назад', 'saved 3 days ago')}</div><div class="stamp"></div>`);
+    c.style.setProperty('--h', x.h);
+    c.style.zIndex = 10 - i;
+    c.style.transform = `translateY(${i * 6}px) scale(${1 - i * 0.04})`;
+    let x0 = 0, y0 = 0;
+    K.drag(c, st, {
+      start(p) { if (i !== n) return; x0 = p.x; y0 = p.y; c.classList.add('dr'); },
+      move(p) { if (i !== n) return; const dx = p.x - x0, dy = p.y - y0; c.style.transform = `translate(${dx}px,${dy}px) rotate(${dx / 14}deg)`; lean(c, dx, dy); },
+      end(p) { if (i !== n) return; c.classList.remove('dr'); const dx = p.x - x0, dy = p.y - y0; const v = dx > 70 ? 'take' : dx < -70 ? 'drop' : dy > 60 ? 'later' : null; v ? decide(v) : ((c.style.transform = ''), lean(c, 0, 0)); },
+    });
+    return c;
+  });
+  count();
+}
+function lean(c, dx, dy) {
+  const v = dx > 30 ? 'take' : dx < -30 ? 'drop' : dy > 30 ? 'later' : null, s = c.querySelector('.stamp');
+  s.style.opacity = v ? Math.min(1, Math.max(Math.abs(dx), dy) / 90) : 0;
+  if (v) { s.textContent = V[v][0]; s.style.background = V[v][1]; }
+}
+function count() { K.$('#cnt').textContent = n < I.length ? `${n + 1} ${L('из', 'of')} ${I.length}` : ''; }
+function decide(v) {
+  const c = cards[n];
+  if (!c) return;
+  const [name, col, dir] = V[v];
+  lean(c, dir * 90, dir ? 0 : 90);
+  c.style.transform = dir ? `translate(${dir * 330}px,-20px) rotate(${dir * 18}deg)` : 'translateY(260px) scale(.9)';
+  c.style.opacity = 0;
+  const s = K.el('div', '', K.$('#side'), `<b>${name}</b> · ${I[n].t}`);
+  s.style.setProperty('--k', col);
+  n++;
+  cards.slice(n).forEach((x, j) => (x.style.transform = `translateY(${j * 6}px) scale(${1 - j * 0.04})`));
+  count();
+  if (n >= I.length) T.push(setTimeout(() => { K.$('#cnt').textContent = L('Всё разобрано', 'All sorted'); }, 400));
+}
+addEventListener('keydown', (e) => { const v = { ArrowRight: 'take', ArrowLeft: 'drop', ArrowDown: 'later' }[e.key]; if (v && st.classList.contains('sort')) decide(v); if (e.key === 'Escape') st.classList.remove('sort'); });
+function reset() { st.classList.remove('sort'); T.forEach(clearTimeout); }
+if (K.calm) open();
+const drag = async (c, card, dx, dy) => {
+  const r = K.box(card, st), x = r.cx, y = r.cy + 20;
+  await c.to(x, y, 700);
+  c.down();
+  card.classList.add('dr');
+  await c.to(x + dx, y + dy, 800, (X, Y) => { card.style.transform = `translate(${X - x}px,${Y - y}px) rotate(${(X - x) / 14}deg)`; lean(card, X - x, Y - y); });
+  card.classList.remove('dr');
+  c.up();
+  decide(dx > 0 ? 'take' : dx < 0 ? 'drop' : 'later');
+};
+K.demo(st, {
+  reset,
+  stop() { cards.forEach((x) => { if (x.classList.contains('dr')) { x.classList.remove('dr'); x.style.transform = ''; lean(x, 0, 0); } }); },
+  async play(c) {
+    const r = K.box(K.$('#big'), st);
+    c.show(r.cx - 60, r.cy + 70);
+    await K.tap(c, K.$('#big'), st, 800);
+    await c.wait(1600);
+    await drag(c, cards[0], 120, -10);
+    await c.wait(1500);
+    await K.tap(c, K.$('#bt [data-v=later]'), st, 700);
+    await c.wait(1500);
+    await drag(c, cards[2], -120, 0);
+    await c.wait(1500);
+    await drag(c, cards[3], 120, 10);
+    c.hide();
+    await c.wait(2600);
+  },
+});
+});
+</script>

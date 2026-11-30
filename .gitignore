@@ -1,0 +1,13 @@
+# Программа Экрана — под историей правок (git). Данные — нет: их берегут копии (screen backups).
+node_modules
+dist
+dist.tmp-*
+dist.old-*
+.DS_Store
+*.tmp
+
+# данные: основной экран, экраны других проектов, копии и замки
+screen/data/
+screen/workspaces/
+screen/.backups/
+screen/.locks/

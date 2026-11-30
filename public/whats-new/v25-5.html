@@ -1,0 +1,92 @@
+<style>
+.sh{position:absolute;left:16px;top:14px;bottom:14px;width:min(390px,calc(100% - 150px));border-radius:20px;padding:14px 14px 0;display:flex;flex-direction:column;overflow:hidden}
+.cat{font-size:10.5px;font-weight:640;color:var(--c);display:flex;align-items:center;gap:6px}
+.cat i{width:6px;height:6px;border-radius:50%;background:var(--c)}
+.ttl{margin:6px 0 10px;font-size:14px;line-height:1.3;font-weight:700;letter-spacing:-.01em}
+.ttl span{font-weight:500;color:var(--ink-2)}
+.feed,.wall{flex:1;overflow:auto;scrollbar-width:none;padding-bottom:14px}
+.feed{display:flex;flex-direction:column;gap:6px}
+.c{border-radius:12px;background:var(--card);box-shadow:inset 0 0 0 .5px var(--hairline);overflow:hidden;cursor:pointer;transition:opacity .4s,transform .45s cubic-bezier(.32,.72,0,1)}
+.c .q{display:flex;align-items:center;gap:7px;padding:7px 10px;font-size:11.5px;font-weight:620;color:var(--ink)}
+.c .q em{font-style:normal;color:var(--ink-3);font-weight:560;margin-left:auto;font-size:10.5px}
+.c .q b{width:16px;height:16px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:9px;color:#fff;background:var(--c)}
+.c .body{display:grid;grid-template-rows:0fr;transition:grid-template-rows .45s cubic-bezier(.32,.72,0,1)}
+.c .body>div{overflow:hidden;min-height:0}
+.c.open .body{grid-template-rows:1fr}
+.c .in{padding:0 10px 10px 33px;font-size:11.5px;line-height:1.4;color:var(--ink-2)}
+.c .what{margin-top:6px;font-size:11px;color:var(--c);font-weight:600}
+.menu{margin:6px 0 0;display:flex;gap:4px;padding:3px;border-radius:10px;width:max-content;background:var(--glass-strong);box-shadow:0 4px 14px -4px rgba(20,24,50,.25),inset 0 0 0 .5px var(--hairline)}
+.menu div{display:flex;align-items:center;gap:4px;padding:2px 7px;border-radius:7px;font-size:10.5px;color:var(--ink)}
+.menu div:first-child{background:color-mix(in oklab,var(--c) 16%,transparent)}
+.menu u{text-decoration:none;color:var(--c)}
+.menu u:empty{display:none}
+.c.new{box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--c) 45%,transparent)}
+.wall p{margin:0 0 9px;font-size:11.5px;line-height:1.45;color:var(--ink-2)}
+.wall p b{color:var(--ink)}
+.bar{height:7px;border-radius:4px;background:var(--fill-2);margin:0 0 7px}
+.st.was .feed,.st.now .wall{display:none}
+.feed.in .c{opacity:0;transform:translateY(14px)}
+.side{position:absolute;right:16px;top:58px;width:118px;font-size:11.5px;line-height:1.4;color:var(--ink-2)}
+.side b{display:block;color:var(--ink);font-size:12px;margin-bottom:3px}
+</style>
+<div class="st hue" id="st" style="--h:265">
+  <div class="sh gl">
+    <div class="cat"><i></i><span id="cat"></span></div>
+    <div class="ttl" id="ttl"></div>
+    <div class="feed" id="feed"></div>
+    <div class="wall" id="wall"></div>
+  </div>
+  <div class="side" id="side"></div>
+</div>
+<script>
+K.go(() => {
+
+const st = K.$('#st'), L = K.L;
+K.$('#cat').textContent = L('Разработка', 'Build');
+K.$('#ttl').innerHTML = L('Кнопка микрофона. <span>Слушает язык разговора, справа — меню вариантов.</span>', 'Mic button. <span>Listens in the chat language; right-click shows options.</span>');
+const cards = [
+  { q: L('«сделай кнопку микрофона»', '“add a mic button”'), when: L('утром', 'morning'), body: L('Кнопка встала рядом с отправкой. Нажал — говоришь, текст сам встаёт в поле.', 'The button sits next to Send. Press it, speak, and the text appears.'), what: L('Добавлена кнопка микрофона', 'Mic button added') },
+  { q: L('«пусть понимает язык»', '“make it get the language”'), when: L('днём', 'noon'), body: L('Микрофон слушает тот язык, на котором идёт разговор.', 'The mic listens in the language of the chat.'), what: L('Язык берётся из разговора', 'Language follows the chat') },
+  { q: L('«справа — варианты»', '“options on right-click”'), when: L('сейчас', 'now'), body: L('Правый клик открывает меню:', 'Right-click opens a menu:') + `<div class="menu"><div><u>✓</u>${L('Диктовка Mac', 'Mac dictation')}</div><div><u></u>Whisper</div><div><u></u>${L('Браузер', 'Browser')}</div></div>`, what: L('Появилось меню вариантов', 'Options menu added'), fresh: true },
+];
+const feed = K.$('#feed');
+const els = cards.map((c, i) => {
+  const e = K.el('div', 'c' + (c.fresh ? ' new open' : ''), feed, `<div class="q"><b>${i + 1}</b>${c.q}<em>${c.when}</em></div><div class="body"><div><div class="in">${c.body}<div class="what">${c.what}</div></div></div></div>`);
+  e.onclick = () => openCard(i);
+  return e;
+});
+function openCard(i) { els.forEach((e, j) => e.classList.toggle('open', j === i)); }
+K.$('#wall').innerHTML = cards.map((c) => `<p><b>${c.what}.</b> ${c.body.replace(/<div class="menu">.*<\/div>/, L(' Диктовка Mac, Whisper, браузер.', ' Mac dictation, Whisper, browser.'))}</p><div class="bar" style="width:92%"></div><div class="bar" style="width:70%"></div>`).join('');
+const side = K.$('#side');
+const sideText = { was: L('<b>Было</b>Один длинный текст. Не видно, что ты просил и что сделано в ответ.', '<b>Before</b>One long text. You can’t see what you asked and what was done.'), now: L('<b>Стало</b>Сверху итог, под ним карточки по заходам. Нажми на старую — раскроется.', '<b>After</b>Summary on top, one card per round. Tap an old one to open it.') };
+const seg = K.seg(st, (v) => {
+  side.innerHTML = sideText[v];
+  if (v === 'now') {
+    feed.classList.add('in');
+    requestAnimationFrame(() => requestAnimationFrame(() => { feed.classList.remove('in'); els.forEach((e, i) => (e.style.transitionDelay = i * 70 + 'ms')); setTimeout(() => els.forEach((e) => (e.style.transitionDelay = '')), 600); }));
+  }
+});
+const rect = (e) => { const a = e.getBoundingClientRect(), b = st.getBoundingClientRect(); return { x: a.left - b.left, y: a.top - b.top, w: a.width, h: a.height }; };
+K.demo(st, {
+  reset() { seg.set('was'); openCard(2); K.$('#wall').scrollTop = 0; },
+  async play(c) {
+    await c.wait(1900);
+    const sg = rect(seg.el);
+    c.show(sg.x + sg.w * 0.75, sg.y + 46);
+    await c.to(sg.x + sg.w * 0.75, sg.y + 14, 600);
+    c.down(); await c.wait(120); seg.set('now'); c.up();
+    await c.wait(1300);
+    let r = rect(els[0]);
+    await c.to(r.x + 120, r.y + 14, 800);
+    c.down(); await c.wait(120); openCard(0); c.up();
+    await c.wait(1900);
+    r = rect(els[2]);
+    await c.to(r.x + 120, r.y + 14, 700);
+    c.down(); await c.wait(120); openCard(2); c.up();
+    await c.wait(1400);
+    c.hide();
+    await c.wait(1800);
+  },
+});
+});
+</script>

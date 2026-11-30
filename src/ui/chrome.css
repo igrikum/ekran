@@ -1,0 +1,225 @@
+.chrome { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+.chrome > * { pointer-events: auto; }
+.chrome-top { position: absolute; left: 14px; right: 14px; top: 14px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 10px; pointer-events: none; }
+.chrome-top > * { pointer-events: auto; }
+.chrome-top > :nth-child(1) { justify-self: start; }
+.chrome-top > :nth-child(3) { justify-self: end; }
+.chrome-bottom { position: absolute; left: 14px; right: 14px; bottom: 14px; display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; pointer-events: none; }
+.chrome-bottom > * { pointer-events: auto; }
+
+/* лента времени: круглая кнопка с часами и лента из полосок, которая вырастает от неё вверх */
+.timewrap { position: relative; }
+.timebtn { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); transition: transform 0.4s var(--spring), color 0.2s, background 0.25s; }
+.timebtn:hover { color: var(--ink); transform: scale(1.06); }
+/* правило 2: отдельная круглая кнопка поднимается, и у значка своя короткая анимация — как монетка у кнопки слева */
+.timebtn:not(.on):hover svg { transform: rotate(30deg); }
+.timebtn:active { transform: scale(0.94); }
+.timebtn svg { transition: transform 0.75s var(--spring); }
+.timebtn.on { color: var(--on-color); background: var(--accent); }
+.timebtn.on svg { transform: rotate(-360deg); }
+.timerail { position: absolute; right: 0; bottom: 54px; width: 44px; height: calc(100dvh - 142px); border-radius: 22px; cursor: ns-resize; touch-action: none; --pad: 18px; }
+/* без своей плашки: тонкая линия прямо на холсте, засечки на ней; полоса шириной 44 точки остаётся, чтобы попадать мышью */
+.timerail::before { content: ''; position: absolute; left: 50%; top: var(--pad); bottom: var(--pad); width: 2px; margin-left: -1px; border-radius: 1px; background: color-mix(in oklab, var(--ink) 13%, transparent); transition: width 0.2s var(--ease), background 0.2s; }
+.timerail:hover::before { width: 3px; margin-left: -1.5px; background: color-mix(in oklab, var(--ink) 20%, transparent); }
+.timerail-ticks i { position: absolute; left: 50%; top: calc(var(--pad) + (100% - var(--pad) * 2) * var(--m)); width: 10px; height: 1.5px; margin: -0.75px 0 0 -5px; border-radius: 1px; background: var(--ink-4); animation: tick-in 0.4s var(--ease) both; animation-delay: calc(var(--i) * 5ms); }
+@keyframes tick-in { from { opacity: 0; transform: scaleX(0.1); } }
+.timerail-day { position: absolute; left: 50%; top: calc(var(--pad) + (100% - var(--pad) * 2) * var(--m)); width: 20px; height: 2px; margin: -1px 0 0 -10px; border-radius: 1px; background: var(--ink-3); }
+.timerail-day em { position: absolute; right: calc(100% + 20px); top: -7px; font-style: normal; font-size: 11px; font-weight: 620; line-height: 16px; color: var(--ink-3); white-space: nowrap; pointer-events: none; }
+.timerail-knob { position: absolute; left: 12px; right: 12px; top: calc(var(--pad) + (100% - var(--pad) * 2) * var(--p)); height: 4px; margin-top: -2px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 22%, transparent), 0 2px 10px color-mix(in oklab, var(--accent) 60%, transparent); transition: top 0.2s var(--spring-soft); }
+.timerail-label { position: absolute; right: calc(100% + 16px); top: 50%; translate: 0 -50%; display: flex; flex-direction: column; padding: 6px 12px 7px; border-radius: 14px; line-height: 1.15; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; background: var(--glass-strong); }
+.timerail-label b { font-size: 13px; font-weight: 650; }
+.timerail-label em { font-style: normal; font-size: 11.5px; color: var(--ink-3); }
+:root[data-motion='reduced'] .timerail-ticks i, :root[data-motion='reduced'] .timebtn svg { animation: none; transition: none; }
+
+.brand { display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 15px 0 5px; border-radius: 22px; text-align: left; transition: transform 0.4s var(--spring); }
+.brand { position: relative; }
+/* есть новое с прошлого захода — точка на плече Блика, внутри его круга: на название она не налезает */
+.brand-face { position: relative; flex: none; display: grid; }
+.brand-dot { position: absolute; right: -1px; top: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--glass-strong); }
+/* «N ждут тебя» — первой: это главное для человека; строка «что делается сейчас» идёт за ней */
+.brand-line.has-yours { color: var(--ink-2); }
+.brand-yours { flex: none; font-weight: 640; color: var(--ink); }
+.brand:hover { transform: scale(1.02); }
+.brand:active { transform: scale(0.98); }
+.brand-text { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
+.brand-name { font-size: 15px; font-weight: 680; letter-spacing: -0.015em; white-space: nowrap; }
+.brand-line { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+/* что Claude делает прямо сейчас: на месте счётчика, с живой точкой; длинное обрезается, целиком — в подсказке */
+.brand-line.is-now { display: flex; align-items: center; gap: 6px; max-width: 250px; color: var(--accent-ink); font-weight: 590; }
+.brand-line.is-now span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.brand-line.is-now i, .bubble-now i { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: now-dot 1.4s var(--ease) infinite; }
+@keyframes now-dot { 50% { opacity: 0.35; transform: scale(0.7); } }
+:root[data-motion='reduced'] .brand-line.is-now i, :root[data-motion='reduced'] .bubble-now i { animation: none; }
+
+.seg { display: inline-flex; padding: 4px; border-radius: 22px; gap: 2px; height: 44px; }
+.seg button { display: inline-flex; align-items: center; gap: 7px; padding: 0 15px; border-radius: 18px; font-size: 14px; font-weight: 590; color: var(--ink-2); transition: background 0.3s var(--ease), color 0.2s, transform 0.3s var(--spring); white-space: nowrap; }
+.seg button:hover { color: var(--ink); }
+/* правило 1 (решение 245): значок или вкладка в панели — мягкая подложка при наведении, лёгкое сжатие при нажатии */
+.seg button:not([aria-selected='true']):not([aria-pressed='true']):hover { background: var(--fill-2); }
+.seg button.seg-icon { padding: 0 12px; }
+/* вкладки видов — значками; слово только у открытой. Цифра Копилки — мелко и серо, без подложки */
+.seg-views button.seg-icon { padding: 0 13px; gap: 3px; }
+.seg-views button.seg-icon .seg-count { min-width: 0; height: auto; padding: 0; background: none; font-size: 10.5px; font-weight: 650; color: var(--ink-3); align-self: flex-start; margin-top: 9px; }
+.seg button:active { transform: scale(0.94); }
+.seg button[aria-selected='true'] { background: var(--glass-strong); color: var(--ink); box-shadow: 0 0 0 0.5px var(--hairline), 0 2px 8px -2px rgba(20, 24, 60, 0.18); }
+:root[data-theme='dark'] .seg button[aria-selected='true'] { background: rgba(255, 255, 255, 0.14); }
+.seg-inline { height: 34px; padding: 3px; border-radius: 11px; background: var(--fill); width: 100%; }
+.seg-inline button { flex: 1; justify-content: center; border-radius: 8px; font-size: 13px; padding: 0 8px; }
+
+.tools { display: inline-flex; align-items: center; height: 44px; padding: 0 5px; border-radius: 22px; gap: 1px; }
+/* Три группы шапки — одной высоты и одной ширины: Блик слева, вкладки по центру, четыре значка справа.
+   Длинная строка «что делается сейчас» у Блика обрезается (целиком — в подписи); значки справа стоят поровну.
+   Помидор раскрывается в строку той же ширины — соседи не сдвигаются; пожелание — в поле шире, сколько нужно ему. */
+:root { --top-w: 240px; }
+.chrome-top > .brand, .chrome-top > .seg-views { width: var(--top-w); }
+/* на Входящих в группе на время четвёртая вкладка — группа шире, а не вылезает за край */
+.chrome-top > .seg-views.is-wide { width: auto; min-width: var(--top-w); }
+.chrome-top > .tools:not(.is-wish) { width: var(--top-w); justify-content: space-evenly; }
+.seg-views button[aria-selected='true'] { flex: 1; justify-content: center; }
+.seg-views button.seg-icon { padding: 0 11px; }
+.seg-views button[aria-selected='true'] .seg-count { display: none; }
+.seg-views button.seg-media[aria-pressed='true'] { color: var(--accent); }
+/* поле пожелания или помидора — на месте группы: остальные значки уступают ему место */
+.tools.is-wish > :not(.wish), .tools.is-pomo > :not(.pomo) { display: none; }
+/* настройки вырастают из группы — пока панель открыта, на месте группы стоит она сама */
+.tools.is-set { visibility: hidden; }
+/* закрытое пожелание — пустое место в группе: из-за него значки стояли неровно (решение 263) */
+.tools > .wish.is-closed:empty { display: none; }
+@media (max-width: 760px) {
+  :root { --top-w: auto; }
+  .chrome-top > .tools:not(.is-wish) { justify-content: center; }
+}
+.brand-text, .brand-line { min-width: 0; max-width: 100%; }
+.brand-line { overflow: hidden; text-overflow: ellipsis; }
+.brand-line.is-now { max-width: 100%; }
+.tool { position: relative; display: inline-grid; place-items: center; grid-auto-flow: column; gap: 5px; min-width: 36px; height: 36px; padding: 0 9px; border-radius: 18px; color: var(--ink-2); transition: background 0.2s, color 0.2s, transform 0.35s var(--spring); }
+.tool:hover { background: var(--fill-2); color: var(--ink); }
+.tool:active { transform: scale(0.94); }
+.tool.on { color: var(--accent-ink); background: color-mix(in oklab, var(--accent) 14%, transparent); }
+.tool-hint { font-size: 12px; font-weight: 560; color: var(--ink-3); }
+.tool-badge { position: absolute; top: 3px; right: 2px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: var(--ink-3); color: #fff; font: 700 10px/15px var(--font); text-align: center; font-style: normal; }
+.tool-badge.accent { background: var(--accent); }
+.sep { width: 0.5px; height: 20px; background: var(--hairline); margin: 0 4px; }
+
+
+.sideswitch { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); transition: transform 0.4s var(--spring), color 0.2s, background 0.25s; }
+.sideswitch:hover { color: var(--ink); transform: scale(1.06); }
+.sideswitch:active { transform: scale(0.94); }
+.sideswitch .coin { display: grid; place-items: center; transition: transform 0.7s var(--spring-soft); }
+.sideswitch:hover .coin { transform: rotateY(180deg); }
+/* на Изнанке кнопка ведёт назад — значок темнее, подложка плотнее */
+.sideswitch.back { color: var(--ink); background: var(--glass-strong); }
+
+
+.filters { position: absolute; right: 14px; top: 66px; width: min(340px, calc(100vw - 28px)); padding: 14px 16px 16px; border-radius: 22px; transform-origin: 80% 0; z-index: 6; }
+.filters-head { display: flex; justify-content: space-between; align-items: baseline; }
+.filters-head b { font-size: 16px; font-weight: 680; letter-spacing: -0.01em; }
+.filters label { display: block; margin: 13px 0 7px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.link { color: var(--accent-ink); font-size: 13.5px; font-weight: 560; }
+.link:hover { text-decoration: underline; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px 0 9px; border-radius: 15px; font-size: 13px; font-weight: 560; color: var(--ink-2); background: var(--fill); transition: background 0.2s, color 0.2s, transform 0.3s var(--spring), box-shadow 0.2s; }
+.chip:hover { background: var(--fill-2); color: var(--ink); }
+.chip:active { transform: scale(0.95); }
+.chip em { font-style: normal; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.chip.on { background: color-mix(in oklab, var(--accent) 16%, transparent); color: var(--ink); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--accent) 55%, transparent); }
+.chip.hue.on { background: color-mix(in oklab, var(--c-accent) 18%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--c-accent) 60%, transparent); }
+
+/* столбик виджетов не доходит до кнопки внизу: не помещается — листается внутри. Пустое место столбика нажатий не ловит */
+.dock { position: absolute; left: 0; top: 58px; bottom: 72px; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; padding: 10px 26px 22px 14px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; pointer-events: none; -webkit-mask-image: linear-gradient(#000 calc(100% - 24px), transparent); mask-image: linear-gradient(#000 calc(100% - 24px), transparent); }
+.dock::-webkit-scrollbar { display: none; }
+.dock > * { flex: none; pointer-events: auto; }
+/* виджеты, которые человек переставил: стоят свободно поверх графа, место — в долях экрана и не выходит за его края */
+.dock-free { position: absolute; inset: 0; pointer-events: none; }
+.dock-free > * { pointer-events: auto; }
+.shelf.is-free { position: absolute; left: clamp(8px, calc(var(--fx, 0) * 100%), calc(100% - 244px)); top: clamp(58px, calc(var(--fy, 0) * 100%), calc(100% - 112px)); animation: none; }
+.shelf-head { cursor: grab; touch-action: none; }
+.shelf.is-drag { z-index: 80; animation: none; cursor: grabbing; box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--c-accent) 55%, transparent), 0 26px 50px -22px rgba(20, 24, 60, 0.55); transition: none; }
+.shelf.is-drag .shelf-head { cursor: grabbing; }
+.dock-item { display: inline-flex; align-items: center; gap: 7px; height: 34px; max-width: 250px; padding: 0 13px 0 10px; border-radius: 17px; font-size: 13px; color: var(--c-ink); transition: transform 0.4s var(--spring); }
+/* карточка слева не уезжает и не растёт — только светлеет и чуть поднимается */
+.dock-item:hover { transform: translateY(-1px); filter: brightness(1.04); }
+.dock-item svg { color: var(--c-accent); }
+.dock-kicker { font-weight: 560; color: var(--ink-3); white-space: nowrap; }
+.dock-title { font-weight: 620; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Виджет: картинки закреплённого пузыря плавают прямо на экране с пузырями */
+.shelf { width: 236px; padding: 4px 10px 12px; border-radius: 20px; color: var(--c-ink); }
+.shelf-head { display: flex; align-items: center; gap: 3px; width: 100%; height: 32px; margin-left: -5px; font-size: 13px; color: inherit; }
+.shelf-title { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; color: inherit; text-align: left; }
+/* Булавка: цветная, пока виджет закреплён. Навёл — она «вынимается»: видно, что нажатие открепит. */
+.shelf-pin { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: var(--c-accent); cursor: pointer; transition: background 0.2s, color 0.2s, transform 0.3s var(--spring); }
+.shelf-pin:hover { color: var(--ink-2); background: color-mix(in oklab, var(--c-ink) 12%, transparent); transform: rotate(-28deg) translateY(-1px); }
+/* Виджет появляется заметно: человек только что закрепил пузырь и ищет глазами, куда тот делся. */
+.shelf { animation: shelf-in 0.55s var(--spring) both; }
+@keyframes shelf-in { from { opacity: 0; transform: translateX(-18px) scale(0.92); box-shadow: 0 0 0 3px var(--c-accent); } 60% { box-shadow: 0 0 0 3px color-mix(in oklab, var(--c-accent) 60%, transparent); } }
+.shelf-status { display: inline-flex; flex: none; margin-left: auto; padding-left: 6px; }
+.shelf:has(.shelf-head:only-child) { padding-bottom: 4px; }
+.shelf-line.is-short { -webkit-line-clamp: 2; margin-bottom: 8px; color: var(--ink-3); }
+.shelf-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; width: 100%; padding: 0 2px; font-size: 12.5px; line-height: 1.4; color: var(--ink-2); text-align: left; }
+/* список, цифры, сроки, шаги — главная часть отчёта, показанная мелко */
+.shelf-list, .shelf-stats, .shelf-dates, .shelf-steps { display: flex; flex-direction: column; width: 100%; padding: 2px 2px 0; text-align: left; color: var(--ink); }
+.shelf-list { gap: 7px; max-height: 168px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.shelf-list::-webkit-scrollbar { display: none; }
+.shelf-list span { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.35; }
+.shelf-list i { display: grid; place-items: center; flex: none; width: 15px; height: 15px; margin-top: 1px; border-radius: 5px; box-shadow: inset 0 0 0 1.4px color-mix(in oklab, var(--ink-3) 70%, transparent); }
+.shelf-list em { font-style: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.shelf-list .is-done i { background: var(--ok); box-shadow: none; color: var(--on-color); }
+.shelf-list .is-done em { color: var(--ink-3); text-decoration: line-through; }
+.shelf-stats { gap: 6px; }
+.shelf-stats span, .shelf-dates span { display: flex; align-items: baseline; gap: 8px; }
+.shelf-stats b { flex: none; font-size: 19px; font-weight: 780; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.shelf-stats em, .shelf-dates em, .shelf-steps em { font-style: normal; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shelf-stats.is-one span { flex-direction: column; gap: 1px; }
+.shelf-stats.is-one b { font-size: 30px; line-height: 1.1; }
+.shelf-dates { gap: 5px; }
+.shelf-dates b { flex: none; min-width: 64px; font-size: 16px; font-weight: 760; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.shelf-dates .is-late b { color: var(--bad); }
+.shelf-steps { gap: 7px; }
+.shelf-steps span { display: flex; align-items: baseline; gap: 8px; }
+.shelf-steps b { font-size: 26px; font-weight: 780; line-height: 1.05; letter-spacing: -0.02em; }
+.shelf-steps i { display: block; height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--c-accent) calc(var(--p, 0) * 100%), color-mix(in oklab, var(--ink-3) 24%, transparent) 0); }
+.shelf-steps .shelf-now { color: var(--ink-2); }
+.shelf-pics { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 8px; padding: 6px 4px 12px; margin: 0 -4px -6px; max-height: 246px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.shelf-pics::-webkit-scrollbar { display: none; }
+/* картинок больше, чем помещается: низ уходит в прозрачность — видно, что дальше листается */
+.shelf-pics.is-long { -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent); mask-image: linear-gradient(#000 calc(100% - 26px), transparent); padding-bottom: 26px; }
+.shelf-pic { flex: none; height: 50px; max-width: 66px; border-radius: 10px; cursor: zoom-in; animation: shelf-float calc(5s + var(--d, 0.5) * 4s) ease-in-out infinite; animation-delay: calc(var(--d, 0.5) * -7s); will-change: transform; }
+.shelf-pic:hover { animation-play-state: paused; }
+/* не шире трети виджета: широкий кадр обрезается по краям, зато в ряд всегда встают три и виджет остаётся небольшим */
+.shelf-pic img { display: block; height: 100%; width: auto; max-width: 66px; object-fit: cover; border-radius: 10px; box-shadow: 0 5px 14px rgba(40, 30, 80, 0.2), 0 0 0 0.5px rgba(40, 30, 80, 0.14); }
+@keyframes shelf-float {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(calc(var(--r, 0) * 1deg)); }
+  50% { transform: translate3d(0, -4px, 0) rotate(calc(var(--r, 0) * -1deg)); }
+}
+
+/* окно поуже: края поровну и не шире своего места — длинная строка «что делается сейчас» обрезается, а не выталкивает значки справа за край */
+@media (max-width: 1060px) {
+  .chrome-top { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .chrome-top > :nth-child(1) { max-width: 100%; min-width: 0; }
+  .brand-text { overflow: hidden; }
+}
+@media (max-width: 760px) {
+  .seg button span, .tool-hint, .brand-line, .dock-kicker { display: none; }
+  .seg button { padding: 0 13px; }
+  .brand { padding-right: 13px; }
+  .dock-item { max-width: 170px; }
+}
+@media (max-width: 460px) {
+  .brand-text { display: none; }
+  .brand { padding: 0 9px; }
+  .tool { min-width: 32px; padding: 0 6px; }
+}
+
+.chrome-left { display: flex; align-items: flex-end; gap: 8px; }
+
+.inbox-back { position: absolute; left: 14px; top: 76px; display: inline-flex; align-items: center; gap: 6px; height: 40px; max-width: calc(100% - 28px); padding: 0 16px 0 11px; border-radius: 20px; font-size: 14px; font-weight: 620; color: var(--accent-ink); background: var(--glass-strong); transition: transform 0.35s var(--spring); }
+.inbox-back:hover { transform: translateX(-3px); }
+.inbox-back:active { transform: scale(0.96); }
+.inbox-back span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.seg-count { font-style: normal; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--ink-2); background: var(--fill-2); }
+@media (max-width: 900px) { .seg button { padding: 0 11px; } }
+/* Копилка пополнилась с прошлого захода (stash-flow): синяя точка у числа — видно, куда пузырь делся */
+.seg-views .seg-count.is-new { position: relative; color: var(--accent); }
+.seg-views .seg-count.is-new::after { content: ''; position: absolute; right: -6px; top: -2px; width: 6px; height: 6px; border-radius: 3px; background: var(--accent); box-shadow: 0 0 0 1.5px var(--glass-strong); }

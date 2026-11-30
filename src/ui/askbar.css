@@ -1,0 +1,93 @@
+/* Строка внизу по центру: попросить, найти, команда, голос. Вид — как поле разговора в отчёте, только стеклом экрана. */
+.askbar { position: absolute; left: 50%; bottom: 14px; z-index: 6; width: var(--rest); translate: -50% 0; transition: width 0.32s var(--ease), opacity 0.16s ease, translate 0.22s var(--ease); }
+.askbar.is-open { width: var(--wide); }
+/* открыт отчёт или сводка — строка уходит. Плашка «Отменить» стоит над строкой, а не на её месте */
+.askbar.is-away { opacity: 0; translate: -50% 8px; pointer-events: none; }
+
+.ask-field { position: relative; display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 5px 0 6px; border-radius: 22px; cursor: text; overflow: hidden; transition: box-shadow 0.2s; }
+.askbar.is-open .ask-field { background: var(--glass-strong); box-shadow: var(--glass-shadow), inset 0 0 0 1.5px color-mix(in oklab, var(--accent) 60%, transparent); }
+.ask-field input { flex: 1; min-width: 0; height: 34px; margin-left: 4px; border: 0; outline: 0; padding: 0; background: none; color: var(--ink); font: 450 14.5px/1 var(--font); letter-spacing: -0.005em; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
+.ask-field input::placeholder { color: var(--ink-3); }
+.ask-kbd { flex: none; margin: 0 4px 0 2px; font-size: 11.5px; font-weight: 560; color: var(--ink-4, var(--ink-3)); letter-spacing: 0.02em; white-space: nowrap; }
+
+/* Входящие: значок с цифрой неразобранного */
+.ask-inbox { position: relative; flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); transition: background 0.2s, color 0.2s, transform 0.3s var(--spring); }
+.ask-inbox:hover { color: var(--ink); background: var(--fill-2); }
+.ask-inbox:active { transform: scale(0.94); }
+.ask-inbox.on { color: var(--accent-ink); background: color-mix(in oklab, var(--accent) 14%, transparent); }
+.ask-badge { position: absolute; top: 1px; right: -1px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; font: 700 10px/15px var(--font); font-style: normal; text-align: center; color: var(--on-color); background: var(--accent); box-shadow: 0 0 0 2px var(--glass-strong); }
+
+/* включённый фильтр — маленькой плашкой в строке, крестик снимает */
+.ask-filter { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 26px; max-width: 150px; margin-left: 2px; padding: 0 3px 0 8px; border-radius: 13px; font-size: 12px; font-weight: 600; color: var(--accent-ink); background: color-mix(in oklab, var(--accent) 12%, transparent); }
+.ask-filter > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-filter button { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: inherit; }
+.ask-filter button:hover { background: color-mix(in oklab, var(--accent) 18%, transparent); }
+
+/* микрофон — тот же, что в поле разговора, только тише */
+.askbar button.mic { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-3); background: none; position: relative; transition: background 0.2s, color 0.2s; }
+.askbar button.mic:hover { color: var(--ink); background: var(--fill-2); }
+.askbar button.mic.none { opacity: 0.7; }
+.askbar button.mic.is-rec { width: auto; padding: 0 10px 0 9px; gap: 6px; display: inline-flex; align-items: center; border-radius: 999px; color: var(--bad); background: color-mix(in oklab, var(--bad) 14%, transparent); }
+.askbar button.mic.loading::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(var(--accent) var(--p), color-mix(in oklab, var(--accent) 16%, transparent) 0); -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px)); mask: radial-gradient(closest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px)); }
+
+/* стрелка «Отправить» — как в поле разговора: круг цвета акцента, только когда есть что отправить */
+.ask-send { flex: none; width: 34px; height: 34px; margin-left: 2px; border-radius: 50%; display: grid; place-items: center; color: var(--on-color); background: var(--accent); animation: ask-pop 0.18s var(--ease) both; transition: transform 0.3s var(--spring), opacity 0.2s; }
+.ask-send:not(:disabled):hover { transform: scale(1.08); }
+.ask-send:disabled { opacity: 0.4; cursor: default; }
+
+/* что с отправленной просьбой — строка говорит сама */
+.ask-status { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; margin-left: 4px; font-size: 13.5px; font-weight: 560; color: var(--ink-2); animation: ask-in 0.2s var(--ease) both; cursor: default; }
+.ask-status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-status em { flex: none; font-style: normal; font-size: 12px; color: var(--ink-3); }
+.ask-status .persona, .ask-status svg { flex: none; }
+.ask-ok { color: var(--ok); }
+.ask-wait { color: var(--ink-3); }
+.ask-undo { flex: none; margin-left: auto; height: 30px; padding: 0 12px; border-radius: 15px; font-size: 13px; font-weight: 620; color: var(--ink-3); transition: background 0.2s, color 0.2s; }
+.ask-undo:hover { color: var(--ink); background: var(--fill-2); }
+
+/* панель над строкой: похожие пузыри, команды и что сделает Enter. Растёт вверх от строки, той же ширины */
+/* ширина панели — сразу полная (как у раскрытой строки), а не растёт вместе со строкой: иначе плашки перестраиваются на каждом кадре */
+.ask-panel { position: absolute; left: 50%; width: var(--wide); translate: -50% 0; bottom: calc(100% + 8px); display: flex; flex-direction: column; gap: 2px; padding: 8px; border-radius: 20px; background: var(--glass-strong); max-height: min(52vh, 420px); overflow-y: auto; scrollbar-width: none; transform-origin: 50% 100%; animation: ask-rise 0.2s var(--ease) both; }
+.ask-panel::-webkit-scrollbar { display: none; }
+.ask-sec { display: flex; flex-direction: column; gap: 2px; padding-bottom: 4px; }
+.ask-sec label { padding: 4px 8px 4px; font-size: 11.5px; font-weight: 640; color: var(--ink-3); }
+.ask-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px; }
+.ask-chip { display: inline-flex; align-items: center; gap: 7px; height: 30px; max-width: 100%; padding: 0 12px 0 9px; border-radius: 15px; font-size: 13px; font-weight: 590; color: var(--ink); background: var(--fill); box-shadow: inset 0 0 0 0.5px var(--hairline); transition: background 0.15s, box-shadow 0.15s, transform 0.3s var(--spring); }
+.ask-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-chip > i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: radial-gradient(90% 90% at 30% 25%, rgba(255, 255, 255, 0.85), transparent 60%), var(--c-accent); box-shadow: 0 0 0 0.5px color-mix(in oklab, var(--c-accent) 60%, transparent); }
+.ask-chip:hover { background: var(--fill-2); }
+.ask-chip:active { transform: scale(0.96); }
+.ask-chip.is-back { color: var(--ink-2); }
+.ask-chip[aria-selected='true'] { background: color-mix(in oklab, var(--c-accent) 16%, var(--card)); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--c-accent) 65%, transparent); }
+.ask-chip.is-small { flex: 0 1 auto; min-width: 0; height: 26px; padding: 0 10px 0 8px; font-size: 12.5px; }
+.ask-cmd { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 10px; border-radius: 11px; font-size: 13.5px; font-weight: 560; color: var(--ink); text-align: left; }
+.ask-cmd > svg { flex: none; color: var(--ink-3); }
+.ask-cmd > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-cmd:hover { background: var(--fill); }
+.ask-cmd[aria-selected='true'] { background: color-mix(in oklab, var(--accent) 13%, transparent); }
+.ask-dot { flex: none; width: 10px; height: 10px; margin: 0 3px; border-radius: 50%; background: var(--c-accent); }
+.ask-panel kbd { flex: none; font: 600 11.5px/1 var(--font); color: var(--ink-3); }
+/* клавиша, которой команда делается без строки: тихая клавиша-кнопка справа */
+.ask-panel kbd.ask-key { min-width: 20px; height: 20px; padding: 0 5px; display: inline-grid; place-items: center; border-radius: 6px; font-size: 11px; color: var(--ink-3); box-shadow: inset 0 0 0 0.5px var(--hairline); background: var(--fill); }
+/* нижняя строка — что сделает Enter. Выделена всегда: это и есть главное действие */
+.ask-go { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 12px 0 10px; border-radius: 12px; font-size: 13.5px; font-weight: 620; text-align: left; color: var(--accent-ink); background: color-mix(in oklab, var(--accent) 12%, transparent); transition: background 0.15s; }
+.ask-go:hover { background: color-mix(in oklab, var(--accent) 18%, transparent); }
+.ask-go > svg { flex: none; }
+.ask-go > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-go > em { flex: none; font-style: normal; font-size: 11.5px; font-weight: 560; color: var(--ink-3); }
+.ask-go kbd { color: inherit; opacity: 0.75; }
+.ask-hint { margin: 0; padding: 4px 10px 2px; font-size: 12px; color: var(--ink-3); }
+
+@keyframes ask-rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes ask-in { from { opacity: 0; } }
+@keyframes ask-pop { from { opacity: 0; transform: scale(0.6); } }
+:root[data-motion='reduced'] .askbar, :root[data-motion='reduced'] .ask-panel, :root[data-motion='reduced'] .ask-status, :root[data-motion='reduced'] .ask-send { transition: none; animation: none; }
+
+/* файлы, прикреплённые скрепкой к новой просьбе */
+.ask-file { display: inline-flex; align-items: center; gap: 6px; cursor: default; }
+.ask-file.is-loading { opacity: 0.55; }
+.ask-file button { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: var(--ink-3); }
+.ask-file button:hover { color: var(--ink); background: var(--fill-2); }
+
+/* «Позже» — отложенные до срока (решение 243): цифра спокойным серым, это не срочно */
+.ask-badge.is-later { color: var(--ink); background: var(--fill-2); box-shadow: 0 0 0 2px var(--glass-strong), inset 0 0 0 0.5px var(--hairline); }

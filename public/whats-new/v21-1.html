@@ -1,0 +1,54 @@
+<style>
+.wid{top:50px;width:190px}
+.sheet{left:222px;right:16px;top:50px;bottom:16px}
+.cl{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px}
+.cl li{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--ink);cursor:pointer;padding:3px 4px;border-radius:7px}
+.cl li:hover{background:var(--fill)}
+.cl li i{flex:none;width:15px;height:15px;border-radius:5px;box-shadow:inset 0 0 0 1.5px var(--ink-4);display:grid;place-items:center;font-style:normal;font-size:10px;font-weight:800;color:#fff;transition:background .2s,box-shadow .2s}
+.cl li.on i{background:var(--ok);box-shadow:none}
+.cl li.on span{color:var(--ink-3);text-decoration:line-through}
+.wid .cl li{font-size:11px}
+.st.was .wid .cl{display:none}
+.st.now .wid .wt{display:none}
+.pn{position:absolute;right:8px;top:8px;font-size:11px;opacity:.6}
+</style>
+<div class="st" id="st">
+  <div class="wid gl hue" style="--h:200" id="wid"><span class="pn"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 16v6M9 3h6l-1 6 4 4H6l4-4z"/></svg></span><div class="wh"><i></i><span id="wt1"></span></div><div class="wt" id="wt2"></div><ul class="cl" id="c1"></ul></div>
+  <div class="sheet gl"><h3 id="tt"></h3><p id="tl"></p><b style="font-size:11px;color:var(--ink-3)" id="ch"></b><ul class="cl" id="c2"></ul></div>
+</div>
+<script>
+K.go(() => {
+
+const st = K.$('#st'), L = K.L;
+const items = [L('Кнопка микрофона', 'Mic button'), L('Меню вариантов', 'Options menu'), L('Язык разговора', 'Chat language'), L('Проверить на Mac', 'Check on a Mac')];
+const done = [true, true, false, false];
+K.$('#wt1').textContent = K.$('#tt').textContent = L('Голосовой ввод', 'Voice input');
+K.$('#wt2').textContent = K.$('#tl').textContent = L('Два шага из четырёх готовы.', 'Two of four steps done.');
+K.$('#ch').textContent = L('ЧТО СДЕЛАТЬ', 'TO DO');
+const lis = [K.$('#c1'), K.$('#c2')].map((ul) => items.map((t, i) => { const li = K.el('li', '', ul, `<i>✓</i><span>${t}</span>`); li.onclick = () => flip(i); return li; }));
+function paint() {
+  lis.forEach((l) => l.forEach((li, i) => li.classList.toggle('on', done[i])));
+  const n = done.filter(Boolean).length;
+  K.$('#tl').textContent = K.$('#wt2').textContent = L(`Готово ${n} из 4.`, `${n} of 4 done.`);
+}
+function flip(i) { done[i] = !done[i]; paint(); }
+paint();
+const seg = K.seg(st, () => {});
+K.demo(st, {
+  reset() { done.splice(0, 4, true, true, false, false); paint(); },
+  async play(c) {
+    await c.wait(1200);
+    c.show(120, 300);
+    await K.tap(c, lis[0][2], st);
+    await c.wait(900);
+    await K.tap(c, lis[1][3], st);
+    await c.wait(1600);
+    c.hide();
+    await c.wait(1000);
+    seg.set(seg.get() === 'was' ? 'now' : 'was');
+    await c.wait(2400);
+    seg.set('now');
+  },
+});
+});
+</script>

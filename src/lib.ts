@@ -1,0 +1,730 @@
+import type { Bubble, Comment, Fragment, Graph, Message, NowLine, Report, Status } from './types';
+
+export const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+
+/** Группа пузырей на графе: тема проекта, а пока тем нет — вид работы. */
+export type Group = { id: string; title: string; titleEn?: string; hue: number; pos?: { x: number; y: number } };
+/** В проекте заведены темы: пузыри делятся по ним (о чём задача), а не по виду работы. */
+export const byTopic = (g: Graph) => (g.topics?.length ?? 0) > 0;
+const NO_TOPIC: Group = { id: '', title: 'Без темы', titleEn: 'No topic', hue: 265 };
+/* Темы называет сам разговор, поэтому их названия — на языке, на котором человек говорит с Claude, а не на языке интерфейса
+   (правило пользователя: интерфейс у него английский, а говорит он по-русски — и пузыри по-русски). Английское название темы не показываем. */
+const ownWords = (t: Group): Group => (t.titleEn ? { ...t, titleEn: undefined } : t);
+export function groupsOf(g: Graph): Group[] {
+  if (!byTopic(g)) return g.categories;
+  const topics = g.topics!.map(ownWords);
+  return g.bubbles.some((b) => !b.topic || !g.topics!.some((t) => t.id === b.topic)) ? [...topics, NO_TOPIC] : topics;
+}
+/** Грязные оранжево-оливковый и оливковый сдвигаются к оранжевому и салатовому — как в screen.mjs и на сервере (решение 185). */
+export const cleanHue = (h: number) => (h > 59 && h < 80 ? 55 : h > 92 && h < 118 ? 120 : Math.round(h));
+/** Какими темами станут группы при первом переносе руками (решение 209): виды работы, в которых есть пузыри, — с теми же id и цветом. Как на сервере. */
+export function groupsAsTopics(g: Graph): Group[] {
+  const used = new Set(g.bubbles.map((b) => b.category));
+  return g.categories.filter((c) => used.has(c.id)).map((c) => ({ id: c.id, title: c.title, hue: cleanHue(c.hue) }));
+}
+export const groupId = (g: Graph, b: Bubble) => (byTopic(g) ? (b.topic && g.topics!.some((t) => t.id === b.topic) ? b.topic : '') : b.category);
+/** Оттенки статусов (решение 284): синий — в работе и в очереди, оранжевый — ждёт человека, зелёный — готово, красный — заблокировано. Жёлтого нет. */
+export const STATUS_HUE: Partial<Record<Status, number>> = { working: 258, waiting: 52, blocked: 22, done: 152 };
+/**
+ * Цвет задачи там, где она показана сама по себе: на графе, в списке, в сводке.
+ * По статусу красится только живая задача; принятая (на Изнанке) остаётся в цвете своей группы.
+ * turn — задачи, где человек уже ответил и ход за Claude: они синие, как «в работе».
+ */
+export function bubbleHue(g: Graph, b: Bubble | null | undefined, by: 'status' | 'group', turn?: Set<string>): number {
+  const own = groupOf(g, b)?.hue ?? 265;
+  if (!b || by !== 'status' || b.archived) return own;
+  if (turn?.has(b.id)) return STATUS_HUE.working ?? own;
+  return STATUS_HUE[b.status] ?? own;
+}
+export function groupOf(g: Graph, b?: Bubble | null): Group | undefined {
+  if (!b) return undefined;
+  const id = groupId(g, b);
+  return groupsOf(g).find((x) => x.id === id);
+}
+/** Цепочка «с чего началось»: вверх по связям «продолжение» до первой задачи и те, что выросли из этой. */
+export function chainOf(g: Graph, id: string): { up: Bubble[]; next: Bubble[] } {
+  const up: Bubble[] = [];
+  const seen = new Set([id]);
+  let cur = id;
+  for (let i = 0; i < 12; i++) {
+    const l = g.links.find((x) => x.kind === 'continues' && x.from === cur && !seen.has(x.to));
+    const o = l && g.bubbles.find((b) => b.id === l.to);
+    if (!o) break;
+    up.unshift(o);
+    seen.add(o.id);
+    cur = o.id;
+  }
+  const next = g.links
+    .filter((x) => x.kind === 'continues' && x.to === id)
+    .map((x) => g.bubbles.find((b) => b.id === x.from))
+    .filter((b): b is Bubble => !!b)
+    .sort((a, b) => +new Date(a.createdAt) - +new Date(b.createdAt));
+  return { up, next };
+}
+export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/** Детерминированный хэш строки → [0, 1). Нужен, чтобы раскладка не прыгала между перезагрузками. */
+export function hash01(s: string, salt = 0): number {
+  let h = 2166136261 ^ salt;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  h ^= h >>> 13;
+  h = Math.imul(h, 0x5bd1e995);
+  h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+
+export const RADIUS = [0, 46, 56, 68, 82, 98] as const;
+export const radiusOf = (b: Pick<Bubble, 'weight'>) => RADIUS[b.weight] ?? 56;
+/** Размер по числу связей: без связей — самый маленький, четыре и больше — самый большой. */
+export const radiusByLinks = (degree: number) => RADIUS[Math.min(5, 1 + degree)];
+
+export type Lang = 'ru' | 'en';
+
+const MONTHS_RU = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const pad = (n: number) => String(n).padStart(2, '0');
+export const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+
+export function fmtTime(iso: string | number) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function fmtDay(iso: string | number, lang: Lang = 'ru') {
+  const d = new Date(iso);
+  return lang === 'ru' ? `${d.getDate()} ${MONTHS_RU[d.getMonth()]}` : `${MONTHS_EN[d.getMonth()]} ${d.getDate()}`;
+}
+
+/** «сегодня, 11:40» · «вчера, 19:05» · «12 ноября» */
+export function fmtWhen(iso: string | number, lang: Lang = 'ru', now = new Date()) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—'; // даты нет или она испорчена: прочерк, а не «NaN»
+  if (sameDay(d, now)) return `${lang === 'ru' ? 'сегодня' : 'today'}, ${fmtTime(iso)}`;
+  const y = new Date(now);
+  y.setDate(y.getDate() - 1);
+  if (sameDay(d, y)) return `${lang === 'ru' ? 'вчера' : 'yesterday'}, ${fmtTime(iso)}`;
+  return `${fmtDay(iso, lang)}, ${fmtTime(iso)}`;
+}
+
+export function plural(n: number, one: string, few: string, many: string) {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+
+/** Статус пузыря на момент времени t — для ползунка времени. */
+/**
+ * Был ли пузырь на этой стороне графа в момент t. Лицевая сторона: уже появился, ещё не ушёл на Изнанку и не лежал в Копилке.
+ * Изнанка: уже был убран. Так лента времени показывает прошлое по-настоящему — вместе с тем, что потом приняли и убрали.
+ */
+export function shownAt(b: Bubble, t: number, side: 'front' | 'back'): boolean {
+  if (+new Date(b.createdAt) > t) return false;
+  const gone = b.archived ? +new Date(b.archived.at) <= t : false;
+  if (side === 'back') return gone;
+  return !gone && statusAt(b, t) !== 'idea';
+}
+
+export function statusAt(b: Bubble, t: number): Status {
+  let s: Status = 'new';
+  let seen = false;
+  for (const e of b.history ?? []) {
+    if (e.type !== 'status') continue;
+    if (+new Date(e.at) <= t) {
+      s = e.to ?? s;
+      seen = true;
+    } else if (!seen && e.from) {
+      return e.from;
+    } else break;
+  }
+  return seen ? s : (b.history ?? []).some((e) => e.type === 'status') ? s : b.status;
+}
+
+export const isArchivedAt = (b: Bubble, t: number | null) => !!b.archived && (t == null || +new Date(b.archived.at) <= t);
+
+export type ChangeKind = 'waiting' | 'done' | 'new' | 'updated';
+export interface Change {
+  bubble: Bubble;
+  kind: ChangeKind;
+  /** Что именно произошло — человеческой фразой. */
+  what: string;
+  at: string;
+  created: boolean;
+  from?: Status;
+}
+
+/** Что изменилось с момента `since` — основа утренней сводки. Действия самого пользователя не считаются. */
+export function changesSince(
+  graph: Graph,
+  comments: Comment[],
+  since: string | null | undefined,
+  lang: Lang = 'ru',
+  acks: Record<string, string> = {},
+  /** Пузыри, которые пользователь сам отметил непрочитанными. */
+  unread: Record<string, string> = {},
+): Change[] {
+  if (!since && !Object.keys(unread).length) return [];
+  const base = since ? +new Date(since) : Date.now();
+  const out: Change[] = [];
+  const L = (ru: string, en: string) => (lang === 'ru' ? ru : en);
+  for (const b of graph.bubbles) {
+    // открыл пузырь — значит, видел всё, что было в нём до этого момента
+    const t0 = Math.max(base, acks[b.id] ? +new Date(acks[b.id]) : 0);
+    const events = (b.history ?? []).filter((e) => +new Date(e.at) > t0 && e.by !== 'user');
+    const replies = comments.filter((c) => c.bubbleId === b.id && c.author === 'claude' && +new Date(c.at) > t0);
+    if (!events.length && !replies.length) {
+      // нового нет, но пользователь сам попросил вернуться к этому пузырю
+      if (unread[b.id] && !b.archived) out.push({ bubble: b, kind: 'updated', what: L('Отмечено непрочитанным', 'Marked unread'), at: unread[b.id], created: false });
+      continue;
+    }
+    const created = events.some((e) => e.type === 'created');
+    const statusEvents = events.filter((e) => e.type === 'status');
+    const first = statusEvents[0];
+    const at = [...events.map((e) => e.at), ...replies.map((c) => c.at)].sort().pop()!;
+    let kind: ChangeKind;
+    let what: string;
+    if (b.archived && events.some((e) => e.type === 'archived')) {
+      kind = 'done';
+      what = L('Закрыто и убрано на Изнанку', 'Closed and moved to the Underside');
+    } else if (b.status === 'waiting' || b.status === 'blocked') {
+      kind = 'waiting';
+      what = b.status === 'blocked' ? L('Заблокировано — нужно твоё решение', 'Blocked — needs your call') : L('Ждёт тебя', 'Waiting for you');
+    } else if (b.status === 'done' && (statusEvents.length || created)) {
+      kind = 'done';
+      what = L('Готово', 'Done');
+    } else if (created) {
+      kind = 'new';
+      what = b.status === 'working' ? L('Появилось и уже в работе', 'New and already in progress') : L('Появилось', 'New');
+    } else {
+      kind = 'updated';
+      what = replies.length ? L('Claude ответил на комментарий', 'Claude replied to your comment') : L('Обновлено', 'Updated');
+    }
+    out.push({ bubble: b, kind, what, at, created, from: first?.from });
+  }
+  const order: Record<ChangeKind, number> = { waiting: 0, done: 1, new: 2, updated: 3 };
+  return out.sort((a, b) => order[a.kind] - order[b.kind] || b.bubble.weight - a.bubble.weight || a.bubble.title.localeCompare(b.bubble.title));
+}
+
+export interface Span {
+  start: number;
+  end: number;
+  bubble: string | null;
+  /** Индекс фрагмента в message.fragments. */
+  index: number;
+}
+
+/** Находит фрагменты в тексте сообщения. Возвращает сплошное покрытие текста отрезками и список ненайденных. */
+export function resolveFragments(m: Message): { spans: Span[]; missing: Fragment[]; covered: number } {
+  const found: Span[] = [];
+  const missing: Fragment[] = [];
+  m.fragments.forEach((f, index) => {
+    let start = -1;
+    let end = -1;
+    if (f.quote) {
+      start = m.text.indexOf(f.quote);
+      if (start >= 0) end = start + f.quote.length;
+    } else if (f.from && f.to) {
+      start = m.text.indexOf(f.from);
+      if (start >= 0) {
+        const e = m.text.indexOf(f.to, start);
+        if (e >= 0) end = e + f.to.length;
+      }
+    }
+    if (start < 0 || end < 0) missing.push(f);
+    else found.push({ start, end, bubble: f.bubble, index });
+  });
+  found.sort((a, b) => a.start - b.start);
+  const spans: Span[] = [];
+  let cursor = 0;
+  let covered = 0;
+  for (const f of found) {
+    const s = Math.max(f.start, cursor);
+    if (f.end <= s) continue;
+    if (s > cursor) spans.push({ start: cursor, end: s, bubble: null, index: -1 });
+    spans.push({ ...f, start: s });
+    covered += f.end - s;
+    cursor = f.end;
+  }
+  if (cursor < m.text.length) spans.push({ start: cursor, end: m.text.length, bubble: null, index: -1 });
+  const meaningful = m.text.replace(/\s+/g, '').length || 1;
+  const coveredMeaningful = spans.filter((s) => s.bubble).reduce((n, s) => n + m.text.slice(s.start, s.end).replace(/\s+/g, '').length, 0);
+  return { spans, missing, covered: coveredMeaningful / meaningful };
+}
+
+export const unreadFor = (comments: Comment[], id: string) => comments.filter((c) => c.bubbleId === id && c.author === 'user' && !c.read).length;
+
+/** Сервер отказал по делу («сначала шаги цели», «статус уже сменился»): страница покажет это плашкой, а не промолчит. */
+export class Refused extends Error {
+  name = 'Refused';
+}
+/** Счётчик записей на сервер: растёт, когда действие ушло и когда на него пришёл ответ. По нему страница узнаёт,
+    что данные, запрошенные до действия, уже устарели, и не применяет их (иначе только что нажатое на миг откатывалось). */
+let writes = 0;
+export const writeEpoch = () => writes;
+export async function post(action: Record<string, unknown>) {
+  writes++;
+  let res: Response;
+  try {
+    res = await fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(action) });
+  } finally {
+    writes++;
+  }
+  const json = await res.json().catch(() => ({ ok: false, error: 'bad response' }));
+  if (!json.ok) throw new Refused(json.error ?? 'action failed');
+  return json.result;
+}
+
+/** Файл в разговор пузыря: ложится в папку медиа этого пузыря, в ответ — путь для комментария. */
+export const UPLOAD_MAX = 50 * 1024 * 1024;
+export async function upload(bubbleId: string, file: File, name = file.name) {
+  if (file.size > UPLOAD_MAX) throw new Error(document.documentElement.lang === 'en' ? 'the file is over 50 MB' : 'файл больше 50 МБ');
+  const res = await fetch(`/api/upload?bubble=${encodeURIComponent(bubbleId)}&name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+  const json = await res.json().catch(() => ({ ok: false, error: 'bad response' }));
+  if (!json.ok) throw new Error(json.error ?? 'upload failed');
+  return json.result as { path: string; name: string; size: number };
+}
+export const isImageName = (p: string) => /\.(png|jpe?g|webp|gif|svg|avif)$/i.test(p);
+
+export const media = (src: string) => (/^(https?:|data:|\/)/.test(src) ? src : `/media/${src}`);
+
+/** Пузыри, от которых зависит этот (связь depends) и которые ещё не готовы. Та же логика, что в `screen ready`. */
+export function blockersOf(graph: Graph, b: Bubble): Bubble[] {
+  return graph.links
+    .filter((l) => l.kind === 'depends' && l.from === b.id)
+    .map((l) => graph.bubbles.find((x) => x.id === l.to))
+    .filter((t): t is Bubble => !!t && t.status !== 'done' && !t.archived);
+}
+
+/** Все вопросы к пользователю из блоков `needs` отчёта. */
+export function questionsOf(report: Report | undefined) {
+  const out: { id: string; question: string; blockId: string }[] = [];
+  for (const b of report?.blocks ?? []) if (b.type === 'needs') for (const q of b.items) out.push({ id: q.id, question: q.question, blockId: b.id });
+  return out;
+}
+
+/**
+ * Пузыри, где ход за Claude, хотя статус говорит другое: пользователь своё уже сделал —
+ * ответил на все вопросы или написал в пузыре комментарий, на который Claude ещё не ответил.
+ * Правило одно для всех статусов: написал своими словами — пузырь показывает «Ты ответил», пока Claude не ответит.
+ * Кроме «в работе»: там ход и так за Claude, значок работы — правда.
+ * Выводится из данных, а не хранится. Claude ответит — пузырь снова показывает свой настоящий статус.
+ */
+export function claudeTurn(graph: Graph, reports: Record<string, Report>, comments: Comment[]): Set<string> {
+  const out = new Set<string>();
+  for (const b of graph.bubbles) {
+    if (b.archived || b.status === 'working') continue;
+    // написал своими словами, а не кнопкой: ход перешёл к Claude, даже если вопросы ещё открыты
+    if (comments.some((c) => c.bubbleId === b.id && c.author === 'user' && !c.read && !c.answerTo)) {
+      out.add(b.id);
+      continue;
+    }
+    // сработавшее напоминание ждёт твоего «Готово» или «Отложить», а не ответа на вопрос — это не ход Claude
+    if (b.status !== 'waiting' || b.reminded) continue;
+    const qs = questionsOf(reports[b.id]);
+    if (!qs.length) continue;
+    const answered = new Set(comments.filter((c) => c.bubbleId === b.id && c.author === 'user' && c.answerTo).map((c) => c.answerTo));
+    if (qs.every((q) => answered.has(q.id))) out.add(b.id);
+  }
+  return out;
+}
+
+export type GuideWhy = 'answer' | 'accept' | 'fresh';
+
+/**
+ * Куда вести пользователя дальше: сначала пузыри, где нужен его ответ, потом готовое без «Принять»,
+ * потом то, где с прошлого захода появилось новое. Порядок внутри — по весу, затем по свежести.
+ */
+export function guideQueue(graph: Graph, reports: Record<string, Report>, comments: Comment[], since: string | null | undefined, acks: Record<string, string> = {}): { bubble: Bubble; why: GuideWhy }[] {
+  const turn = claudeTurn(graph, reports, comments);
+  const live = graph.bubbles.filter((b) => !b.archived && b.status !== 'idea');
+  const order = (a: Bubble, b: Bubble) => b.weight - a.weight || +new Date(b.updatedAt) - +new Date(a.updatedAt);
+  const out: { bubble: Bubble; why: GuideWhy }[] = [];
+  const seen = new Set<string>();
+  const add = (list: Bubble[], why: GuideWhy) => {
+    for (const b of [...list].sort(order)) {
+      if (seen.has(b.id)) continue;
+      seen.add(b.id);
+      out.push({ bubble: b, why });
+    }
+  };
+  add(live.filter((b) => (b.status === 'waiting' || b.status === 'blocked') && !turn.has(b.id)), 'answer');
+  add(live.filter((b) => b.status === 'done' && !turn.has(b.id)), 'accept');
+  const fresh = new Set(changesSince(graph, comments, since, 'ru', acks).map((c) => c.bubble.id));
+  add(live.filter((b) => fresh.has(b.id)), 'fresh');
+  return out;
+}
+
+/** Следующий пузырь после текущего в этой очереди (по кругу). */
+/**
+ * Соседи открытого пузыря — для перехода «к следующему» смахиванием или стрелкой.
+ * Порядок тот же, что в списке: сначала то, что ждёт пользователя, потом готовое, потом то, что в работе.
+ * У пузыря с Изнанки соседи — Изнанка (по дате ухода), у идеи — Копилка.
+ */
+export function neighborsOf(graph: Graph, reports: Record<string, Report>, comments: Comment[], currentId: string): string[] {
+  const cur = graph.bubbles.find((b) => b.id === currentId);
+  if (!cur) return [];
+  const byWeight = (a: Bubble, b: Bubble) => b.weight - a.weight || +new Date(b.updatedAt) - +new Date(a.updatedAt);
+  if (cur.archived) return graph.bubbles.filter((b) => b.archived).sort((a, b) => +new Date(b.archived!.at) - +new Date(a.archived!.at)).map((b) => b.id);
+  if (cur.status === 'idea') return graph.bubbles.filter((b) => !b.archived && b.status === 'idea').sort(byWeight).map((b) => b.id);
+  const turn = claudeTurn(graph, reports, comments);
+  const rank = (b: Bubble) => (turn.has(b.id) ? 1 : b.status === 'waiting' || b.status === 'blocked' ? 0 : b.status === 'done' ? 2 : b.status === 'working' ? 3 : 4);
+  return graph.bubbles
+    .filter((b) => !b.archived && b.status !== 'idea')
+    .sort((a, b) => rank(a) - rank(b) || byWeight(a, b))
+    .map((b) => b.id);
+}
+
+export function guideNext<T extends { bubble: Bubble }>(queue: T[], currentId: string | null): T | null {
+  const rest = queue.filter((q) => q.bubble.id !== currentId);
+  if (!rest.length) return null;
+  const i = queue.findIndex((q) => q.bubble.id === currentId);
+  return i < 0 ? rest[0] : (queue[(i + 1) % queue.length].bubble.id === currentId ? rest[0] : queue[(i + 1) % queue.length]);
+}
+
+/* ───────────── очередь Claude ───────────── */
+
+export interface QueueSpot {
+  /** Место в очереди: 1 — следующая. */
+  n: number;
+  of: number;
+  /** Задачи, которых эта ждёт (связь depends с незаконченной). */
+  waits: string[];
+}
+
+/**
+ * В каком порядке Claude возьмёт новые задачи. То, что в работе, в очередь не входит: у него свой значок.
+ * Порядок: заданный явно (screen queue) → готовые раньше ждущих → по весу → по возрасту. Ждущая всегда стоит после той, кого ждёт.
+ */
+export function queueOf(graph: Graph): Map<string, QueueSpot> {
+  const out = new Map<string, QueueSpot>();
+  const by = new Map(graph.bubbles.map((b) => [b.id, b]));
+  const finished = (id: string) => {
+    const t = by.get(id);
+    return !t || t.status === 'done' || !!t.archived;
+  };
+  const waitsOf = (b: Bubble) => graph.links.filter((l) => l.kind === 'depends' && l.from === b.id && !finished(l.to)).map((l) => l.to);
+  const explicit = graph.queue ?? [];
+  const pos = (b: Bubble) => (explicit.includes(b.id) ? explicit.indexOf(b.id) : Infinity);
+  // цель с шагами в очередь не встаёт — встают её шаги, пока автопилот включён (решение 239; как queueList в screen.mjs)
+  const auto = (b: Bubble) => (b.goal && by.get(b.goal)?.autopilot?.on ? 0 : 1);
+  const list = graph.bubbles
+    .filter((b) => !b.archived && b.status === 'new' && !b.autopilot && !asleep(b) && !(b.goal && !by.get(b.goal)?.autopilot?.on))
+    .sort((a, b) => (pos(a) === pos(b) ? 0 : pos(a) - pos(b)) || auto(a) - auto(b) || Math.min(dueRank(a), 3) - Math.min(dueRank(b), 3) || (waitsOf(a).length ? 1 : 0) - (waitsOf(b).length ? 1 : 0) || b.weight - a.weight || +new Date(a.createdAt) - +new Date(b.createdAt));
+  // ждущая не может стоять раньше той, кого ждёт
+  for (let pass = 0; pass < list.length; pass++) {
+    let moved = false;
+    for (let i = 0; i < list.length; i++) {
+      const j = Math.max(...waitsOf(list[i]).map((id) => list.findIndex((x) => x.id === id)));
+      if (j > i) {
+        const [it] = list.splice(i, 1);
+        list.splice(j, 0, it);
+        moved = true;
+        break;
+      }
+    }
+    if (!moved) break;
+  }
+  list.forEach((b, i) => out.set(b.id, { n: i + 1, of: list.length, waits: waitsOf(b) }));
+  return out;
+}
+
+/** Одна строка «чей ход и что нужно»: её показывают отчёт (рядом со статусом) и граф (под пузырём вблизи). */
+export interface TurnLine {
+  who: 'you' | 'claude' | 'idle';
+  text: string;
+  /** Это не пояснение, а действие, которое идёт прямо сейчас над этой задачей. */
+  live?: boolean;
+}
+
+export function turnLineOf(
+  graph: Graph,
+  bubble: Bubble,
+  o: {
+    turn: boolean;
+    lang: 'ru' | 'en';
+    now?: { main?: NowLine; helpers?: NowLine[] };
+    queue?: Map<string, QueueSpot>;
+    openQs?: number;
+    /** Сколько помощников сейчас работает над задачей. */
+    helpers?: number;
+    /** Что вышло: главная фраза отчёта. Передана — готовый пузырь тоже получает строку (на графе). */
+    result?: string;
+    /** Коротко, для подписи под пузырём: слово статуса там стоит отдельно, повторять его не нужно. */
+    brief?: boolean;
+  },
+): TurnLine | null {
+  if (bubble.archived) return null;
+  const ru = o.lang !== 'en';
+  const titleOf = (id?: string | null) => graph.bubbles.find((b) => b.id === id)?.title;
+  if (o.turn) return { who: 'claude', text: o.brief ? (ru ? 'Claude продолжит сам' : 'Claude will carry on') : ru ? 'ты ответил — Claude продолжит сам' : 'you answered — Claude will carry on' };
+  switch (bubble.status) {
+    case 'waiting':
+    case 'blocked':
+      // в словах «что нужно» может стоять ссылка на пузырь с вопросом: в строке показываем её название
+      if (bubble.needs) return { who: 'you', text: bubble.needs.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1') };
+      // ни вопроса, ни слов «что нужно», а задача ждёт другую: от человека ничего не требуется — так и говорим
+      if (!o.openQs) {
+        const held = blockersOf(graph, bubble);
+        if (held.length) return { who: 'idle', text: `${ru ? (o.brief ? 'после' : 'ждёт задачу') : o.brief ? 'after' : 'waits for'} «${held[0].title}»` };
+      }
+      if (o.openQs == null) return { who: 'you', text: ru ? 'нужен твой ответ: открой пузырь' : 'your answer is needed: open the bubble' };
+      return { who: 'you', text: o.openQs ? (ru ? 'ответь на вопрос справа' : 'answer the question on the right') : ru ? 'Claude не написал, что нужно: спроси его' : 'Claude did not say what is needed: ask' };
+    case 'working': {
+      const main = o.now?.main;
+      const live = main?.bubble === bubble.id ? main.text : o.now?.helpers?.find((h) => h.bubble === bubble.id)?.text;
+      if (live) return { who: 'claude', text: live, live: true };
+      // у помощника ещё нет своей строки, но задача не стоит: не говорить про неё «занят другим»
+      if (o.helpers) return { who: 'claude', text: ru ? (o.helpers > 1 ? `работают субагенты: ${o.helpers}` : 'работает субагент') : o.helpers > 1 ? `subagents at work: ${o.helpers}` : 'a subagent is working', live: true };
+      const other = main ? titleOf(main.bubble) : undefined;
+      if (main && o.brief) return { who: 'claude', text: ru ? 'Claude сейчас на другой задаче' : 'Claude is on another task now' };
+      if (main) return { who: 'claude', text: other ? (ru ? `ждёт, пока Claude закончит «${other}»` : `waits until Claude finishes “${other}”`) : main.text };
+      if (o.brief) return { who: 'idle', text: ru ? 'чат молчит — напиши ему' : 'the chat is idle — write to it' };
+      return { who: 'idle', text: ru ? 'чат сейчас молчит: напиши ему, и он продолжит' : 'the chat is idle now: write to it and it will carry on' };
+    }
+    case 'new': {
+      const q = (o.queue ?? queueOf(graph)).get(bubble.id);
+      if (q?.waits.length) return { who: 'claude', text: (o.brief ? (ru ? 'после ' : 'after ') : ru ? 'ждёт другую задачу: ' : 'waits for: ') + q.waits.map((id) => `«${titleOf(id) ?? id}»`).join(', ') };
+      // шаг цели, которую ещё не запустили или поставили на паузу (решение 257): сам Claude его не возьмёт
+      const goal = bubble.goal ? graph.bubbles.find((x) => x.id === bubble.goal) : null;
+      if (goal && !goal.autopilot?.on) return { who: 'claude', text: ru ? (o.brief ? 'ждёт запуска цели' : `ждёт, пока запустят цель «${goal.title}»`) : o.brief ? 'waits for the goal to start' : `waits until the goal “${goal.title}” starts` };
+      // место в очереди под пузырём уже названо словом статуса
+      if (o.brief) return null;
+      return { who: 'claude', text: q ? (ru ? `в очереди ${q.n}-я из ${q.of}: Claude возьмёт сам` : `number ${q.n} of ${q.of} in the queue: Claude will take it`) : ru ? 'Claude возьмёт сам' : 'Claude will take it' };
+    }
+    // В отчёте «готово» строки не получает: про него говорят кнопка «Принять» и сам статус.
+    // На графе под готовым пузырём стоит то, что вышло, — главная фраза отчёта.
+    case 'done':
+      return o.result ? { who: 'claude', text: o.result } : null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Листание отчётов жестом вбок: один жест — ровно одна карточка.
+ * Трекпад после резкого взмаха ещё секунду-две шлёт «хвост» движения. Раньше хвост листал дальше;
+ * теперь после шага всё молчит, пока жест не кончится (пауза) или пока поверх хвоста не придёт новый толчок.
+ */
+export interface SwipeState {
+  acc: number;
+  last: number;
+  fired: boolean;
+  firedAt: number;
+  prev: number;
+}
+export const newSwipe = (): SwipeState => ({ acc: 0, last: -1e9, fired: false, firedAt: 0, prev: 0 });
+/** Скормить одно событие прокрутки вбок. Возвращает 1 или -1, когда пора листнуть, иначе 0. */
+export function swipeFeed(st: SwipeState, dx: number, now: number): -1 | 0 | 1 {
+  const ax = Math.abs(dx);
+  const gap = now - st.last;
+  st.last = now;
+  if (gap > 180) {
+    // пауза: прошлый жест закончился вместе со своим хвостом
+    st.acc = 0;
+    st.fired = false;
+  } else if (st.fired && now - st.firedAt > 350 && ax > st.prev * 1.6 + 10) {
+    // хвост затухает, а тут движение резко выросло — это новый взмах, не дожидаясь паузы
+    st.acc = 0;
+    st.fired = false;
+  }
+  st.prev = ax;
+  if (st.fired || ax < 2) return 0;
+  st.acc += dx;
+  if (Math.abs(st.acc) <= 110) return 0;
+  const dir = st.acc > 0 ? 1 : -1;
+  st.acc = 0;
+  st.fired = true;
+  st.firedAt = now;
+  return dir;
+}
+
+/* ───────────── щипок на тачпаде ───────────── */
+
+/**
+ * Щипок приходит как колесо с Ctrl: пальцы сводят — deltaY больше нуля. Пока жест идёт, на экране ничего не меняется:
+ * мы только копим, насколько пальцы сведены. Жест закончился (пальцы отпущены — событий больше нет) — и если сведено достаточно,
+ * закрываем то, что открыто. Так закрытие идёт своим обычным плавным ходом, а не дёргается под пальцами.
+ * Конца жеста браузер не сообщает, поэтому конец — это короткая тишина после последнего события.
+ */
+const PINCH_CLOSE = 20;
+const PINCH_QUIET = 130;
+const pinch = { sum: 0, timer: 0 };
+export function pinchOnEnd(dy: number, close: () => void) {
+  pinch.sum += dy;
+  clearTimeout(pinch.timer);
+  pinch.timer = window.setTimeout(() => {
+    const sum = pinch.sum;
+    pinch.sum = 0;
+    if (sum >= PINCH_CLOSE) close();
+  }, PINCH_QUIET);
+}
+
+/** Номер версии для человека: «0.25». Ноль впереди честно говорит, что программа ещё растёт; внутри полка остаётся v25.
+    «1.0» — когда программа станет готовым продуктом для людей (решение пользователя: «версия 25 — это что, мы быстрее Apple?»). */
+export const showVersion = (n: number) => `0.${n}`;
+
+/** Короткое время напоминания: «15:00» сегодня, «завтра 10:00», «чт 10:00», дальше недели — «3 дек. 10:00». */
+export function remindWhen(at: string, lang: 'ru' | 'en'): string {
+  const d = new Date(at);
+  const n = new Date();
+  const hm = d.toLocaleTimeString(lang === 'ru' ? 'ru-RU' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+  const day = (x: Date) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+  const diff = Math.round((day(d) - day(n)) / 864e5);
+  if (diff === 0) return hm;
+  if (diff === 1) return `${lang === 'ru' ? 'завтра' : 'tomorrow'} ${hm}`;
+  if (diff > 1 && diff < 7) return `${d.toLocaleDateString(lang === 'ru' ? 'ru-RU' : 'en-GB', { weekday: 'short' })} ${hm}`;
+  return `${d.toLocaleDateString(lang === 'ru' ? 'ru-RU' : 'en-GB', { day: 'numeric', month: 'short' })} ${hm}`;
+}
+
+/**
+ * Время напоминания из слов (решение 230): «через 2 часа», «через 30 минут», «завтра в 10», «в пятницу в 15:30»,
+ * «сегодня 19:00», «через неделю», «пн 9:00», «+2h», «15:00». Без дня — ближайшее такое время; без времени у дня — 9:00.
+ */
+export function parseRemindWords(input: string, base = new Date()): Date | null {
+  // «Через одну неделю.», «в пятницу вечером», «завтра в 10 утра», «in 2 hours», «friday 3pm»
+  const NUM: Record<string, number> = { один: 1, одну: 1, одна: 1, одной: 1, a: 1, an: 1, one: 1, пару: 2, пара: 2, два: 2, две: 2, two: 2, три: 3, three: 3, четыре: 4, four: 4, пять: 5, five: 5, шесть: 6, six: 6, семь: 7, seven: 7, восемь: 8, eight: 8, девять: 9, nine: 9, десять: 10, ten: 10, пятнадцать: 15, fifteen: 15, двадцать: 20, twenty: 20, тридцать: 30, thirty: 30, сорок: 40, forty: 40 };
+  let t = input.toLowerCase().replace(/ё/g, 'е').replace(/[.,!?;…«»"]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  t = t.replace(/полтора часа/g, '90 минут').replace(/пол ?часа|half an hour/g, '30 минут');
+  t = t.split(' ').map((w) => (w in NUM ? String(NUM[w]) : w)).join(' ');
+  const S = '(?:^|\\s)';
+  const E = '(?=\\s|$)';
+  const atTime = (d: Date, h: number | null, m: number) => (d.setHours(h ?? 9, h == null ? 0 : m, 0, 0), d);
+
+  // через N минут / часов / дней / недель / месяцев [в 15]
+  let m = new RegExp(`^(?:через|in|\\+)\\s*(\\d+)?\\s*(мин\\S*|m|min\\S*|час\\S*|ч|h|hours?|день|дня|дней|сутки|d|days?|недел\\S*|w|weeks?|месяц\\S*|months?)?(?:\\s+(?:в|at)\\s*(\\d{1,2})(?:[:.](\\d{2}))?)?$`).exec(t);
+  if (m) {
+    if (!m[1] && !m[2]) return null;
+    const n = m[1] ? +m[1] : 1;
+    const u = m[2] ?? 'час';
+    const d = new Date(base);
+    if (/^(мин|m)/.test(u)) return new Date(+base + n * 60e3);
+    if (/^(час|ч|h)/.test(u)) return new Date(+base + n * 3600e3);
+    if (/^(нед|w)/.test(u)) d.setDate(d.getDate() + 7 * n);
+    else if (/^(мес|month)/.test(u)) d.setMonth(d.getMonth() + n);
+    else d.setDate(d.getDate() + n);
+    return atTime(d, m[3] != null ? +m[3] : null, m[4] ? +m[4] : 0);
+  }
+
+  // день, часть дня и время — в любом порядке; лишних слов не остаётся
+  const take = (re: string) => {
+    const r = new RegExp(re).exec(t);
+    if (r) t = (t.slice(0, r.index) + ' ' + t.slice(r.index + r[0].length)).replace(/\s+/g, ' ').trim();
+    return r;
+  };
+  const WD: Record<string, number> = { вс: 0, воскресенье: 0, sun: 0, sunday: 0, пн: 1, понедельник: 1, mon: 1, monday: 1, вт: 2, вторник: 2, tue: 2, tuesday: 2, ср: 3, среда: 3, среду: 3, wed: 3, wednesday: 3, чт: 4, четверг: 4, thu: 4, thursday: 4, пт: 5, пятница: 5, пятницу: 5, fri: 5, friday: 5, сб: 6, суббота: 6, субботу: 6, sat: 6, saturday: 6 };
+  let found = false;
+  let shift = 0;
+  let wd: number | null = null;
+  let part: number | null = null;
+  let hh: number | null = null;
+  let mm = 0;
+  if (take(`${S}(?:на следующей неделе|next week)${E}`)) (found = true), (wd = 1);
+  let r = take(`${S}(сегодня|завтра|послезавтра|today|tomorrow|tonight)${E}`);
+  if (r) {
+    found = true;
+    shift = r[1] === 'завтра' || r[1] === 'tomorrow' ? 1 : r[1] === 'послезавтра' ? 2 : 0;
+    if (r[1] === 'tonight') part = 19;
+  }
+  r = take(`${S}(?:(?:в|во|on)\\s+)?(?:следующ\\S*\\s+|next\\s+)?(${Object.keys(WD).join('|')})${E}`);
+  if (r) (found = true), (wd = WD[r[1]]);
+  r = take(`${S}(утром|днем|вечером|ночью|morning|afternoon|evening)${E}`);
+  if (r) (found = true), (part = /^(утр|morn)/.test(r[1]) ? 9 : /^(дн|after)/.test(r[1]) ? 13 : /^ноч/.test(r[1]) ? 23 : 19);
+  r = take(`${S}(?:(?:в|во|at)\\s*)?(\\d{1,2})(?:[:.](\\d{2}))?\\s*(am|pm|утра|дня|вечера|ночи)?${E}`);
+  if (r) {
+    found = true;
+    hh = +r[1];
+    mm = r[2] ? +r[2] : 0;
+    const suf = r[3] ?? '';
+    if ((/^(pm|дня|вечера)$/.test(suf) || (!suf && part != null && part >= 13)) && hh < 12) hh += 12;
+    if ((suf === 'am' || suf === 'ночи') && hh === 12) hh = 0;
+  }
+  if (!found || t.replace(/(?:^|\s)(?:в|во|at|on)(?=\s|$)/g, '').trim()) return null;
+  if (hh != null && (hh > 23 || mm > 59)) return null;
+  const d = new Date(base);
+  d.setDate(d.getDate() + shift);
+  atTime(d, hh ?? part, mm);
+  if (wd != null) {
+    let add = (wd - d.getDay() + 7) % 7;
+    if (add === 0 && +d <= +base) add = 7;
+    d.setDate(d.getDate() + add);
+  } else if (!shift && +d <= +base && hh != null && part == null) d.setDate(d.getDate() + 1);
+  return d;
+}
+
+/** Сказанное голосом «напомни завтра в 10 позвонить клиенту» → время и о чём. Время ищется в начале или в конце фразы. */
+export function splitRemindSpeech(said: string, base = new Date()): { when: Date | null; note: string } {
+  const clean = said.trim().replace(/[.,!?;]+$/g, '').replace(/^(напомни(?:ть)? мне|напомни(?:ть)?|remind me)\s*/i, '').trim();
+  const words = clean.split(/\s+/).filter(Boolean);
+  const tidy = (w: string[]) => w.join(' ').replace(/^(—|-|что|чтобы|про|о|об)\s+/i, '').trim();
+  for (let n = Math.min(words.length, 7); n >= 1; n--) {
+    const head = parseRemindWords(words.slice(0, n).join(' ').replace(/[,—-]+$/, ''), base);
+    if (head) return { when: head, note: tidy(words.slice(n)) };
+    const tail = parseRemindWords(words.slice(-n).join(' ').replace(/^[,—-]+/, ''), base);
+    if (tail) return { when: tail, note: tidy(words.slice(0, -n)) };
+  }
+  return { when: null, note: clean };
+}
+
+type StepLike = { id: string; goal?: string; step?: number; status: string; archived?: unknown };
+/**
+ * Шаги цели по порядку (решение 257). Считаются все, кроме отменённых и отложенных в Копилку: готовый шаг, который
+ * приняли отдельно, остаётся в счёте — «3 из 8» не превращается в «1 из 6», номера не сдвигаются.
+ */
+export function stepsOf<T extends StepLike>(bubbles: T[], goal: string): T[] {
+  const no = (x: StepLike) => x.step ?? (parseInt(x.id.split('-').pop() ?? '0', 10) || 0);
+  return bubbles.filter((x) => x.goal === goal && x.status !== 'idea' && !(x.archived && x.status !== 'done')).sort((a, b) => no(a) - no(b));
+}
+
+/** Прогресс цели (решение 239): сколько шагов готово из скольких и идёт ли автопилот. null — у пузыря нет шагов. */
+export function goalProgress(g: { bubbles: (StepLike & { autopilot?: { on: boolean } })[] } | null | undefined, id: string) {
+  if (!g) return null;
+  const steps = stepsOf(g.bubbles, id);
+  if (!steps.length) return null;
+  const goal = g.bubbles.find((x) => x.id === id);
+  return { done: steps.filter((x) => x.status === 'done').length, total: steps.length, on: !!goal?.autopilot?.on };
+}
+
+/** Когда пузырь стал готовым: время последнего перехода в «готово» по истории (или updatedAt). */
+export function doneAt(b: { status: string; updatedAt: string; history?: { at: string; type: string; to?: string }[] }) {
+  const h = (b.history ?? []).filter((e) => e.type === 'status' && e.to === 'done').at(-1);
+  return +new Date(h?.at ?? b.updatedAt);
+}
+/** «5 мин», «2 ч», «вчера» — сколько прошло (для подписи «Готово последней»). */
+export function agoShort(t: number, lang: Lang = 'ru', now = Date.now()) {
+  const m = Math.max(0, Math.round((now - t) / 60e3));
+  if (m < 1) return lang === 'ru' ? 'только что' : 'just now';
+  if (m < 60) return lang === 'ru' ? `${m} мин назад` : `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return lang === 'ru' ? `${h} ч назад` : `${h} h ago`;
+  return fmtWhen(t, lang);
+}
+
+/**
+ * Отложена до срока (решение 243): напоминание «мне» ещё не сработало. Такой пузырь не стоит на графе и не встаёт
+ * в очередь Claude — он ждёт в «Позже». Сработало (reminded) — снова на графе, золотой.
+ */
+export function asleep(b: { remind?: { at: string; who: string }; reminded?: unknown; status: string; archived?: unknown }, now = Date.now()) {
+  return !!b.remind && b.remind.who === 'me' && !b.reminded && !b.archived && b.status !== 'done' && b.status !== 'idea' && +new Date(b.remind.at) > now;
+}
+
+/** Срок задачи словами и тоном (решение 248): сколько дней осталось; за день — жёлтый, просрочено — красный. */
+export function dueInfo(at: string, lang: Lang = 'ru', now = new Date()): { text: string; tone: 'ok' | 'soon' | 'late'; days: number } {
+  const d = new Date(at);
+  const day = (x: Date) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+  const n = Math.round((day(d) - day(now)) / 864e5);
+  const ru = lang === 'ru';
+  const text = n < 0 ? (ru ? `просрочено ${-n} дн.` : `${-n}d overdue`) : n === 0 ? (ru ? 'сегодня' : 'today') : n === 1 ? (ru ? 'завтра' : 'tomorrow') : n < 7 ? (ru ? `через ${n} дн.` : `in ${n}d`) : d.toLocaleDateString(ru ? 'ru-RU' : 'en-GB', { day: 'numeric', month: 'short' });
+  return { text, tone: n < 0 ? 'late' : n <= 1 ? 'soon' : 'ok', days: n };
+}
+/** Чем ближе срок, тем раньше в очереди: просрочено и сегодня — вперёд (решение 248). */
+export function dueRank(b: { due?: string; status?: string }): number {
+  if (!b.due || b.status === 'done') return 99;
+  return dueInfo(b.due).days;
+}

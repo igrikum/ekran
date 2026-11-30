@@ -1,0 +1,44 @@
+<style>
+.sheet{left:16px;top:16px;bottom:16px;right:16px;transition:opacity .35s,transform .4s cubic-bezier(.32,.72,0,1)}
+.sheet.gone{opacity:0;transform:scale(.92)}
+.brd{position:absolute;left:30px;right:30px;top:48px;bottom:20px;display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px;border-radius:16px;background:color-mix(in oklab,var(--ink) 6%,var(--card))}
+.cell{position:relative;overflow:hidden;border-radius:10px}
+.cell .pic{position:absolute;inset:0;transform-origin:50% 50%;transition:transform .12s linear}
+.cell b{position:absolute;left:8px;bottom:6px;z-index:2;font-size:10.5px;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.4)}
+</style>
+<div class="st" id="st">
+  <div class="sheet gl" id="sh"><h3 id="tt"></h3>
+    <div class="brd"><div class="cell"><div class="pic" style="--h:230" id="p1"></div><b>A</b></div><div class="cell"><div class="pic" style="--h:300" id="p2"></div><b>B</b></div></div>
+  </div>
+</div>
+<script>
+K.go(() => {
+
+const st = K.$('#st'), L = K.L, sh = K.$('#sh'), p1 = K.$('#p1');
+K.$('#tt').textContent = L('Сравнение: два варианта фона', 'Compare: two backgrounds');
+const toast = K.toast(st), fg = K.fingers(st);
+let z = 1;
+const zoom = (v) => { z = Math.max(1, Math.min(2.4, v)); p1.style.transform = `scale(${z})`; };
+let closed = false;
+function pinch(f) {
+  if (seg.get() === 'now') zoom(z * f);
+  else if (!closed) { closed = true; sh.classList.add('gone'); toast(L('Пузырь закрылся — а ты хотел приблизить', 'The bubble closed — you wanted to zoom')); setTimeout(() => { sh.classList.remove('gone'); closed = false; }, 2200); }
+}
+// щипок на трекпаде приходит колесом с зажатым Ctrl
+st.addEventListener('wheel', (e) => { if (!e.ctrlKey) return; e.preventDefault(); pinch(Math.exp(-e.deltaY * 0.01)); }, { passive: false });
+const hint = K.hint(st, L('Щипок над картинкой на трекпаде', 'Pinch over the picture on a trackpad'));
+const seg = K.seg(st, () => { zoom(1); });
+K.demo(st, {
+  reset() { zoom(1); sh.classList.remove('gone'); closed = false; },
+  async play(c) {
+    await c.wait(900);
+    const r = K.box(p1, st);
+    await c.tween(1300, (k) => { fg.at(r.cx, r.cy, K.lerp(24, 110, k)); if (seg.get() === 'now') zoom(K.lerp(1, 2, k)); else if (k > 0.35) pinch(2); });
+    await c.wait(500);
+    fg.hide();
+    await c.wait(1800);
+    seg.set(seg.get() === 'was' ? 'now' : 'was');
+  },
+});
+});
+</script>

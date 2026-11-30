@@ -1,0 +1,43 @@
+.persona { display: inline-block; flex: none; line-height: 0; }
+.persona svg { overflow: visible; display: block; }
+.persona-body { transform-origin: 32px 56px; animation: p-breathe 4.2s ease-in-out infinite; }
+.persona-eye, .persona-smile { transform-box: fill-box; transform-origin: center; transition: transform 0.45s var(--spring), opacity 0.2s ease, rx 0.3s ease; }
+.persona-eyes { transition: transform 0.5s var(--spring); transform-origin: 32px 32px; }
+.persona-smile { opacity: 0; }
+.persona-dots { opacity: 0; transition: opacity 0.3s ease; }
+.persona-ring { opacity: 0; transform-origin: 32px 32px; transition: opacity 0.3s ease; }
+.persona-blink .persona-eye { transform: scaleY(0.12); transition-duration: 0.07s; }
+@keyframes p-breathe { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.025, 0.975); } }
+
+/* думает: блики уходят вверх и вбок, над головой всплывают две точки */
+.persona-thinking .persona-eyes { transform: translate(3.200px, -4.500px); }
+.persona-thinking .persona-eye-l { transform: scale(0.8); }
+.persona-thinking .persona-dots { opacity: 0.9; animation: p-dots 1.6s ease-in-out infinite; }
+@keyframes p-dots { 0%, 100% { transform: translateY(0); opacity: 0.5; } 50% { transform: translateY(-2.500px); opacity: 1; } }
+
+/* работает: блики сужаются в сосредоточенные штрихи и водят взглядом, вокруг бежит дуга */
+.persona-working .persona-eye { transform: scaleY(0.42); }
+.persona-working .persona-eyes { animation: p-scan 2.2s ease-in-out infinite; }
+.persona-working .persona-ring { opacity: 1; animation: p-ring 1.5s linear infinite; }
+@keyframes p-scan { 0%, 100% { transform: translateX(-2.800px); } 50% { transform: translateX(2.800px); } }
+@keyframes p-ring { to { transform: rotate(360deg); } }
+
+/* готово: блики превращаются в довольные дуги, капля подпрыгивает */
+.persona-done .persona-eye { opacity: 0; transform: scaleY(0.3); }
+.persona-done .persona-smile { opacity: 1; }
+.persona-done .persona-body { animation: p-hop 0.7s var(--spring) 1, p-breathe 4.2s ease-in-out 0.7s infinite; }
+@keyframes p-hop { 0% { transform: translateY(0) scale(1, 1); } 30% { transform: translateY(-5px) scale(0.96, 1.05); } 100% { transform: none; } }
+
+/* ждёт тебя: блики крупные и круглые, капля наклоняется навстречу и мягко пульсирует */
+.persona-waiting .persona-eye { transform: scale(1.18, 0.86); }
+.persona-waiting .persona-body { animation: p-lean 2.6s ease-in-out infinite; }
+@keyframes p-lean { 0%, 100% { transform: rotate(-5deg) scale(1); } 50% { transform: rotate(4deg) scale(1.03); } }
+
+/* нашёл проблему: блики разные — один прищурен, капля вздрагивает */
+.persona-problem .persona-eye-l { transform: scaleY(0.36) rotate(14deg); }
+.persona-problem .persona-eye-r { transform: scale(1.1, 0.95); }
+.persona-problem .persona-body { animation: p-shake 3.4s ease-in-out infinite; }
+@keyframes p-shake { 0%, 86%, 100% { transform: translateX(0); } 89% { transform: translateX(-1.800px); } 92% { transform: translateX(1.800px); } 95% { transform: translateX(-1px); } }
+
+.persona-still .persona-body, .persona-still .persona-eyes, .persona-still .persona-ring, .persona-still .persona-dots { animation: none !important; }
+:root[data-motion='reduced'] .persona * { animation: none !important; }

@@ -1,0 +1,171 @@
+.modal-wrap { position: absolute; inset: 0; z-index: 71; display: grid; place-items: center; padding: 12px; pointer-events: none; }
+.modal { pointer-events: auto; width: min(520px, 100%); max-height: 100%; overflow-y: auto; scrollbar-width: none; padding: 18px 22px 20px; border-radius: 30px; background: var(--sheet); }
+.modal header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.modal h2 { margin: 0; font-size: 24px; font-weight: 720; letter-spacing: -0.025em; }
+.help-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 24px; margin-top: 10px; }
+.modal:has(.help-grid) { width: min(680px, 100%); }
+.help-grid label { display: block; margin-bottom: 8px; font-size: 12px; font-weight: 650; color: var(--ink-3); }
+.help-grid p { display: flex; align-items: center; gap: 10px; margin: 0; padding: 6px 0; font-size: 14px; }
+.help-keys { display: inline-flex; gap: 4px; min-width: 62px; }
+.help-keys .kbd { font-size: 12px; padding: 4px 6px; }
+.help-gesture { flex-direction: column; align-items: flex-start !important; gap: 0 !important; color: var(--ink-2); line-height: 1.35; }
+.help-gesture b { color: var(--ink); font-weight: 600; }
+@media (max-width: 560px) {
+  .help-grid { grid-template-columns: 1fr; gap: 16px; }
+}
+
+.qmenu { position: fixed; z-index: 80; min-width: 236px; padding: 6px; border-radius: 18px; display: flex; flex-direction: column; background: var(--glass-strong); transform-origin: 0 0; }
+.qmenu-title { padding: 7px 10px 6px; font-size: 12.500px; font-weight: 650; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.qmenu > button, .qmenu-row > button { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px 0 10px; border-radius: 10px; font-size: 14px; text-align: left; white-space: nowrap; }
+.qmenu > button:hover, .qmenu-row > button:hover { background: var(--fill-2); }
+/* «непрочитано» — та же синяя точка, что стоит на пузыре с новым */
+.qmenu-dot { flex: none; width: 16px; height: 16px; display: grid; place-items: center; }
+.qmenu-dot::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+.qmenu-dot.off::before { background: none; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+.qmenu hr { border: 0; height: 0.500px; background: var(--hairline); margin: 5px 8px; }
+
+/* Плашка «сделано · Отменить». Не закрывает ни поле ввода, ни кнопки: на графе, в списке, Копилке и Входящих — над строкой внизу,
+   в открытом отчёте — вверху по центру, в пустой середине его шапки. Одна строка, одной высоты всегда: ни при появлении, ни при наведении размер не меняется. */
+.toast { position: absolute; left: 50%; bottom: 68px; z-index: 60; translate: -50% 0; display: flex; align-items: center; gap: 6px; height: 36px; max-width: min(460px, calc(100% - 140px)); padding: 0 4px 0 15px; border-radius: 18px; font-size: 13.5px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.toast > span { min-width: 0; padding-right: 4px; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+.toast-do { flex: none; height: 28px; padding: 0 11px; border-radius: 14px; font-size: 13px; font-weight: 650; color: var(--accent-ink); background: color-mix(in oklab, var(--accent) 12%, transparent); transition: background 0.15s; }
+.toast-do:hover { background: color-mix(in oklab, var(--accent) 20%, transparent); }
+.toast-x { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-3); transition: background 0.15s, color 0.15s; }
+.toast-x:hover { color: var(--ink); background: var(--fill-2); }
+.app:has(.sheet) .toast { top: 22px; bottom: auto; }
+
+/* Настройки — панель у правого края, на месте панели фильтров и того же вида. Подложки нет: экран под ней
+   не затемнён и не размыт, поэтому тему, размер пузырей и расстояние видно на графе сразу.
+   Низ панели не доходит до кнопки «Время»: не помещается — листается внутри. */
+.set-panel { position: absolute; z-index: 71; right: 14px; top: 14px; width: min(340px, calc(100% - 28px)); max-height: calc(100% - 86px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: none; padding: 8px 16px 14px; border-radius: 22px; background: var(--glass-strong); transform-origin: 88% 0; }
+/* вырастает из правой группы шапки: начинается её прямоугольником (ширина — --from-w, высота 44) и раскрывается вниз и влево */
+.set-panel { animation: set-grow 0.26s var(--ease) both; }
+.set-panel.is-closing { animation: set-shrink 0.2s var(--ease) both; pointer-events: none; }
+.set-panel > * { animation: set-fill 0.26s var(--ease) both; }
+@keyframes set-grow { from { clip-path: inset(0 0 calc(100% - 44px) calc(100% - var(--from-w, 208px)) round 22px); } to { clip-path: inset(0 0 0 0 round 22px); } }
+@keyframes set-shrink { from { clip-path: inset(0 0 0 0 round 22px); } to { clip-path: inset(0 0 calc(100% - 44px) calc(100% - var(--from-w, 208px)) round 22px); } }
+@keyframes set-fill { from { opacity: 0; } 40% { opacity: 0; } }
+:root[data-motion='reduced'] .set-panel, :root[data-motion='reduced'] .set-panel > * { animation: none; }
+.set-panel::-webkit-scrollbar { display: none; }
+.set-panel header { display: flex; align-items: center; justify-content: space-between; margin-right: -6px; }
+.set-panel h2 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.015em; }
+.set-row { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 11px; border-bottom: 0.5px solid var(--hairline); }
+.set-panel .seg-inline { height: 32px; }
+.set-row b { font-size: 14px; font-weight: 620; letter-spacing: -0.005em; }
+.set-hint { display: block; margin: 0; font-size: 12px; font-weight: 450; line-height: 1.35; color: var(--ink-3); text-wrap: pretty; }
+.set-group { margin: 12px 0 0; font-size: 11.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-3); }
+.set-about { display: flex; flex-direction: column; gap: 3px; margin: 22px 4px 6px; padding-top: 12px; border-top: 0.5px solid var(--hairline); font-size: 11.5px; line-height: 1.4; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.set-hint.set-tune { margin: 6px 0 0; }
+.set-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.set-acts button { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 7px; height: 34px; padding: 0 12px; border-radius: 11px; font-size: 13px; font-weight: 590; white-space: nowrap; background: var(--fill); transition: background 0.15s; }
+.set-acts button svg { flex: none; color: var(--ink-2); }
+.set-acts button:hover { background: var(--fill-2); }
+
+/* правила пользователя в настройках: свёрнутая строка с пояснением, внутри список */
+.set-rules { margin-top: 10px; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 0.5px var(--hairline); }
+.set-rules > summary { list-style: none; display: flex; flex-direction: column; gap: 3px; padding: 11px 12px 12px; cursor: pointer; }
+.set-rules > summary::-webkit-details-marker { display: none; }
+.set-rules-head { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 620; }
+.set-rules-head i { margin-left: auto; font-style: normal; font-weight: 560; color: var(--ink-3); }
+.set-rules-head svg { color: var(--ink-3); transition: transform 0.3s var(--spring); }
+.set-rules[open] > summary .set-rules-head svg { transform: rotate(180deg); }
+.set-rules ol { margin: 0; padding: 0 12px 0 32px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; line-height: 1.38; }
+.set-rules > p.set-hint { padding: 10px 12px 12px; }
+
+/* Быстрая подпись к значку */
+.tip { position: fixed; z-index: 90; transform: translate(-50%, 0); max-width: 300px; width: max-content; padding: 6px 10px; border-radius: 10px; font-size: 12px; font-weight: 600; line-height: 1.38; color: var(--ink); pointer-events: none; white-space: normal; text-wrap: pretty; animation: tip-in 0.14s ease-out; }
+/* длинная подсказка переносится строками целиком, а не обрезается многоточием */
+.tip.up { transform: translate(-50%, -100%); }
+@keyframes tip-in { from { opacity: 0; } }
+
+/* меню пузыря: три быстрых срока напоминания на месте пункта */
+.qmenu-remind { display: flex; gap: 4px; padding: 4px 6px; flex-wrap: wrap; }
+.qmenu-remind button { flex: 1 1 auto; height: 28px; padding: 0 9px; border-radius: 9px; font-size: 12.5px; font-weight: 600; color: var(--ink); background: var(--fill-2); white-space: nowrap; }
+.qmenu-remind button:hover { background: color-mix(in oklab, var(--accent) 16%, transparent); }
+.qmenu-remind button.off { flex: none; width: 28px; padding: 0; display: grid; place-items: center; color: var(--ink-3); }
+
+/* строка «Напомнить…» с микрофоном справа: наведёшь на микрофон — подпись становится подсказкой, что сказать */
+.qmenu-row { display: flex; align-items: center; gap: 2px; }
+.qmenu-row > button { flex: 1; min-width: 0; }
+.qmenu-row > button { position: relative; }
+/* подсказка лежит поверх надписи и не меняет ширину меню: иначе меню расширялось, микрофон уезжал из-под мыши и всё дёргалось */
+.qmenu-hint { position: absolute; left: 36px; right: 4px; top: 50%; transform: translateY(-50%); color: var(--ink-3); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; pointer-events: none; transition: opacity 0.15s; }
+.qmenu-label { transition: opacity 0.15s; }
+/* навёл на микрофон или уже говоришь — вместо «Напомнить…» серая подсказка, что сказать */
+.qmenu-row:has(.qmenu-mic:hover) .qmenu-label, .qmenu-row:has(.qmenu-mic .mic:not(.is-idle)) .qmenu-label { opacity: 0; }
+.qmenu-row:has(.qmenu-mic:hover) .qmenu-hint, .qmenu-row:has(.qmenu-mic .mic:not(.is-idle)) .qmenu-hint { opacity: 1; }
+.qmenu-mic { flex: none; display: grid; place-items: center; margin-right: 4px; }
+
+/* Шапка «Настроек» и «Вида» — одна и та же (решение 263): название слева, крестик справа в той же строке,
+   на одном месте у обеих панелей. Шапка липкая — крестик под рукой, сколько ни листай. */
+.set-panel > header {
+  position: sticky; top: -8px; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 48px; margin: -8px -5px 2px 0; padding: 8px 0 2px;
+  background: linear-gradient(var(--glass-strong) 78%, color-mix(in oklab, var(--glass-strong) 0%, transparent));
+}
+.set-panel > header h2 { margin: 0; padding: 0; font-size: 18px; font-weight: 720; letter-spacing: -0.018em; }
+.set-panel > header .sheet-close { position: static; flex: none; width: 32px; height: 32px; min-width: 32px; padding: 0; margin: 0; }
+/* действия с задачей (решение 260): две кнопки по состоянию и строка причины — в меню пузыря и в отчёте одинаково */
+.bact { display: flex; flex-direction: column; gap: 2px; padding: 2px 2px 6px; margin-bottom: 4px; border-bottom: 0.5px solid var(--hairline); }
+.bact-row { display: flex; gap: 5px; }
+.bact-row button { flex: 1; height: 34px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 11px; font-size: 13px; font-weight: 620; color: var(--ink); background: var(--fill); white-space: nowrap; transition: background 0.15s, transform 0.25s var(--spring); }
+.bact-row button:hover { background: var(--fill-2); }
+.bact-row button:active { transform: scale(0.96); }
+.bact-row button.on { background: var(--fill-2); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 40%, transparent); }
+.bact-row button.bact-main { color: #fff; background: var(--ok); }
+.bact-row button.bact-main:hover { filter: brightness(1.06); }
+.bact-why { margin-top: 5px; }
+.status-explain { margin: 2px 4px 8px; max-width: 280px; font-size: 12.5px; line-height: 1.35; color: var(--ink-2); }
+/* Настройки разделами (решение 276): как в Системных настройках Mac — подписи разделов, белые карточки со строками,
+   значение справа, переключатели вместо «Да/Нет», подробное — на своей странице с «‹ назад» в шапке */
+.set-page { display: flex; flex-direction: column; gap: 4px; animation: set-page-in 0.24s var(--ease) both; }
+@keyframes set-page-in { from { opacity: 0; transform: translateX(10px); } }
+:root[data-motion='reduced'] .set-page { animation: none; }
+.sgrp { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
+.sgrp-title { margin: 0 4px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+.sgrp-card { border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 0.5px var(--hairline); overflow: hidden; }
+:root[data-theme='dark'] .sgrp-card { background: color-mix(in oklab, var(--ink) 6%, transparent); }
+.sr { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 6px 12px; text-align: left; font-size: 13.5px; color: var(--ink); background: transparent; }
+.sr + .sr { box-shadow: inset 0 0.5px 0 var(--hairline); }
+button.sr { transition: background 0.15s; }
+button.sr:hover { background: var(--fill); }
+.sr-label { flex: 1; min-width: 0; font-weight: 560; }
+.sr-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.sr-hint { font-size: 11.5px; font-weight: 450; color: var(--ink-3); }
+.sr em { font-style: normal; font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
+.sr-nav svg { flex: none; color: var(--ink-3); }
+.sr-switch.on .vp-switch { background: var(--ok); }
+.sr-switch.on .vp-switch::after { transform: translateX(11px); }
+.sr-segs { flex: none; display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--fill-2); }
+.sr-segs button { height: 24px; padding: 0 9px; border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--ink-2); white-space: nowrap; transition: background 0.2s, color 0.2s; }
+.sr-segs button:hover { color: var(--ink); }
+.sr-segs button.on { color: var(--ink); background: var(--card); box-shadow: 0 1px 3px rgba(20, 24, 50, 0.14), inset 0 0 0 0.5px var(--hairline); }
+:root[data-theme='dark'] .sr-segs button.on { background: color-mix(in oklab, var(--ink) 14%, transparent); }
+.sgrp-note { margin: 8px 4px 0; font-size: 12px; line-height: 1.4; color: var(--ink-3); }
+.sgrp-rules { margin: 8px 0 0; padding: 0 4px 0 22px; font-size: 13px; line-height: 1.42; color: var(--ink-2); display: flex; flex-direction: column; gap: 6px; }
+.sgrp-rules li.is-pending { color: var(--ink); padding: 6px 8px; margin-left: -8px; border-radius: 10px; background: color-mix(in oklab, var(--warn) 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--warn) 35%, transparent); }
+.sgrp-rule-ask { display: flex; align-items: center; gap: 6px; margin-top: 5px; }
+.sgrp-rule-ask small { flex: 1; font-size: 11.5px; color: var(--ink-3); }
+.sgrp-rule-yes, .sgrp-rule-no { flex: none; width: 26px; height: 26px; border-radius: 9px; display: grid; place-items: center; color: var(--ink-3); background: color-mix(in oklab, var(--ink) 6%, transparent); transition: background 0.2s, color 0.2s; }
+.sgrp-rule-yes:hover { color: #fff; background: var(--ok); }
+.sgrp-rule-no:hover { color: var(--ink); background: color-mix(in oklab, var(--ink) 13%, transparent); }
+.set-back { display: inline-flex; align-items: center; gap: 4px; margin-left: -6px; padding: 4px 8px 4px 4px; border-radius: 10px; color: var(--ink); }
+.set-back:hover { background: var(--fill); }
+.set-back svg { color: var(--accent); }
+.set-panel .set-about { margin-top: 10px; }
+/* одна строка на настройку (решение 281): цветной значок, название, справа короткий переключатель */
+.sr { min-height: 38px; padding: 5px 10px; gap: 9px; }
+.sr-ic { flex: none; width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; color: #fff; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.08); }
+.sr-label { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sr-segs button { height: 22px; padding: 0 8px; font-size: 11.5px; }
+.bact-note { flex: 1; display: grid; place-items: center; height: 34px; padding: 0 10px; border-radius: 11px; font-size: 12.5px; font-weight: 600; color: var(--ink-3); background: var(--fill); white-space: nowrap; }
+/* Меню пузыря одним списком (menu-list): действия задачи — такими же строками, как остальные пункты меню, без ряда плашек сверху */
+.qmenu .bact { padding: 0; margin: 0; border-bottom: 0; gap: 0; }
+.qmenu .bact-row { flex-direction: column; gap: 0; }
+.qmenu .bact-row button { flex: none; justify-content: flex-start; gap: 10px; height: 36px; padding: 0 12px 0 10px; border-radius: 10px; font-size: 14px; font-weight: 400; background: transparent; }
+.qmenu .bact-row button:hover { background: var(--fill-2); }
+.qmenu .bact-row button svg { width: 16px; height: 16px; }
+.qmenu .bact-row button.bact-main { color: var(--ok); font-weight: 600; background: transparent; }
+.qmenu .bact-row button.bact-main:hover { background: color-mix(in oklab, var(--ok) 12%, transparent); filter: none; }
+.qmenu .bact-note { justify-content: start; place-items: center start; height: 36px; padding: 0 12px; font-size: 13px; background: transparent; }
+.qmenu .bact-why { margin: 2px 0 4px; }

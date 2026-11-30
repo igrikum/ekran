@@ -1,0 +1,65 @@
+<style>
+.fld .b{--d:60px;font-size:9.5px}
+.sheet{left:50%;top:50%;width:360px;height:250px;margin:-125px 0 0 -180px;z-index:5;transition:opacity .3s,transform .35s cubic-bezier(.32,.72,0,1)}
+.sheet .rw{display:flex;gap:6px;margin-top:8px}
+.sheet .rw .pic{height:60px;flex:1}
+.lb{position:absolute;inset:0;z-index:8;display:grid;place-items:center;background:rgba(8,10,20,.55);transition:opacity .3s}
+.lb .pic{width:300px;height:200px;border-radius:14px;box-shadow:0 20px 50px -20px rgba(0,0,0,.6);transition:transform .35s cubic-bezier(.32,.72,0,1)}
+.x{position:absolute;right:16px;top:50px;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:#fff;background:rgba(255,255,255,.18);font-size:13px}
+.gone{opacity:0;pointer-events:none;transform:scale(.85)}
+.lb.gone{transform:none}
+.lb.gone .pic{transform:scale(.7)}
+.lvl{position:absolute;left:16px;bottom:16px;z-index:9;padding:4px 10px;border-radius:11px;font-size:11px;font-weight:650;color:var(--ink-2)}
+</style>
+<div class="st" id="st">
+  <div class="fld" id="fld"></div>
+  <div class="sheet gl" id="sh"><h3 id="tt"></h3><p id="tl"></p><div class="rw"><div class="pic" style="--h:230"></div><div class="pic" style="--h:300"></div><div class="pic" style="--h:160"></div></div></div>
+  <div class="lb" id="lb"><div class="pic" style="--h:230"></div><button class="x" id="x">✕</button></div>
+  <div class="lvl gl" id="lvl"></div>
+</div>
+<script>
+K.go(() => {
+
+const st = K.$('#st'), L = K.L, sh = K.$('#sh'), lb = K.$('#lb'), fg = K.fingers(st);
+K.$('#tt').textContent = L('Фон для экрана', 'Screen backgrounds');
+K.$('#tl').textContent = L('Три варианта, нажми на картинку.', 'Three options; tap a picture.');
+[[0.15, 0.3, 265], [0.86, 0.26, 200], [0.12, 0.78, 330], [0.88, 0.76, 160]].forEach(([x, y, h]) => K.bub(K.$('#fld'), { x: x * st.clientWidth, y: y * st.clientHeight, h, t: '' }));
+const lvl = () => (K.$('#lvl').textContent = !lb.classList.contains('gone') ? L('Открыта картинка', 'Picture open') : !sh.classList.contains('gone') ? L('Открыт пузырь', 'Bubble open') : L('Граф', 'Graph'));
+function reset() { lb.classList.remove('gone'); sh.classList.remove('gone'); lvl(); }
+function close() {
+  if (seg.get() === 'was') return false;
+  if (!lb.classList.contains('gone')) lb.classList.add('gone');
+  else if (!sh.classList.contains('gone')) sh.classList.add('gone');
+  else return false;
+  lvl();
+  return true;
+}
+K.$$('#sh .pic').forEach((p) => (p.onclick = () => { lb.querySelector('.pic').style.setProperty('--h', p.style.getPropertyValue('--h')); lb.classList.remove('gone'); lvl(); }));
+K.$('#x').onclick = () => { lb.classList.add('gone'); lvl(); };
+let acc = 1, tm = 0;
+st.addEventListener('wheel', (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  acc *= Math.exp(-e.deltaY * 0.01);
+  clearTimeout(tm);
+  tm = setTimeout(() => { if (acc < 0.85) close(); acc = 1; }, 200);
+}, { passive: false });
+const seg = K.seg(st, reset);
+lvl();
+K.demo(st, {
+  reset,
+  async play(c) {
+    await c.wait(1000);
+    const x = st.clientWidth / 2, y = st.clientHeight / 2;
+    for (let i = 0; i < 2; i++) {
+      await c.tween(900, (k) => fg.at(x, y, K.lerp(140, 40, k)));
+      fg.hide();
+      if (!close() && seg.get() === 'was') { await c.wait(400); K.$('#lvl').textContent = L('Щипок не работает — ищи крестик', 'Pinch does nothing — find the ✕'); }
+      await c.wait(1100);
+    }
+    await c.wait(1200);
+    seg.set(seg.get() === 'was' ? 'now' : 'was');
+  },
+});
+});
+</script>

@@ -1,0 +1,58 @@
+/* Доска сравнения в одном стиле с новыми плеерами (30.11). Устройство доски прежнее, меняется вид:
+   цвет — у группы пузыря, а не общий синий; служебные кнопки — тихие серые значки; главная кнопка — как у плееров;
+   подписи на кадрах — маленькое стекло; «глаз» на кадре появляется при наведении; пустая клетка не закрашена. */
+.cmp { --accent: var(--c-accent); padding: 12px; gap: 10px; }
+
+/* служебные кнопки: без серой подложки, оживают под мышкой */
+.cmp .cmp-icon { width: 32px; height: 32px; border-radius: 11px; color: var(--ink-3); background: none; transition: background 0.2s var(--ease), color 0.2s var(--ease), transform 0.35s var(--spring); }
+.cmp .cmp-icon:hover { transform: none; color: var(--ink); background: color-mix(in oklab, var(--ink) 7%, transparent); }
+.cmp .cmp-icon:active { transform: scale(0.92); }
+.cmp .cmp-icon.on { color: var(--c-accent); background: color-mix(in oklab, var(--c-accent) 12%, transparent); }
+.cmp .cmp-icon.is-full { color: var(--ink-3); background: none; }
+.cmp .cmp-icon.is-full:hover { color: var(--ink); background: color-mix(in oklab, var(--ink) 7%, transparent); }
+/* главная кнопка — та же, что у аудио и видео */
+.cmp .cmp-icon.is-play { width: 40px; height: 40px; border-radius: 50%; color: var(--on-color); background: linear-gradient(180deg, color-mix(in oklab, var(--c-accent) 86%, white), var(--c-accent)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 10px 20px -10px var(--c-glow), 0 2px 5px -2px color-mix(in oklab, var(--c-accent) 60%, transparent); }
+.cmp .cmp-icon.is-play svg { fill: currentColor; }
+.cmp .cmp-icon.is-play:hover { transform: scale(1.06); filter: brightness(1.05); background: linear-gradient(180deg, color-mix(in oklab, var(--c-accent) 86%, white), var(--c-accent)); color: var(--on-color); }
+.cmp .cmp-icon.is-play:active { transform: scale(0.94); }
+
+/* пульт видео: время как у плееров, полоса с заливкой цветом группы */
+.cmp-play { gap: 6px; padding: 2px 2px 0; }
+.cmp-play .cmp-time { margin: 0 6px 0 8px; }
+.cmp-play .cmp-scrub { -webkit-appearance: none; appearance: none; height: 20px; margin: 0 6px; background: none; cursor: pointer; outline: none; }
+.cmp-play .cmp-scrub::-webkit-slider-runnable-track { height: 4px; border-radius: 3px; background: linear-gradient(90deg, var(--c-accent) var(--v, 0%), color-mix(in oklab, var(--ink) 15%, transparent) var(--v, 0%)); }
+.cmp-play .cmp-scrub::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: var(--c-accent); box-shadow: 0 0 0 2px var(--card), 0 2px 6px rgba(0, 0, 0, 0.25); transition: transform 0.3s var(--spring); }
+.cmp-play .cmp-scrub:hover::-webkit-slider-thumb { transform: scale(1.2); }
+.cmp-play .cmp-scrub:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--card), 0 0 0 5px color-mix(in oklab, var(--c-accent) 40%, transparent); }
+.cmp .cmp-rate { background: none; }
+.cmp .cmp-rate:hover, .cmp .cmp-rate:focus-within { background: color-mix(in oklab, var(--ink) 7%, transparent); }
+.cmp .cmp-rate button { color: var(--ink-3); }
+.cmp .cmp-rate:hover button { color: var(--ink); }
+.cmp .cmp-rate input { accent-color: var(--c-accent); }
+.cmp .cmp-vol.on { background: none; }
+.cmp .cmp-vol.on:hover, .cmp .cmp-vol.on:focus-within { background: color-mix(in oklab, var(--ink) 7%, transparent); }
+.cmp .cmp-vol.on .cmp-icon { color: var(--ink-2); }
+
+/* верхняя полоса: переключатель и счётчик тише */
+.cmp .cmp-seg, .cmp .cmp-step { background: color-mix(in oklab, var(--ink) 5%, transparent); }
+.cmp .cmp-chip { height: 28px; font-size: 12px; background: color-mix(in oklab, var(--ink) 5%, transparent); }
+.cmp-items .cmp-chip { height: 28px; }
+.cmp .cmp-chip b { width: 18px; height: 18px; font-size: 10.5px; }
+.cmp .cmp-chip-eye { width: 22px; height: 22px; }
+
+/* кадры: ровные промежутки, свои скругления, пустая клетка не закрашена */
+.cmp .cmp-stage { gap: 6px; border-radius: 0; overflow: visible; background: none; box-shadow: none; }
+.cmp .cmp-stage .cmp-tile { border-radius: 12px; box-shadow: 0 0 0 0.5px var(--hairline); }
+.cmp .cmp-stage.is-wipe { border-radius: 14px; overflow: hidden; }
+.cmp .cmp-stage.is-wipe .cmp-tile { border-radius: 0; box-shadow: none; }
+/* подпись на кадре — маленькое стекло */
+.cmp .cmp-tag { top: 8px; left: 8px; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12px; font-weight: 600; background: rgba(18, 20, 28, 0.5); -webkit-backdrop-filter: blur(12px) saturate(1.4); backdrop-filter: blur(12px) saturate(1.4); box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.18); }
+.cmp .cmp-tag.is-wipe { left: 50%; }
+.cmp .cmp-tag.is-hot { background: var(--c-accent); }
+.cmp .cmp-tag b { width: 16px; height: 16px; font-size: 10.5px; margin: 0 6px 0 -5px; }
+/* «глаз» на кадре: появляется под мышкой, чтобы не спорить с картинкой */
+.cmp .cmp-eye { right: 8px; bottom: 8px; width: 28px; height: 28px; opacity: 0; background: rgba(18, 20, 28, 0.5); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.18); transition: opacity 0.2s var(--ease), background 0.2s var(--ease); }
+.cmp .cmp-tile:hover .cmp-eye, .cmp .cmp-eye.is-wipe, .cmp .cmp-eye:focus-visible { opacity: 1; }
+@media (hover: none) { .cmp .cmp-eye { opacity: 0.85; } }
+.cmp[data-full] .cmp-stage { border-radius: 0; }
+.cmp .cmp-items .cmp-chip { height: 28px; font-size: 12px; }

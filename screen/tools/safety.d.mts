@@ -1,0 +1,14 @@
+export const SCHEMA: number;
+export function stampSchema<T>(g: T): T;
+export function backupRoot(data: string): string;
+export function dataVersion(data: string): number | null;
+export function guardVersion(data: string): number | null;
+export function acquire(data: string, who?: string, waitMs?: number): () => void;
+export function acquireAsync(data: string, who?: string, waitMs?: number): Promise<() => void>;
+export function nextMessageNumber(data: string): number;
+export function lockInfo(data: string): Record<string, unknown> | null;
+export function listBackups(data: string): { stamp: string; time: number; at?: string; reason?: string; files?: number; schema?: number; manual?: boolean }[];
+export function snapshot(data: string, opts?: { force?: boolean; minGapMs?: number; reason?: string }): string | null;
+export function prune(data: string, now?: number): number;
+export function restoreBackup(data: string, stamp: string): { before: string | null; files: number };
+export function backupsSize(data: string): number;

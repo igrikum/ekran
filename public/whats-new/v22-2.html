@@ -1,0 +1,58 @@
+<style>
+.win{position:absolute;top:50px;bottom:16px;border-radius:16px;overflow:hidden;transition:opacity .4s,transform .5s cubic-bezier(.32,.72,0,1)}
+.win h5{position:absolute;left:12px;top:9px;margin:0;font-size:11px;font-weight:700;color:var(--ink-2)}
+.win h5 span{font-weight:560;color:var(--ink-3);margin-left:5px;font-family:ui-monospace,Menlo,monospace;font-size:10px}
+#mine{left:16px;width:calc(50% - 24px)}
+#copy{right:16px;width:calc(50% - 24px);opacity:0;transform:translateX(30px)}
+#copy.on{opacity:1;transform:none}
+.win .b{--d:50px;font-size:9px}
+.u{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--card);transition:opacity .3s,transform .3s}
+.u.off{opacity:0;transform:scale(.3)}
+.eye{position:absolute;left:0;top:0;z-index:12;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;display:grid;place-items:center;background:var(--card);box-shadow:0 4px 14px -4px rgba(20,24,50,.35),inset 0 0 0 .5px var(--hairline);transition:opacity .3s}
+.cnt{position:absolute;left:16px;bottom:22px;z-index:3;padding:4px 10px;border-radius:11px;font-size:11px;font-weight:650}
+</style>
+<div class="st" id="st">
+  <div class="win gl" id="mine"><h5></h5></div>
+  <div class="win gl" id="copy"><h5></h5></div>
+  <div class="eye" id="eye"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></div>
+</div>
+<script>
+K.go(() => {
+
+const st = K.$('#st'), L = K.L, eye = K.$('#eye'), mine = K.$('#mine'), copy = K.$('#copy');
+mine.querySelector('h5').innerHTML = `${L('Твой экран', 'Your screen')}<span>:5199</span>`;
+copy.querySelector('h5').innerHTML = `${L('Копия для Claude', 'Copy for Claude')}<span>:5180</span>`;
+const pos = [[0.28, 0.4, 265], [0.7, 0.36, 200], [0.36, 0.75, 330], [0.74, 0.74, 160]];
+function fill(w) {
+  w.querySelectorAll('.b,.u').forEach((e) => e.remove());
+  const ww = w.clientWidth, hh = w.clientHeight;
+  return pos.map(([x, y, h]) => { K.bub(w, { x: x * ww, y: y * hh, h, t: '' }); const u = K.el('div', 'u', w); K.at(u, x * ww + 18, y * hh - 18); return u; });
+}
+let mu = [], cu = [];
+function reset() { mu = fill(mine); cu = fill(copy); copy.classList.remove('on'); eye.style.opacity = 0; }
+const seg = K.seg(st, () => {});
+reset();
+K.demo(st, {
+  reset,
+  async play(c) {
+    const was = seg.get() === 'was';
+    await c.wait(900);
+    const w = was ? mine : copy, us = was ? mu : cu;
+    if (!was) { copy.classList.add('on'); await c.wait(700); }
+    const wb = K.box(w, st);
+    eye.style.opacity = 1;
+    K.at(eye, st.clientWidth / 2, 20);
+    for (let i = 0; i < pos.length; i++) {
+      const x = wb.x + pos[i][0] * wb.w, y = wb.y + pos[i][1] * wb.h;
+      const x0 = eye._x, y0 = eye._y;
+      await c.tween(500, (k) => K.at(eye, K.lerp(x0, x, k), K.lerp(y0, y, k)));
+      us[i].classList.add('off');
+      await c.wait(250);
+    }
+    eye.style.opacity = 0;
+    await c.wait(2200);
+    seg.set(was ? 'now' : 'was');
+  },
+});
+});
+</script>

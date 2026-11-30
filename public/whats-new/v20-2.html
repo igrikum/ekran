@@ -1,0 +1,60 @@
+<style>
+.fld .b{--d:58px;font-size:9.5px;transition:transform .25s}
+.sheet{left:50%;top:50%;width:330px;height:230px;margin:-115px 0 0 -165px;transform-origin:50% 50%;z-index:5}
+.sheet.shut{transition:transform .35s cubic-bezier(.32,.72,0,1),opacity .3s;opacity:0;transform:scale(.6)}
+.sheet.snap{transition:none;opacity:0}
+.tl{position:absolute;left:16px;bottom:16px;z-index:9;display:flex;align-items:center;gap:8px;font-size:11px;font-weight:650;color:var(--ink-3)}
+.tl span{padding:3px 9px;border-radius:10px;background:var(--fill-2);transition:background .2s,color .2s}
+.tl span.on{background:var(--accent);color:#fff}
+:root[data-theme=dark] .tl span.on{color:#0b1020}
+</style>
+<div class="st" id="st">
+  <div class="fld" id="fld"></div>
+  <div class="sheet gl" id="sh"><h3 id="tt"></h3><p id="tl"></p><div class="ln2" style="width:90%"></div><div class="ln2" style="width:75%"></div><div class="ln2" style="width:84%"></div><div class="ln2" style="width:60%"></div></div>
+  <div class="tl"><span id="s1"></span>→<span id="s2"></span>→<span id="s3"></span></div>
+</div>
+<script>
+K.go(() => {
+
+const st = K.$('#st'), L = K.L, sh = K.$('#sh'), fg = K.fingers(st);
+K.$('#tt').textContent = L('Сводка за день', 'Daily summary');
+K.$('#tl').textContent = L('Три задачи готовы, одна ждёт тебя.', 'Three tasks done, one waits for you.');
+K.$('#s1').textContent = L('свёл пальцы', 'pinch');
+K.$('#s2').textContent = L('держишь', 'holding');
+K.$('#s3').textContent = L('отпустил', 'release');
+const bs = [[0.2, 0.3, 265], [0.5, 0.52, 200], [0.8, 0.3, 330], [0.75, 0.78, 160], [0.22, 0.75, 20]].map(([x, y, h]) => K.bub(K.$('#fld'), { x: x * st.clientWidth, y: y * st.clientHeight, h, t: '' }));
+const step = (i) => ['#s1', '#s2', '#s3'].forEach((s, j) => K.$(s).classList.toggle('on', j === i));
+function show() { sh.className = 'sheet gl'; sh.style.transform = ''; bs.forEach((b) => (b.style.filter = '')); }
+let acc = 1, tm = 0;
+st.addEventListener('wheel', (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  acc *= Math.exp(-e.deltaY * 0.01);
+  if (seg.get() === 'was') { if (acc < 0.8) { sh.className = 'sheet gl snap'; jolt(); } return; }
+  sh.style.transform = `scale(${Math.max(0.7, Math.min(1, acc))})`;
+  clearTimeout(tm);
+  tm = setTimeout(() => { if (acc < 0.85) sh.className = 'sheet gl shut'; else sh.style.transform = ''; acc = 1; setTimeout(show, 1400); }, 220);
+}, { passive: false });
+function jolt() { const b = bs[1]; b.style.filter = 'brightness(1.3)'; K.at(b, b._x + 14, b._y - 10, 1.15); setTimeout(() => K.at(b, b._x - 14, b._y + 10, 1), 260); }
+const seg = K.seg(st, show);
+K.demo(st, {
+  reset: show,
+  async play(c) {
+    await c.wait(900);
+    const was = seg.get() === 'was', x = st.clientWidth / 2, y = st.clientHeight / 2;
+    step(0);
+    await c.tween(1200, (k) => { fg.at(x, y, K.lerp(130, 40, k)); if (!was) sh.style.transform = `scale(${K.lerp(1, 0.82, k)})`; else if (k > 0.45 && !sh.classList.contains('snap')) { sh.className = 'sheet gl snap'; jolt(); } });
+    step(1);
+    await c.wait(700);
+    step(2);
+    fg.hide();
+    if (!was) sh.className = 'sheet gl shut';
+    await c.wait(1500);
+    step(-1);
+    show();
+    await c.wait(500);
+    seg.set(was ? 'now' : 'was');
+  },
+});
+});
+</script>

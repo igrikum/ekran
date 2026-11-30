@@ -1,0 +1,61 @@
+<style>
+.wid{top:50px;width:190px}
+.gr{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:7px;min-height:20px}
+.gr .pic{aspect-ratio:4/3;border-radius:6px}
+.none{font-size:10.5px;color:var(--ink-3);margin-top:5px}
+.sheet{left:222px;right:16px;top:50px;bottom:16px;overflow:hidden}
+.blk{font-size:9.5px;font-weight:700;letter-spacing:.03em;color:var(--ink-3);text-transform:uppercase;margin:8px 0 4px}
+.rw{display:flex;gap:6px}
+.rw .pic{height:44px;flex:1}
+.fly{position:absolute;z-index:20;border-radius:6px;transition:left .7s cubic-bezier(.32,.72,0,1),top .7s cubic-bezier(.32,.72,0,1),width .7s,height .7s}
+</style>
+<div class="st" id="st">
+  <div class="wid gl hue" style="--h:265" id="wid"><div class="wh"><i></i><span id="t"></span></div><div class="gr" id="gr"></div><div class="none" id="none"></div></div>
+  <div class="sheet gl" id="sh"><h3 id="tt"></h3>
+    <div class="blk" id="k1"></div><div class="rw"><div class="pic" style="--h:230"></div><div class="pic" style="--h:300"></div><div class="pic" style="--h:200"></div></div>
+    <div class="blk" id="k2"></div><div class="rw"><div class="pic" style="--h:160"></div><div class="pic" style="--h:330"></div></div>
+    <div class="blk" id="k3"></div><div class="rw" style="width:50%"><div class="pic" style="--h:20"></div></div>
+  </div>
+</div>
+<script>
+K.go(() => {
+
+const st = K.$('#st'), L = K.L, gr = K.$('#gr');
+K.$('#t').textContent = K.$('#tt').textContent = L('Фон для экрана', 'Screen backgrounds');
+K.$('#k1').textContent = L('Галерея', 'Gallery');
+K.$('#k2').textContent = L('Сравнение', 'Compare');
+K.$('#k3').textContent = L('В тексте', 'In the text');
+const src = K.$$('#sh .pic');
+function clear() { gr.innerHTML = ''; K.$$('.fly').forEach((f) => f.remove()); K.$('#none').textContent = ''; }
+async function collect(c) {
+  clear();
+  const was = seg.get() === 'was';
+  const list = was ? src.slice(0, 3) : src;
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i], a = K.box(s, st);
+    const slot = K.el('div', 'pic', gr);
+    slot.style.setProperty('--h', s.style.getPropertyValue('--h'));
+    slot.style.visibility = 'hidden';
+    const b = K.box(slot, st);
+    const f = K.el('div', 'pic fly', st);
+    f.style.setProperty('--h', s.style.getPropertyValue('--h'));
+    Object.assign(f.style, { left: a.x + 'px', top: a.y + 'px', width: a.w + 'px', height: a.h + 'px' });
+    await (c ? c.wait(60) : new Promise((r) => setTimeout(r, 60)));
+    Object.assign(f.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' });
+    await (c ? c.wait(260) : new Promise((r) => setTimeout(r, 260)));
+    setTimeout(() => { slot.style.visibility = ''; f.remove(); }, 500);
+  }
+  if (was) K.$('#none').textContent = L('Видит только галерею — остальные картинки потерялись', 'Sees only the gallery; the other pictures are lost');
+}
+const seg = K.seg(st, () => clear());
+K.demo(st, {
+  reset: clear,
+  async play(c) {
+    await c.wait(900);
+    await collect(c);
+    await c.wait(2600);
+    seg.set(seg.get() === 'was' ? 'now' : 'was');
+  },
+});
+});
+</script>

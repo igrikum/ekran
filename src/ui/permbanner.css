@@ -1,0 +1,9 @@
+/* Чат ждёт разрешения (perm-notice): плашка наверху по центру, оранжевая обводка; задача в работе — с оранжевым кольцом */
+.permban { position: fixed; left: 50%; top: 64px; z-index: 70; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 9px 16px 9px 10px; border-radius: 16px; font-size: 13px; color: var(--ink); white-space: nowrap;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, #f0883a 55%, transparent), 0 10px 26px -12px rgba(240, 136, 58, 0.55); animation: permban-in 0.5s cubic-bezier(.3,1.4,.5,1) both; }
+.permban b { font-weight: 650; }
+.permban em { font-style: normal; color: var(--ink-3); }
+.permban-ic { width: 22px; height: 22px; border-radius: 11px; display: grid; place-items: center; font-size: 12px; font-weight: 800; color: #fff; background: #f0883a; animation: permban-ring 0.9s ease-in-out infinite alternate; }
+@keyframes permban-in { from { opacity: 0; transform: translate(-50%, -16px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes permban-ring { from { transform: rotate(-12deg); } to { transform: rotate(12deg); } }
+@media (prefers-reduced-motion: reduce) { .permban, .permban-ic { animation: none; } }

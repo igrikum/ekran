@@ -1,0 +1,42 @@
+/* Пожелание разработчику: значок в верхней панели, который раскрывается в поле на своём же месте. */
+.wish { display: inline-flex; align-items: center; height: 36px; border-radius: 18px; }
+/* пока поле открыто, соседние значки уступают ему место: поверх них ничего не ложится */
+.tools.is-wish > button, .tools.is-wish > .viewtool { display: none; }
+.wish-field { display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 3px 0 11px; border-radius: 18px; background: var(--fill-2); box-shadow: inset 0 0 0 0.5px var(--hairline); animation: wish-in 0.2s var(--ease, ease-out) both; }
+.wish-mark { color: var(--accent); margin-right: 6px; }
+.wish-field input { flex: 1; width: 0; min-width: 0; height: 32px; border: 0; outline: 0; padding: 0; background: none; color: var(--ink); font: 450 14px/1 var(--font); letter-spacing: -0.005em; }
+.wish-field input::placeholder { color: var(--ink-3); }
+/* микрофон — тот же, что в поле сообщения отчёта, только тише: панель не должна кричать */
+.wish button.mic { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-3); background: none; transition: background 0.2s, color 0.2s; }
+.wish button.mic:hover { color: var(--ink); background: var(--fill-2); }
+.wish button.mic.none { opacity: 0.7; }
+.wish button.mic.is-rec { width: auto; padding: 0 10px 0 9px; gap: 6px; display: inline-flex; align-items: center; border-radius: 999px; color: var(--bad); background: color-mix(in oklab, var(--bad) 14%, transparent); }
+/* стрелка «Отправить» — как в поле разговора в отчёте: круг цвета акцента */
+.wish-send { flex: none; width: 30px; height: 30px; margin-left: 1px; border-radius: 50%; display: grid; place-items: center; color: var(--on-color); background: var(--accent); animation: wish-pop 0.18s var(--ease, ease-out) both; transition: transform 0.3s var(--spring), opacity 0.2s; }
+.wish-send:not(:disabled):hover { transform: scale(1.08); }
+.wish-send:disabled { opacity: 0.4; cursor: default; }
+.wish-sent { display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px 0 11px; border-radius: 18px; font-size: 14px; font-weight: 560; color: var(--ink); background: color-mix(in oklab, var(--ok) 14%, transparent); white-space: nowrap; animation: wish-in 0.2s var(--ease, ease-out) both; }
+.wish-sent svg { color: var(--ok); }
+/* значок после закрытия проявляется так же, как поле при открытии */
+.wish.is-closed .tool { animation: wish-in 0.18s var(--ease, ease-out) both; }
+.wish .tool:focus:not(:focus-visible) { outline: none; }
+@keyframes wish-in { from { opacity: 0; } }
+@keyframes wish-pop { from { opacity: 0; transform: scale(0.6); } }
+:root[data-motion='reduced'] .wish-field, :root[data-motion='reduced'] .wish-sent, :root[data-motion='reduced'] .wish .tool, :root[data-motion='reduced'] .wish-send { animation: none; }
+
+/* Подсказка один раз: весь экран в тени, светится только кнопка пожелания. */
+.wish-coach { --coach-shade: rgba(14, 16, 30, 0.5); position: fixed; inset: 0; z-index: 60; cursor: pointer; }
+:root[data-theme='dark'] .wish-coach { --coach-shade: rgba(0, 0, 0, 0.64); }
+.wish-coach-hole {
+  position: fixed; border-radius: 999px; pointer-events: none;
+  box-shadow: 0 0 0 200vmax var(--coach-shade), 0 0 0 2px color-mix(in oklab, var(--accent) 75%, transparent), 0 0 22px 4px color-mix(in oklab, var(--accent) 38%, transparent);
+  animation: coach-glow 2.2s var(--ease, ease-in-out) infinite;
+}
+@keyframes coach-glow { 50% { box-shadow: 0 0 0 200vmax var(--coach-shade), 0 0 0 2px color-mix(in oklab, var(--accent) 90%, transparent), 0 0 30px 7px color-mix(in oklab, var(--accent) 48%, transparent); } }
+:root[data-motion='reduced'] .wish-coach-hole { animation: none; }
+.wish-coach-card { position: fixed; padding: 12px 15px 13px; border-radius: 16px; font-size: 14.5px; line-height: 1.42; font-weight: 520; color: var(--ink); text-wrap: balance; transform-origin: calc(var(--arrow) + 0px) 0; }
+.wish-coach-card.glass { background: var(--glass-strong); }
+.wish-coach-card::before { content: ''; position: absolute; top: -5px; left: calc(var(--arrow) - 5px); width: 10px; height: 10px; border-radius: 2px; transform: rotate(45deg); background: var(--glass-strong); border-left: 0.5px solid var(--glass-edge); border-top: 0.5px solid var(--glass-edge); }
+/* соседние значки возвращаются тем же проявлением, что и значок пожелания */
+.tools:not(.is-wish) > button { animation: wish-in 0.18s var(--ease, ease-out) both; }
+:root[data-motion='reduced'] .tools > button { animation: none; }

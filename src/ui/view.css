@@ -1,0 +1,41 @@
+/* «Вид» (решение 244): меню из верхней правой группы. Стекло Экрана, мелкие плашки, выбранное — акцентом. */
+/* точка на значке «Вида»: включён фильтр — видно, почему пузырей меньше */
+.viewtool-dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--glass-strong); }
+/* панель «Вида» — то же стекло и то же движение, что настройки (.set-panel); здесь только её содержимое */
+.view-panel { display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; }
+.vp-label { margin: 4px 2px -2px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+.vp-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.vp-chips button {
+  height: 26px; padding: 0 10px; border-radius: 13px; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--ink-2);
+  background: var(--fill-2); transition: background 0.18s, color 0.18s, transform 0.25s var(--spring);
+}
+.vp-chips button:hover { color: var(--ink); background: color-mix(in oklab, var(--accent) 12%, transparent); }
+.vp-chips button:active { transform: scale(0.95); }
+.vp-chips button.on { color: var(--on-color); background: var(--accent); }
+.vp-chips button .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c, oklch(0.62 0.15 var(--h))); }
+.vp-chips button.on .dot { background: var(--on-color); }
+
+.vp-row { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px 0 10px; border-radius: 11px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); background: var(--fill); transition: background 0.18s, color 0.18s; }
+.vp-row:hover:not(:disabled) { color: var(--ink); background: var(--fill-2); }
+.vp-row:disabled { opacity: 0.45; cursor: default; }
+.vp-row span { flex: 1; text-align: left; }
+.vp-row em { font-style: normal; font-size: 11.5px; font-weight: 700; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.vp-switch { position: relative; width: 28px; height: 17px; border-radius: 9px; background: color-mix(in oklab, var(--ink) 16%, transparent); transition: background 0.2s; }
+.vp-switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); transition: transform 0.25s var(--spring); }
+.vp-row.on .vp-switch { background: var(--accent); }
+.vp-row.on .vp-switch::after { transform: translateX(11px); }
+
+.vp-seg { display: flex; padding: 3px; border-radius: 12px; background: var(--fill-2); }
+.vp-seg button { flex: 1; height: 26px; border-radius: 9px; font-size: 12px; font-weight: 620; color: var(--ink-2); white-space: nowrap; transition: background 0.2s, color 0.2s, box-shadow 0.2s; }
+.vp-seg button:hover { color: var(--ink); }
+.vp-seg button.on { color: var(--ink); background: var(--card); box-shadow: 0 1px 3px rgba(20, 24, 50, 0.14), inset 0 0 0 0.5px var(--hairline); }
+:root[data-theme='dark'] .vp-seg button.on { background: color-mix(in oklab, var(--ink) 12%, transparent); }
+
+.vp-reset { align-self: flex-start; margin-top: 2px; height: 22px; padding: 0 4px; font-size: 12px; font-weight: 600; color: var(--accent-ink, var(--accent)); border-radius: 6px; }
+.vp-reset:hover { text-decoration: underline; }
+:root[data-motion='reduced'] .view-panel * { transition: none; }
+/* «Вид» карточками, как настройки (решение 276) */
+.vp-card { display: flex; flex-direction: column; gap: 6px; padding: 10px; }
+.vp-card .vp-chips button { background: var(--fill); }
+.view-panel .sr-switch:disabled { opacity: 0.5; cursor: default; }
+.view-panel .sr-switch:disabled:hover { background: transparent; }
