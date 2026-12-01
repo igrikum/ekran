@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Bubble as B, Status } from '../types';
 import { actions, get, reducedMotion, resolvedTheme, set, track, useStore, useT, type Side } from '../store';
-import { STATUS_HUE, byTopic, changesSince, clamp, claudeTurn, fmtDay, fmtWhen, groupId, groupsAsTopics, groupsOf, radiusByLinks, radiusOf, shownAt, statusAt, unreadFor, queueOf, remindWhen, turnLineOf, goalProgress, doneAt, agoShort, asleep, dueInfo, stepsOf } from '../lib';
+import { STATUS_HUE, byTopic, changesSince, clamp, claudeTurn, fmtDay, fmtWhen, groupId, groupsAsTopics, groupsOf, radiusByLinks, radiusOf, shownAt, statusAt, queueOf, remindWhen, turnLineOf, doneAt, agoShort, asleep, dueInfo, stepsOf } from '../lib';
 import { Engine, sizeScale, type ClusterIn, type NodeIn } from './engine';
 import { StatusGlyph, STATUS_META } from '../ui/status';
 import { Icon } from '../ui/Icon';
@@ -1079,6 +1079,12 @@ export function GraphView({ side }: { side: Side }) {
   }, [side]);
 
   /* что показать на каждом пузыре */
+  // непрочитанные комментарии — одним проходом по всем, а не проходом на каждый пузырь (на Изнанке их сотни)
+  const unreadBy = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of comments) if (c.author === 'user' && !c.read) m.set(c.bubbleId, (m.get(c.bubbleId) ?? 0) + 1);
+    return m;
+  }, [comments]);
   const changed = useMemo(() => {
     if (side !== 'front') return new Set<string>();
     return new Set(changesSince(graph, comments, since, lang, acks, unread).map((c) => c.bubble.id));
@@ -1176,7 +1182,7 @@ export function GraphView({ side }: { side: Side }) {
               turn={time == null && turn.has(b.id)}
               dim={dim}
               changed={changed.has(b.id)}
-              unread={unreadFor(comments, b.id)}
+              unread={unreadBy.get(b.id) ?? 0}
               helpers={hs}
               line={caption}
               lineYou={line?.who === 'you'}
@@ -1463,6 +1469,19 @@ function GroupCard({ at, onClose }: { at: { key: string; x: number; y: number; a
   );
 }
 
+/** Шаги каждой цели — один раз на версию графа. Раньше каждый пузырь сам перебирал все пузыри графа на каждое изменение
+    состояния экрана: на Изнанке с сотнями пузырей это сотни тысяч проверок на любое нажатие. */
+const stepCache = new WeakMap<object, Map<string, B[]>>();
+function stepsByGoal(g: { bubbles: B[] }) {
+  let m = stepCache.get(g);
+  if (!m) {
+    m = new Map();
+    for (const x of g.bubbles) if (x.goal && !m.has(x.goal)) m.set(x.goal, stepsOf(g.bubbles, x.goal));
+    stepCache.set(g, m);
+  }
+  return m;
+}
+
 const BubbleNode = memo(function BubbleNode({ b, hue, status: real, turn, dim, changed, unread, helpers, line, lineYou, queue, focus, open, back, lang, attach, r, was, latest }: NodeProps) {
   // Ответил на все вопросы — пузырь перестаёт просить внимания. Значок работы он не получает:
   // Claude за него ещё не взялся, и крутящееся кольцо читалось как «думает над этим».
@@ -1471,15 +1490,18 @@ const BubbleNode = memo(function BubbleNode({ b, hue, status: real, turn, dim, c
   const attention = !back && (status === 'waiting' || status === 'blocked');
   // Цель с шагами (решение 239): кольцо прогресса вокруг пузыря и «3 из 8» под ним
   const prog = useStore((s) => {
-    const p = goalProgress(s.data.graph, b.id);
-    return p ? `${p.done}/${p.total}/${p.on ? 1 : 0}` : '';
+    const g = s.data.graph;
+    const steps = g ? stepsByGoal(g).get(b.id) : undefined;
+    if (!g || !steps?.length) return '';
+    return `${steps.filter((x) => x.status === 'done').length}/${steps.length}/${g.bubbles.find((x) => x.id === b.id)?.autopilot?.on ? 1 : 0}`;
   });
   const [gDone, gTotal, gOn] = prog ? prog.split('/').map(Number) : [0, 0, 0];
   const isGoal = !!prog;
   // шаг цели (решение 255): на значке — номер шага, а не место в общей очереди; под пузырём — «шаг 2 из 9»
   const step = useStore((s) => {
     if (!b.goal) return '';
-    const all = stepsOf(s.data.graph?.bubbles ?? [], b.goal);
+    const g = s.data.graph;
+    const all = g ? (stepsByGoal(g).get(b.goal) ?? []) : [];
     const i = all.findIndex((x) => x.id === b.id);
     return i < 0 ? '' : `${i + 1}/${all.length}`;
   });

@@ -11,6 +11,9 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { listZip, unpackZip } from './zip.mjs';
+// На Windows нет паузы процесса (SIGSTOP): пробы «сна» там пропускаем, а не роняем всю самопроверку (письмо друга, 01.12.2026)
+const NO_PAUSE = process.platform === 'win32';
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), 'screen.mjs');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ekran-selftest-'));
@@ -81,6 +84,17 @@ try {
     const gd = run(['guide']);
     t('правила для проекта говорят, что чем показывать', gd.ok && /Что чем показывать/.test(gd.out) && /доска сравнения/.test(gd.out) && /`tune`/.test(gd.out) && /`play`/.test(gd.out), gd.out.slice(0, 200));
     run(['archive', 'hint', '--reason', 'проба окончена']);
+  }
+
+  /* ── начать и закончить задачу одной командой (замер лимитов 01.12.2026) ── */
+  {
+    const b1 = run(['begin', 'one', '--title', 'Одним шагом', '--summary', 'проба', '--category', 'work', '--weight', '1']);
+    const g1 = json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'one');
+    t('begin: пузырь заведён и сразу в работе', b1.ok && g1?.status === 'working', b1.out);
+    put(path.join(TMP, 'one.json'), { form: 'answer', tldr: 'сделано одним шагом', blocks: [{ type: 'text', md: 'Готово.' }] });
+    const f1 = run(['finish', 'one', path.join(TMP, 'one.json'), '--unverified', 'проба', '--note', 'проба']);
+    t('finish: отчёт записан, пузырь готов, данные проверены', f1.ok && json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'one').status === 'done' && /отчёт one записан/.test(f1.out), f1.out);
+    run(['archive', 'one', '--reason', 'проба окончена']);
   }
 
   /* ── «жду тебя» — только с вопросом, на который можно ответить кнопкой ── */
@@ -649,7 +663,7 @@ try {
     // программа, распакованная в пустую папку: данных нет
     const APP = path.join(TMP, 'fresh');
     fs.mkdirSync(path.join(APP, 'screen', 'tools'), { recursive: true });
-    for (const f of ['screen.mjs', 'safety.mjs', 'build.mjs']) fs.copyFileSync(path.join(path.dirname(CLI), f), path.join(APP, 'screen', 'tools', f));
+    for (const f of ['screen.mjs', 'safety.mjs', 'build.mjs', 'zip.mjs']) fs.copyFileSync(path.join(path.dirname(CLI), f), path.join(APP, 'screen', 'tools', f));
     fs.mkdirSync(path.join(APP, 'docs'), { recursive: true });
     fs.copyFileSync(path.resolve(path.dirname(CLI), '..', '..', 'docs', 'whats-new.json'), path.join(APP, 'docs', 'whats-new.json'));
     const envF = { ...env };
@@ -726,15 +740,30 @@ try {
     delete envE.SCREEN_DATA;
     const zip = path.join(TMP, 'out.zip');
     const ex = spawnSync('node', [CLI, 'export', '--dirty', '--out', zip], { env: envE, encoding: 'utf8' });
-    const inside = fs.existsSync(zip) ? spawnSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).stdout.split('\n') : [];
+    const inside = fs.existsSync(zip) ? listZip(zip) : [];
     t('export собирает архив: программа и записка есть, данных, истории и черновиков решений нет',
       ex.status === 0 && inside.includes('ekran-claude/CLAUDE.md') && inside.includes('ekran-claude/README.md') && inside.includes('ekran-claude/screen/tools/screen.mjs') && !inside.some((f) => /screen\/data\/|\.git\/|docs\/decisions\.md|export\.json|node_modules/.test(f)),
       ex.stdout + ex.stderr);
     if (fs.existsSync(zip)) {
-      spawnSync('unzip', ['-q', zip, '-d', path.join(TMP, 'unz')]);
+      unpackZip(zip, path.join(TMP, 'unz'));
       const cm = fs.readFileSync(path.join(TMP, 'unz', 'ekran-claude', 'CLAUDE.md'), 'utf8');
       const pj = json(path.join(TMP, 'unz', 'ekran-claude', 'package.json'));
       t('в архиве нет помеченного личным и команд с путями этого компьютера', !/личное -->/.test(cm) && /Первый запуск/.test(cm) && !Object.values(pj.scripts).some((v) => /\/Users\//.test(v)));
+      // копия у друга обновляется «с GitHub» (решение 288): вместо страницы — тот же архив, номер у копии меньше
+      const fr = path.join(TMP, 'unz', 'ekran-claude');
+      if (fs.existsSync(path.join(fr, 'VERSION'))) {
+        const n = parseInt(fs.readFileSync(path.join(fr, 'VERSION'), 'utf8'), 10);
+        fs.writeFileSync(path.join(fr, 'VERSION'), `${n - 1}\n`);
+        fs.mkdirSync(path.join(fr, 'node_modules'), { recursive: true });
+        fs.mkdirSync(path.join(fr, 'screen', 'data'), { recursive: true });
+        for (const f of ['graph.json', 'settings.json']) if (fs.existsSync(path.join(DATA, f))) fs.copyFileSync(path.join(DATA, f), path.join(fr, 'screen', 'data', f));
+        const envU = { ...envE, SCREEN_OFF: '1', SCREEN_UPDATE_ZIP: zip };
+        delete envU.SCREEN_DATA;
+        const up = spawnSync('node', [path.join(fr, 'screen', 'tools', 'screen.mjs'), 'upgrade', '--github'], { env: envU, encoding: 'utf8' });
+        t('копия у друга обновляется с GitHub: номер вырос, правила остались', up.status === 0 && /с GitHub/.test(up.stdout) && parseInt(fs.readFileSync(path.join(fr, 'VERSION'), 'utf8'), 10) === n && /Экран Claude/.test(fs.readFileSync(path.join(fr, 'CLAUDE.md'), 'utf8')), up.stdout + up.stderr);
+        const again = spawnSync('node', [path.join(fr, 'screen', 'tools', 'screen.mjs'), 'upgrade', '--github'], { env: envU, encoding: 'utf8' });
+        t('та же версия на GitHub — ставить нечего', again.status !== 0 && /на GitHub та же версия/.test(again.stdout + again.stderr), again.stdout + again.stderr);
+      }
     }
   }
 
@@ -788,7 +817,8 @@ try {
     t('вторая попытка закончить ход проходит, но пользователь видит, что осталось', /systemMessage/.test(twice.out) && /Сторож экрана не запущен/.test(twice.out) && !/"decision"/.test(twice.out), twice.out);
     t('проверка в конце хода не падает от странного входа', rw(['stop-check'], 'null').ok && rw(['stop-check'], '[1,2').ok);
     // компьютер только что проснулся: сторож жив, но отметку «жив» обновить ещё не успел
-    {
+    if (NO_PAUSE) console.log('– после сна сторож жив, хотя отметка устарела (на Windows процесс нельзя поставить на паузу — проба пропущена)');
+    else {
       const wp = spawn('node', [CLI, 'watch', '--quiet', '0', '--timeout', '12'], { env: { ...envW, SCREEN_SELFCHECK_HOURS: '0' }, stdio: 'ignore' });
       spawnSync('sleep', ['1.5']);
       let out2 = 'сторож не дожил до проверки';
@@ -891,7 +921,7 @@ try {
     // пропал только главный файл: это не «первый запуск»
     const APP2 = path.join(TMP, 'lost');
     fs.mkdirSync(path.join(APP2, 'screen', 'tools'), { recursive: true });
-    for (const f of ['screen.mjs', 'safety.mjs', 'build.mjs']) fs.copyFileSync(path.join(path.dirname(CLI), f), path.join(APP2, 'screen', 'tools', f));
+    for (const f of ['screen.mjs', 'safety.mjs', 'build.mjs', 'zip.mjs']) fs.copyFileSync(path.join(path.dirname(CLI), f), path.join(APP2, 'screen', 'tools', f));
     const envL = { ...env };
     delete envL.SCREEN_DATA;
     const rl = (args, input) => {
@@ -932,7 +962,8 @@ try {
     const fixed = sc('node -e ""');
     t('снова проходит — в пузыре об этом записано', fixed.ok && gh().bubbles.find((b) => b.id === alarm.id).history.some((e) => e.by === 'screen' && /снова проходит/.test(e.note ?? '')), fixed.out);
     // компьютер уснул посреди перепроверки: время сна в отведённое не входит, вторая перепроверка рядом не начинается
-    {
+    if (NO_PAUSE) console.log('– сон посреди перепроверки (на Windows процесс нельзя поставить на паузу — проба пропущена)');
+    else {
       const logf = path.join(TMP, 'sc-sleep.txt');
       const fd = fs.openSync(logf, 'w');
       // шаг в первый раз не проходит (как проба, которую сбил сон), во второй — проходит

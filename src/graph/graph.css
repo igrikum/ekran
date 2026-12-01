@@ -4,9 +4,13 @@
 .graph.panning, .graph.panning .bubble, .graph.panning .cluster-label { cursor: grabbing; }
 .graph-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .graph-nodes, .graph-clusters { position: absolute; inset: 0; pointer-events: none; }
+/* слой пузырей едет и (вдали) масштабируется за камерой целиком — движок пишет ему transform от левого верхнего угла */
+.graph-nodes { transform-origin: 0 0; }
 
 /* ───────────── пузырь ───────────── */
 .bubble {
+  /* --s — масштаб пузыря; движок пишет его в каждый видимый пузырь (не в весь граф: так скрытые не пересчитываются) */
+  --s: 1;
   --d: calc(var(--r) * var(--s) * 2px);
   position: absolute; left: 0; top: 0; width: var(--d); height: var(--d);
   pointer-events: auto; cursor: pointer; outline: none; transition: opacity 0.35s var(--ease), filter 0.35s var(--ease);
@@ -105,6 +109,10 @@
 /* белая надпись на тёмном ядре держится тонкой тенью своего оттенка */
 :root[data-theme='dark'] .graph[data-side='front'] .bubble-title { color: #f4f5fa; text-shadow: 0 1px 2px oklch(0.18 calc(0.06 * var(--cm)) var(--h) / 0.8), 0 0 10px oklch(0.2 calc(0.06 * var(--cm)) var(--h) / 0.35); }
 .graph.lite .bubble-glass, :root[data-transparency='reduced'] .bubble-glass, .stage:not([data-flip='idle']) .bubble-glass { -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* Много пузырей на экране (движок ставит data-crowd) — без размытия фона под стеклом, и на Изнанке тоже:
+   его пересчёт за каждый пузырь на каждом кадре и был главным тормозом отдалённой Изнанки. */
+/* Вместо размытого фона под стеклом — ровная подложка цвета фона: иначе сквозь стекло проступала штриховка Изнанки. */
+.graph[data-crowd] .bubble .bubble-glass { -webkit-backdrop-filter: none; backdrop-filter: none; background-color: color-mix(in oklab, var(--bg-0) 55%, transparent); }
 /* готовое — спокойнее */
 .bubble[data-status='done'] .bubble-glass { opacity: 0.86; }
 
@@ -173,7 +181,8 @@
 .graph[data-level='0'] .bubble-title { opacity: 0; transform: scale(0.7); }
 .graph[data-level='0'] .bubble-pip, .graph[data-level='0'] .bubble-note, .graph[data-level='0'] .bubble-pin { opacity: 0; transform: translate(50%, -50%) scale(0.3); }
 .graph[data-level='0'] .bubble { pointer-events: none; }
-.graph[data-level='0'] .bubble-pulse { inset: -3px; border-width: 1.5px; }
+/* вдали весь слой пузырей уменьшен масштабом (в 1–2,5 раза) — кольцо толще, чтобы на экране осталось около 1,5 px */
+.graph[data-level='0'] .bubble-pulse { inset: -4px; border-width: 2.2px; }
 .graph[data-level='2'] .bubble-caption { opacity: 1; transform: translate(-50%, 0); }
 
 /* ───────────── подписи кластеров ───────────── */

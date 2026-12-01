@@ -178,6 +178,7 @@ export function SettingsSheet() {
                     window.setTimeout(() => window.dispatchEvent(new Event(WISH_EVENT)), 260);
                   }}
                 />
+                <SwitchRow k="updateCheck" label={t('Сообщать о новой версии', 'Tell me about new versions')} tip={t('Раз в день Экран спрашивает GitHub, вышла ли новая версия. Больше ничего не отправляется.', 'Once a day Ekran asks GitHub whether a new version is out. Nothing else is sent.')} />
                 <SwitchRow k="helpDev" label={t('Помогать разработчику', 'Help the developer')} tip={t('Вопросы о программе и ошибки уходят разработчику при обновлении. Твои задачи — никогда.', 'Questions and errors go to the developer on update. Your tasks never do.')} />
               </Group>
               <About />
@@ -190,6 +191,47 @@ export function SettingsSheet() {
 }
 
 /** Внизу настроек, мелко и серо: какая версия программы, откуда она и какой это проект. */
+/** «Проверить обновления» (решение 288, пользователь: «закрыл плашку — а в настройках кнопка проверить обновление»).
+    Копия из архива или с GitHub спрашивает GitHub сейчас; подключённые проекты и рабочая папка обновляются с полки. */
+function UpdateCheck({ version, kind }: { version: number; kind?: string }) {
+  const t = useT();
+  const [st, setSt] = useState<{ busy?: boolean; latest?: number; asked?: boolean; err?: boolean } | null>(null);
+  if (kind === 'shelf' || kind === 'working')
+    return <span className="set-upd">{kind === 'shelf' ? t('Обновляется вместе с другими проектами — скажи Claude «обнови проекты»', 'Updated together with your other projects — tell Claude "update the projects"') : t('Рабочая папка: новая версия выпускается отсюда', 'Working folder: new versions are released from here')}</span>;
+  const check = async () => {
+    setSt({ busy: true });
+    try {
+      const r = await fetch('/api/update-check').then((x) => x.json());
+      setSt({ latest: r.latest ?? 0, err: !r.latest });
+    } catch {
+      setSt({ err: true });
+    }
+  };
+  const newer = st?.latest && st.latest > version;
+  return (
+    <span className="set-upd">
+      {st?.asked ? (
+        t('Попросил Claude обновить Экран', 'Asked Claude to update Ekran')
+      ) : newer ? (
+        <>
+          {t(`Вышла версия 0.${st!.latest}`, `Version 0.${st!.latest} is out`)}{' '}
+          <button className="link" onClick={() => { setSt({ ...st, asked: true }); void actions.say(t(`Обнови Экран: на GitHub вышла версия 0.${st!.latest} (screen upgrade --github)`, `Update Ekran: version 0.${st!.latest} is out on GitHub (screen upgrade --github)`)); }}>
+            {t('Обновить', 'Update')}
+          </button>
+        </>
+      ) : st?.err ? (
+        <>{t('GitHub не ответил — попробуй позже', 'GitHub did not answer — try later')} <button className="link" onClick={check}>{t('Ещё раз', 'Again')}</button></>
+      ) : st?.latest ? (
+        t('Это последняя версия', 'This is the latest version')
+      ) : (
+        <button className="link" disabled={st?.busy} onClick={check}>
+          {st?.busy ? t('Проверяю…', 'Checking…') : t('Проверить обновления', 'Check for updates')}
+        </button>
+      )}
+    </span>
+  );
+}
+
 function About() {
   const t = useT();
   const version = useStore((s) => s.data.version ?? 0);
@@ -205,6 +247,7 @@ function About() {
       </span>
       {project ? <span>{t('Проект', 'Project')}: {project}</span> : null}
       <span>{watch ? t('Claude на связи', 'Claude is connected') : t('Claude сейчас не отвечает', 'Claude is not answering now')}</span>
+      <UpdateCheck version={version} kind={kind} />
     </footer>
   );
 }

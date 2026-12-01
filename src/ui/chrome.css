@@ -126,7 +126,10 @@
 .chip.hue.on { background: color-mix(in oklab, var(--c-accent) 18%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--c-accent) 60%, transparent); }
 
 /* столбик виджетов не доходит до кнопки внизу: не помещается — листается внутри. Пустое место столбика нажатий не ловит */
-.dock { position: absolute; left: 0; top: 58px; bottom: 72px; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; padding: 10px 26px 22px 14px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; pointer-events: none; -webkit-mask-image: linear-gradient(#000 calc(100% - 24px), transparent); mask-image: linear-gradient(#000 calc(100% - 24px), transparent); }
+.dock { position: absolute; left: 0; top: 58px; bottom: 72px; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; padding: 10px 26px 22px 14px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; pointer-events: none; }
+/* растворение внизу — только когда виджетам тесно; под маской стекло не размывает граф, поэтому там виджет плотный */
+.dock.is-over { -webkit-mask-image: linear-gradient(#000 calc(100% - 24px), transparent); mask-image: linear-gradient(#000 calc(100% - 24px), transparent); }
+.dock.is-over .shelf.glass { background: var(--glass-solid); }
 .dock::-webkit-scrollbar { display: none; }
 .dock > * { flex: none; pointer-events: auto; }
 /* виджеты, которые человек переставил: стоят свободно поверх графа, место — в долях экрана и не выходит за его края */
@@ -145,6 +148,8 @@
 
 /* Виджет: картинки закреплённого пузыря плавают прямо на экране с пузырями */
 .shelf { width: 236px; padding: 4px 10px 12px; border-radius: 20px; color: var(--c-ink); }
+/* виджет держит цифры и текст: стекло плотнее, чем у кнопок, чтобы пузыри под ним не спорили с ним */
+.shelf.glass { background: var(--glass-strong); }
 .shelf-head { display: flex; align-items: center; gap: 3px; width: 100%; height: 32px; margin-left: -5px; font-size: 13px; color: inherit; }
 .shelf-title { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 7px; color: inherit; text-align: left; }
 /* Булавка: цветная, пока виджет закреплён. Навёл — она «вынимается»: видно, что нажатие открепит. */

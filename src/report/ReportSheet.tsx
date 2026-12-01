@@ -86,6 +86,8 @@ function Pager({ id }: { id: string }) {
   const reports = useStore((s) => s.data.reports);
   const comments = useStore((s) => s.data.comments);
   const order = useMemo(() => (graph ? neighborsOf(graph, reports, comments, id) : []), [graph, reports, comments, id]);
+  // ход за Claude (ты ответил или написал) — точка того же цвета, что метка «ход за Claude» в отчёте, а не цвета статуса
+  const turn = useMemo(() => (graph ? claudeTurn(graph, reports, comments) : new Set<string>()), [graph, reports, comments]);
   const at = order.indexOf(id);
   if (!graph || at < 0 || order.length < 2) return null;
   // на виду не больше семи точек: открытая и по три соседа. Крайняя мельче, если за ней есть ещё.
@@ -108,7 +110,7 @@ function Pager({ id }: { id: string }) {
               key={bid}
               transition={{ type: 'spring', stiffness: 520, damping: 34 }}
               className={`pager-dot${i === at ? ' on' : ''}${more ? ' more' : ''}`}
-              style={{ ['--sc' as string]: b ? STATUS_META[b.status].color : 'var(--ink-4)' }}
+              style={{ ['--sc' as string]: b ? (turn.has(b.id) ? 'var(--work)' : STATUS_META[b.status].color) : 'var(--ink-4)' }}
               title={b?.title}
               aria-label={b?.title}
               aria-current={i === at}
@@ -218,9 +220,15 @@ function Sheet({ bubble }: { bubble: Bubble }) {
       style={{ ['--h' as string]: groupOf(graph, o)?.hue ?? 265 }}
       onClick={() => {
         if (!!o.archived !== !!bubble.archived) {
+          // переход на другую сторону (граф ↔ Изнанка) закрывает отчёт — путь «назад» запоминаем сами,
+          // иначе из пузыря на Изнанке не вернуться (пользователь, 01.12.2026: «нет никакой кнопки вернуться назад»)
+          const from = bubble.id;
           actions.close();
           actions.flipTo(o.archived ? 'back' : 'front');
-          window.setTimeout(() => actions.openBubble(o.id), 1000);
+          window.setTimeout(() => {
+            actions.openBubble(o.id);
+            set({ trail: [from] });
+          }, 1000);
         } else {
           actions.fly('bubble', o.id);
           actions.openBubble(o.id);
@@ -1074,6 +1082,11 @@ function Talk({
   // написал в готовом пузыре — вопрос «Принимаешь?» уступает место строке «Ты ответил», пока Claude не ответит
   const done = bubble.status === 'done' && !bubble.archived && !turn;
   const idea = bubble.status === 'idea' && !bubble.archived;
+  // Карточку хода можно свернуть крестиком в маленький значок (решение 287). Ключ — то, что в ней стоит:
+  // пришёл новый вопрос или пузырь стал «готово» — карточка снова раскрыта.
+  const moveKey = `${bubble.id}|${open.map((q) => q.id).join(',')}|${done ? 'd' : ''}${idea ? 'i' : ''}${turn ? 't' : ''}`;
+  const [tucked, setTucked] = useDraft(`tuck:${moveKey}`, false);
+  const tuckLabel = open.length > 1 ? t(`Вопросов: ${open.length}`, `${open.length} questions`) : open.length ? t('Вопрос к тебе', 'A question for you') : done ? t('Принять?', 'Accept?') : idea ? t('Берём?', 'Take it?') : t('Ты ответил', 'You answered');
 
   return (
     <aside className={`sheet-talk${inline ? ' inline' : ''}`}>
@@ -1154,7 +1167,18 @@ function Talk({
           ))}
       </div>
 
-      {(open.length > 0 || done || idea || turn) && (
+      {(open.length > 0 || done || idea || turn) && tucked && (
+        <button className={`move-tucked${open.length ? ' ask' : done ? ' ok' : ''}`} onClick={() => setTucked(false)} title={t('Показать снова', 'Show again')}>
+          <span className="move-tucked-dot">{open.length ? '?' : done ? <Icon name="check" size={11} stroke={3} /> : idea ? '•' : '✓'}</span>
+          {tuckLabel}
+          <Icon name="up" size={13} stroke={2} />
+        </button>
+      )}
+      {(open.length > 0 || done || idea || turn) && !tucked && (
+        <div className="move-wrap">
+        <button className="move-close" onClick={() => setTucked(true)} title={t('Свернуть в значок', 'Tuck away')} aria-label={t('Свернуть', 'Tuck away')}>
+          <Icon name="close" size={11} stroke={2.4} />
+        </button>
         <div className={`move-card scroll${open.length ? ' ask' : done ? ' ok' : ''}`}>
           {open.length > 1 && <span className="move-count">{t(`Вопросов: ${open.length} — листай вниз`, `${open.length} questions — scroll down`)}</span>}
           {turn && open.length === 0 && !idea && (
@@ -1237,6 +1261,7 @@ function Talk({
               </div>
             </div>
           )}
+        </div>
         </div>
       )}
       <Composer

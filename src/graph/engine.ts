@@ -67,6 +67,9 @@ interface N extends NodeIn {
   placed?: boolean;
   body?: HTMLElement | null;
   cap?: HTMLElement | null;
+  /** Что уже записано в пузырь: место (transform) и масштаб (--s). Не изменилось — не пишем: каждая запись — пересчёт стиля. */
+  tf?: string;
+  ss?: number;
 }
 interface C extends ClusterIn {
   x: number;
@@ -202,6 +205,11 @@ export class Engine {
   private gestureTimer = 0;
   private level: 0 | 1 | 2 = 1;
   private sQ = -1;
+  /** Слой пузырей и что в него уже записано (сдвиг и масштаб всего слоя). */
+  private layer: HTMLElement | null = null;
+  private layerTf = '';
+  /** На экране много пузырей сразу — стекло без размытия фона (data-crowd). */
+  private crowd = false;
   private ctx: CanvasRenderingContext2D;
   private dpr = 1;
   private started = false;
@@ -958,6 +966,8 @@ export class Engine {
       n.body = el?.querySelector<HTMLElement>('.bubble-body') ?? null;
       n.cap = el?.querySelector<HTMLElement>('.bubble-caption') ?? null;
       n.fo = undefined;
+      n.tf = undefined;
+      n.ss = undefined;
       n.shown = false;
       this.request();
     }
@@ -1677,10 +1687,7 @@ export class Engine {
     const root = this.o.root;
 
     const sQ = Math.round(s * 50) / 50;
-    if (sQ !== this.sQ) {
-      this.sQ = sQ;
-      root.style.setProperty('--s', String(sQ));
-    }
+    this.sQ = sQ;
     const level = levelOf(k);
     if (level !== this.level || !this.started) {
       this.level = level;
@@ -1690,6 +1697,22 @@ export class Engine {
 
     const cx = w / 2 - this.cam.x * k;
     const cy = h / 2 - this.cam.y * k;
+
+    // Пузыри стоят в общем слое, и слой сам едет за камерой: при сдвиге поля меняется одна запись, а не сотни
+    // (каждая запись в пузырь — пересчёт его стиля; на Изнанке с четырьмя сотнями пузырей поле двигалось рывками).
+    // Вдали (уровень 0) надписей и значков нет, пузырь — просто стеклянный шар, и его размер растёт ровно с масштабом:
+    // там пузыри застывают в размере уровня 0, а приближает и отдаляет их масштаб всего слоя. Вблизи — как раньше:
+    // размер (--s) пишется в сам пузырь, и только в видимый — скрытые за краем не пересчитываются.
+    const far = level === 0;
+    const sNode = far ? Math.round(sizeScale(LEVEL_0) * 50) / 50 : sQ;
+    const z = far ? s / sNode : 1;
+    const layer = (this.layer ??= root.querySelector<HTMLElement>('.graph-nodes'));
+    const ltf = `translate3d(${cx.toFixed(2)}px,${cy.toFixed(2)}px,0)${z !== 1 ? ` scale(${z.toFixed(4)})` : ''}`;
+    if (layer && ltf !== this.layerTf) {
+      layer.style.transform = ltf;
+      this.layerTf = ltf;
+    }
+    let seen = 0;
 
     for (const n of this.nodes) {
       const el = n.el;
@@ -1715,14 +1738,24 @@ export class Engine {
       }
       const x = n.x * k + cx;
       const y = n.y * k + cy;
-      const rr = n.r * sQ + 60;
+      const rr = n.r * s + 60;
       const on = n.a > 0.004 && x > -rr && x < w + rr && y > -rr - 60 && y < h + rr + 90;
       if (on !== n.shown) {
         n.shown = on;
         el.style.visibility = on ? 'visible' : 'hidden';
       }
       if (!on) continue;
-      el.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-50%) scale(${vis(n).toFixed(3)})`;
+      seen++;
+      if (n.ss !== sNode) {
+        el.style.setProperty('--s', String(sNode));
+        n.ss = sNode;
+      }
+      // место в слое: слой уже сдвинут на (cx, cy) и, вдали, умножен на z
+      const tf = `translate3d(${((n.x * k) / z).toFixed(1)}px,${((n.y * k) / z).toFixed(1)}px,0) translate(-50%,-50%) scale(${vis(n).toFixed(3)})`;
+      if (tf !== n.tf) {
+        el.style.transform = tf;
+        n.tf = tf;
+      }
       if (n.fade || n.fo) {
         // проступает прозрачностью: тело пузыря и подпись под ним (сам пузырь держит прозрачность «приглушён» и «под курсором»)
         const settled = n.a >= 0.999 && n.at === 1;
@@ -1734,6 +1767,15 @@ export class Engine {
         }
         if (settled) n.fade = false;
       }
+    }
+    // Много пузырей на экране сразу — стекло перестаёт размывать фон под собой (data-crowd в graph.css): размытие
+    // считается заново на каждом кадре за каждый пузырь, и на отдалённой Изнанке кадр шёл по 50–90 мс. Пузыри тогда
+    // мелкие, и разницы не видно; вблизи их меньше — стекло снова живое. Запас между порогами — чтобы не мигало.
+    const crowd = seen > 56 || (this.crowd && seen > 40);
+    if (crowd !== this.crowd) {
+      this.crowd = crowd;
+      if (crowd) root.dataset.crowd = '1';
+      else delete root.dataset.crowd;
     }
 
     // подписи кластеров: вдали — в центре кластера, вблизи — над ним
@@ -1778,7 +1820,8 @@ export class Engine {
       }
     }
 
-    this.draw(k, sQ, cx, cy, 1 - f);
+    // вдали пузыри растут ровно с масштабом (без ступенек --s) — линии на холсте упираются в их настоящий край
+    this.draw(k, far ? s : sQ, cx, cy, 1 - f);
   }
 
   /** Шейки, их остатки и капли. Только кривые и одна заливка на шейку — ничего тяжёлого на кадр. */

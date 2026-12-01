@@ -169,3 +169,5 @@ button.sr:hover { background: var(--fill); }
 .qmenu .bact-row button.bact-main:hover { background: color-mix(in oklab, var(--ok) 12%, transparent); filter: none; }
 .qmenu .bact-note { justify-content: start; place-items: center start; height: 36px; padding: 0 12px; font-size: 13px; background: transparent; }
 .qmenu .bact-why { margin: 2px 0 4px; }
+.set-upd { display: inline-flex; gap: 6px; align-items: baseline; }
+.set-upd button.link { font: inherit; }

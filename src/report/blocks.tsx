@@ -412,7 +412,7 @@ function Timeline({ b }: { b: Extract<Block, { type: 'timeline' }> }) {
           <span className="b-tl-time">{it.at ? (/^\d\d:\d\d$/.test(it.at) ? it.at : fmtTime(it.at)) : ''}</span>
           <span className="b-tl-dot" />
           <div className="b-tl-body">
-            <b>{it.title}</b>
+            <b className="selectable">{it.title}</b>
             {it.text && (
               <p className="selectable">
                 <Inline text={it.text} />

@@ -61,7 +61,8 @@
 .block { position: relative; margin-top: 30px; }
 .block > h3, .sheet-links h3, .sheet-comments h3 { margin: 0 0 12px; font-size: 13px; font-weight: 650; letter-spacing: 0.01em; color: var(--ink-3); display: flex; align-items: center; gap: 7px; }
 .sheet-comments h3 em { font-style: normal; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--fill-2); display: inline-grid; place-items: center; font-size: 11.500px; }
-.block-comment { position: absolute; right: -4px; top: -6px; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border-radius: 14px; color: var(--ink-2); opacity: 0; transition: opacity 0.2s, background 0.2s, color 0.2s, transform 0.3s var(--spring); }
+/* значок «написать про эту часть» стоит на поле справа от текста, а не поверх него (пользователь, 01.12.2026: «значок на текст залезает») */
+.block-comment { position: absolute; right: -30px; top: -3px; display: inline-flex; align-items: center; gap: 4px; height: 26px; min-width: 26px; justify-content: center; padding: 0 5px; border-radius: 14px; color: var(--ink-2); opacity: 0; transition: opacity 0.2s, background 0.2s, color 0.2s, transform 0.3s var(--spring); }
 .block:hover .block-comment, .block-comment.has, .block-comment:focus-visible { opacity: 1; }
 .block-comment:hover { background: var(--fill-2); color: var(--ink); transform: scale(1.06); }
 .block-comment.has { color: var(--accent-ink); }
@@ -669,7 +670,24 @@ figcaption { margin-top: 9px; font-size: 13px; color: var(--ink-3); text-align: 
 .talk-svc { align-self: flex-start; margin: 2px 0 0 14px; font-size: 12.5px; color: var(--ink-3); }
 /* твой ход — над единственным полем ввода */
 /* Вопросов бывает много: карточка сжимается до свободного места и листается сама, лента заходов и поле ввода остаются на виду. */
-.move-card { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 4px 12px 0; padding: 11px 12px; border-radius: 18px; background: var(--glass-strong); box-shadow: inset 0 0 0 0.5px var(--hairline); display: flex; flex-direction: column; gap: 10px; }
+/* Карточку хода можно свернуть (решение 287): крестик в углу проступает при наведении, как у вложений в чате Claude;
+   свёрнутая карточка — маленький значок её цвета у правого края, нажал — раскрылась. */
+.move-wrap { position: relative; flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; margin: 4px 12px 0; }
+.move-close { position: absolute; top: -7px; right: -7px; z-index: 3; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); background: var(--glass-strong); box-shadow: 0 0 0 0.5px var(--hairline), 0 2px 8px -2px rgba(30, 34, 70, 0.28); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); opacity: 0; transform: scale(0.7); transition: opacity 0.16s, transform 0.22s var(--spring), color 0.15s; }
+.move-wrap:hover .move-close, .move-close:focus-visible { opacity: 1; transform: none; }
+.move-close:hover { color: var(--ink); }
+@media (hover: none) { .move-close { opacity: 0.75; transform: none; } }
+.move-tucked { align-self: flex-end; margin: 4px 12px 0; height: 28px; padding: 0 9px 0 4px; border-radius: 14px; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 650; color: var(--ink-2); background: var(--glass-strong); box-shadow: inset 0 0 0 0.5px var(--hairline), 0 4px 12px -8px rgba(30, 34, 70, 0.4); animation: move-tuck-in 0.28s var(--spring); transition: background 0.2s, color 0.2s, transform 0.22s var(--spring); }
+.move-tucked:hover { color: var(--ink); transform: scale(1.04); }
+.move-tucked svg:last-child { color: var(--ink-3); }
+.move-tucked-dot { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 800; color: var(--on-color); background: var(--ink-3); }
+.move-tucked.ask { background: color-mix(in oklab, var(--warn) 13%, var(--glass-strong)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--warn) 38%, transparent); }
+.move-tucked.ask .move-tucked-dot { background: var(--warn); }
+.move-tucked.ok { background: color-mix(in oklab, var(--ok) 10%, var(--glass-strong)); box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--ok) 34%, transparent); }
+.move-tucked.ok .move-tucked-dot { background: var(--ok); }
+@keyframes move-tuck-in { from { opacity: 0; transform: scale(0.6) translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .move-tucked { animation: none; } .move-close { transition: none; } }
+.move-card { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 11px 12px; border-radius: 18px; background: var(--glass-strong); box-shadow: inset 0 0 0 0.5px var(--hairline); display: flex; flex-direction: column; gap: 10px; }
 .move-card.ask { background: color-mix(in oklab, var(--warn) 13%, var(--glass-strong)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--warn) 38%, transparent); }
 .move-card.ok { background: color-mix(in oklab, var(--ok) 10%, var(--glass-strong)); box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--ok) 34%, transparent); }
 .move-q { display: flex; flex-direction: column; gap: 5px; }
@@ -716,7 +734,7 @@ figcaption { margin-top: 9px; font-size: 13px; color: var(--ink-3); text-align: 
 .talk-file:hover { color: var(--ink); background: var(--fill-2); }
 .talk-file.is-image { height: auto; padding: 0; background: none; }
 .talk-file.is-image img { display: block; max-width: 160px; max-height: 110px; border-radius: 10px; object-fit: cover; box-shadow: 0 0 0 0.5px var(--hairline); }
-.sheet-talk.inline .move-card { margin: 4px 12px 0; }
+.sheet-talk.inline .move-wrap { margin: 4px 12px 0; }
 @media (max-width: 700px) {
   .zone { grid-template-columns: 1fr; gap: 6px; }
   .zone-label { flex-direction: row; align-items: center; }
@@ -742,6 +760,7 @@ figcaption { margin-top: 9px; font-size: 13px; color: var(--ink-3); text-align: 
 
 .sheet-talk:not(.inline) .talk-feed { min-height: 112px; }
 .sheet-talk.inline .move-card { overflow: visible; }
+.sheet-talk.inline .move-wrap { flex: none; }
 .move-count { position: sticky; top: -11px; z-index: 1; margin: -11px -12px 0; padding: 8px 12px 6px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: color-mix(in oklab, var(--warn) 62%, var(--ink)); background: color-mix(in oklab, var(--warn) 13%, var(--bg-1)); border-radius: 18px 18px 0 0; }
 .move-q + .move-q { padding-top: 10px; border-top: 0.5px solid var(--hairline); }
 
@@ -987,3 +1006,4 @@ button.sn-side.is-next:hover .sn-arrow { transform: translateX(2px); }
 .move-options.is-accept { flex-wrap: nowrap; }
 .move-options.is-accept > * { white-space: nowrap; }
 .b-tune-acts .btn.primary { background: var(--c-accent); box-shadow: 0 10px 20px -10px var(--c-glow); }
+@media (max-width: 700px) { .block-comment { right: -16px; } }

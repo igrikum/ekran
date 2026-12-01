@@ -218,6 +218,9 @@ export function useT() {
    вкладка помнит первую и, увидев другую, перезагружается сама. Если человек что-то пишет — ждём, пока отправит: текст не теряем. */
 let bootSeen: string | null = null;
 let bootTold = false;
+// когда человек последний раз что-то вводил (клавиши, диктовка): перезагрузка ждёт, пока он помолчит
+let lastInput = 0;
+if (typeof document !== 'undefined') for (const ev of ['input', 'keydown', 'compositionupdate']) document.addEventListener(ev, () => (lastInput = Date.now()), true);
 function staleProgram(json: unknown): boolean {
   const boot = (json as { boot?: unknown } | null)?.boot;
   if (typeof boot !== 'string' || !boot) return false;
@@ -229,10 +232,14 @@ function staleProgram(json: unknown): boolean {
   // недописанное в полях разговора, строки внизу, ответов и пожелания хранится черновиком (решение 242) и переживёт
   // перезагрузку — ждём только поле без черновика (например, название группы)
   const typing = Array.from(document.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>('textarea, input[type="text"], input:not([type])')).some((el) => el.value.trim() && !el.closest('.composer, .askbar, .wish, .rsheet, .needs, .sendback'));
-  if (typing) {
+  // Микрофон пишет, поле в фокусе (диктовка Mac вставляет текст прямо в него) или ввод был меньше 20 секунд назад —
+  // перезагрузка ждёт: иначе она обрывает диктовку посреди мысли (пользователь, 01.12.2026: «всё, что говорил, улетело»).
+  const active = document.activeElement as HTMLElement | null;
+  const busy = !!document.querySelector('.mic.is-rec, .mic.is-wait, .mic.is-busy') || !!active?.matches?.('textarea, input[type="text"], input:not([type]), [contenteditable="true"]') || Date.now() - lastInput < 20000;
+  if (typing || busy) {
     if (!bootTold) {
       bootTold = true;
-      const text = state.settings.lang === 'ru' ? 'Программа обновилась: страница перезагрузится сама, когда отправишь написанное' : 'The Screen was updated: the page reloads by itself once you send what you typed';
+      const text = state.settings.lang === 'ru' ? 'Программа обновилась: страница перезагрузится сама, когда закончишь писать или говорить' : 'The Screen was updated: the page reloads by itself once you finish typing or speaking';
       set((s) => ({ toast: { text, undo: false, n: (s.toast?.n ?? 0) + 1 } }));
     }
     return false;
@@ -320,6 +327,7 @@ export async function load(quiet = false): Promise<void> {
       whatsNewAuto: raw.whatsNewAuto === true,
       quietChat: raw.quietChat !== false,
       summaryAuto: raw.summaryAuto === true,
+      updateCheck: raw.updateCheck !== false,
     };
     const d = params.get('detail');
     if (d === 'brief' || d === 'normal' || d === 'full') settings.detail = d;

@@ -17,6 +17,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { buildPage } from './build.mjs';
+import { packZip, unpackZip } from './zip.mjs';
 import { SCHEMA, stampSchema, acquire, nextMessageNumber, backupRoot, backupsSize, dataVersion, guardVersion, listBackups, lockInfo, restoreBackup, snapshot } from './safety.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -449,7 +450,8 @@ function primeText() {
   if (sleeping.length) out.push('', Ts(`ОТЛОЖЕНЫ ДО СРОКА (${sleeping.length}) — их нет на графе и в очереди, не бери раньше срока:`, `LATER, UNTIL A SET TIME (${sleeping.length}) — they are not on the graph and not in the queue; do not take them before the time:`), ...sleeping.map((b) => `  ${b.id.padEnd(16)} ${b.title} — ${when(b.remind.at)}`));
   sect(Ts('ЖДУТ ДРУГОЙ ПУЗЫРЬ', 'WAITING FOR ANOTHER BUBBLE'), o.held, ({ b, by }) => line(b, Ts(` ← сначала ${by.map((x) => x.id).join(', ')}`, ` ← first ${by.map((x) => x.id).join(', ')}`)));
   sect(Ts('ГОТОВО, ПОЛЬЗОВАТЕЛЬ ЕЩЁ НЕ ПРИНЯЛ', 'DONE, NOT ACCEPTED BY THE USER YET'), o.done, (b) => line(b));
-  sect(Ts('В КОПИЛКЕ — идеи, делать не решили; не трогай, пока пользователь не скажет «берём»', 'IN THE STASH — ideas, not decided to do; do not touch them until the user says "take it"'), o.ideas, (b) => line(b, ` (${b.category})`));
+  // Копилка — числом, а не списком: она растёт, а нужна Claude редко (замер лимитов 01.12.2026). Список — по команде.
+  if (o.ideas.length) out.push('', Ts(`В КОПИЛКЕ ${o.ideas.length} идей — делать не решили; не трогай, пока пользователь не скажет «берём». Список: screen list --status idea; найти похожее: screen query "слова"`, `IN THE STASH: ${o.ideas.length} ideas — not decided to do; do not touch them until the user says "take it". The list: screen list --status idea; find a similar one: screen query "words"`));
   out.push('', Ts(`На Изнанке: ${o.back.length + o.arch.bubbles.length}${o.arch.bubbles.length ? ` (из них сжато в archive.json: ${o.arch.bubbles.length})` : ''}. Подробно о любом пузыре: screen show <id>.`, `On the Underside: ${o.back.length + o.arch.bubbles.length}${o.arch.bubbles.length ? ` (of them packed into archive.json: ${o.arch.bubbles.length})` : ''}. Details of any bubble: screen show <id>.`));
   if (o.g.focus?.id) out.push(Ts(`Фокус дня: ${o.g.focus.id}.`, `Focus of the day: ${o.g.focus.id}.`));
   if (hasTopics(o.g)) {
@@ -498,6 +500,7 @@ function primeText() {
   if (wakeOn() && !watchAlive()) out.push('', Ts(`СТОРОЖ НЕ ЗАПУЩЕН. ${watchHow()}. Он ждёт, пока пользователь что-то сделает на экране, и будит тебя.`, `THE WATCHER IS NOT RUNNING. ${watchHow()}. It waits until the user does something on the screen, and wakes you.`));
   out.push(
     '',
+    Ts('ЭКОНОМЬ ЛИМИТЫ: в начале задачи — одна команда screen begin <id> […--msg m-xxx], в конце — screen finish <id> <отчёт>; команды Экрана — в одном вызове с работой, а не отдельным шагом.', 'SAVE LIMITS: start a task with one command screen begin <id> […--msg m-xxx], finish with screen finish <id> <report>; Ekran commands go in one call with the work, not as a separate step.'),
     Ts('ПОРЯДОК НА КАЖДОЕ СООБЩЕНИЕ: 1) screen message — сохранить текст дословно; screen add / screen fragment — разобрать на пузыри (продолжение старой задачи → фрагмент к старому пузырю; в Копилку ничего не уходит само: и его мысль, и твоё предложение — сначала пузырём на граф; --status idea только когда он сам сказал «запиши как идею» или нажал «В Копилку»);', `ORDER FOR EVERY MESSAGE: 1) screen message — save the text word for word; screen add / screen fragment — sort it into bubbles (a continuation of an old task → a fragment to the old bubble; nothing goes to the Stash by itself: both the user's thought and your suggestion go on the graph as a bubble first; --status idea only when the user said "save it as an idea" or pressed "To the stash");`),
     Ts('2) работать, меняя статусы: screen status <id> working|done|waiting|blocked; 3) screen report <id> <файл> — отчёт по docs/report-rules.md (отчёт уже был — старое не переписывай, дописывай новое на место: файл без blocks, add с under или after); 4) screen check;', '2) work by changing statuses: screen status <id> working|done|waiting|blocked; 3) screen report <id> <file> — the report by docs/en/report-rules.md (if a report already exists, do not rewrite the old, add the new where it belongs: a file without blocks, add with under or after); 4) screen check;'),
     Ts('Не уверен, к какому пузырю относится кусок или связь, — ставь --guess "почему": на экране будет знак вопроса. О старой задаче спрашивай граф: screen query "слова".', 'Not sure which bubble a piece or a link belongs to — add --guess "why": the screen will show a question mark. To find an old task, ask the graph: screen query "words".'),
@@ -856,9 +859,22 @@ const watchHow = () => Ts(`Запусти сторожа в фоне — инс�
  * Сам экран (страница в браузере) сейчас запущен? Пользователь не должен просить «запусти экран»:
  * если страницы нет, чат поднимает её сам на первом же сообщении.
  */
+// Куда выбросить ответ сервера: на Windows пути /dev/null нет, и curl падает с кодом 23 — экран казался закрытым (письмо друга, 01.12.2026).
+const NULL_OUT = process.platform === 'win32' ? 'NUL' : '/dev/null';
+// Шаг плана не обрезается (пользователь, 01.12.2026: «почему ты не дописываешь предложение»): длинный шаг делится
+// на заголовок — до первой точки, двоеточия или тире — и пояснение под ним.
+const planStep = (raw) => {
+  const t = String(raw).trim();
+  if (t.length <= 120) return { title: t, state: 'next' };
+  const m = /^(.{12,120}?)(?:\.\s+|:\s+|\s+—\s+)(.+)$/s.exec(t);
+  return m ? { title: m[1], text: m[2].replace(/^./, (c) => c.toUpperCase()), state: 'next' } : { title: t, state: 'next' };
+};
+// Открытая страница Экрана: оттуда копии обновляются сами и узнают о новой версии (решение 288).
+const GITHUB_PAGE = 'https://github.com/igrikum/ekran';
+const GITHUB_ZIP = 'https://codeload.github.com/igrikum/ekran/zip/refs/heads/main';
 function screenUp() {
   try {
-    return spawnSync('curl', ['-s', '-o', '/dev/null', '-m', '1', `${URL_BASE.replace('localhost', '127.0.0.1')}/api/data`], { timeout: 2500 }).status === 0;
+    return spawnSync('curl', ['-s', '-o', NULL_OUT, '-m', '1', `${URL_BASE.replace('localhost', '127.0.0.1')}/api/data`], { timeout: 2500 }).status === 0;
   } catch {
     return true; // проверить нечем — не дёргаем чат понапрасну
   }
@@ -1588,6 +1604,9 @@ function hideSecrets(text) {
  * Сохранить сообщение пользователя из хука. Никогда не бросает ошибку: хук не должен мешать работе.
  * Возвращает строку для Claude или ''.
  */
+// Не всё, что приходит в хук «сообщение», сказал человек: уведомления о фоновых задачах, отчёты помощников, отказ конца хода.
+const NOTICE_RE = /^\s*(Another Claude session sent a message|\[SYSTEM NOTIFICATION|<task-notification>|<agent-message|<side-sessions-event|<ci-monitor-event|<cross-session-message|Background \(from the session that started this one\)|Start this project's dev server from \.claude\/launch\.json|Stop hook feedback:)/;
+const isNotice = (prompt) => typeof prompt === 'string' && NOTICE_RE.test(prompt.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ''));
 function autosave(input) {
   try {
     if (process.env.SCREEN_AUTOSAVE === '0' || typeof input?.prompt !== 'string') return '';
@@ -1595,7 +1614,7 @@ function autosave(input) {
     // приходят тем же путём. Во «Входящих» им не место.
     // приложение может поставить перед событием свои напоминания <system-reminder> — смотрим на то, что после них
     const head = input.prompt.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '');
-    if (/^\s*(Another Claude session sent a message|\[SYSTEM NOTIFICATION|<task-notification>|<agent-message|<side-sessions-event|<ci-monitor-event|<cross-session-message|Background \(from the session that started this one\)|Start this project's dev server from \.claude\/launch\.json|Stop hook feedback:)/.test(head)) return '';
+    if (isNotice(input.prompt)) return '';
     if (!fs.existsSync(F.graph)) return '';
     const cp = cleanPrompt(input.prompt);
     const { block, picked } = cp;
@@ -1696,7 +1715,7 @@ async function selfcheckRun() {
       });
     });
   const port = String(process.env.SCREEN_PORT || 5199);
-  const up = (await sh(`curl -s -o /dev/null -m 3 http://127.0.0.1:${port}/api/data`)).ok;
+  const up = (await sh(`curl -s -o ${NULL_OUT} -m 3 http://127.0.0.1:${port}/api/data`)).ok;
   const steps = process.env.SCREEN_SELFCHECK
     ? process.env.SCREEN_SELFCHECK.split(';;').map((cmd, i) => ({ name: `проверка ${i + 1}`, cmd }))
     : [
@@ -2075,7 +2094,7 @@ const commands = {
     const qid = `q-plan-${Date.now().toString(36).slice(-4)}`;
     const tldr = typeof opt.tldr === 'string' ? opt.tldr : T(`план из ${steps.length} шагов — начну, когда одобришь.`, `a plan of ${steps.length} steps — I will start once you approve.`);
     const blocks = [
-      { type: 'timeline', title: T('План', 'Plan'), items: steps.map((t) => ({ title: String(t).slice(0, 160), state: 'next' })) },
+      { type: 'timeline', title: T('План', 'Plan'), items: steps.map(planStep) },
       { type: 'needs', items: [{ id: qid, question: T('Одобрить план?', 'Approve the plan?'), options: T(['Одобрить', 'Поправить'], ['Approve', 'Change it']) }] },
     ];
     const body = prev ? { tldr, add: blocks.map((x) => ({ first: true, ...x })).reverse() } : { form: 'process', tldr, blocks };
@@ -2244,7 +2263,7 @@ const commands = {
   now [clear]                  что Claude делает прямо сейчас (строка под пузырём в работе); clear — убрать
   chat <пузырь> [--title …] | off | list   отдельный чат ведёт пузырь: значок и своя строка на экране (первой командой в отдельном чате)
   helper list | clear          помощники Claude, которые сейчас работают (значок на пузыре); clear — если значок завис
-  upgrade [архив.zip] [--force]   копия у друга: обновиться из нового архива. Сам ставит только архив из папки экрана; найденные в «Загрузках» и на столе показывает списком. Старую или ту же версию — только с --force
+  upgrade [архив.zip | --github] [--force]   копия у друга: обновиться из нового архива или сразу с GitHub (--github). Сам ставит только архив из папки экрана; найденные в «Загрузках» и на столе показывает списком. Старую или ту же версию — только с --force
   update [vN] [--back|--live]  подключённый экран: взять последнюю версию с полки (или названную, прошлую, рабочую папку)
   update --all                 то же для всех подключённых проектов разом
   serve                        запустить экран подключённого проекта из терминала (как кнопка в панели)
@@ -2277,6 +2296,12 @@ const commands = {
         }
       }
       saved = autosave(input);
+      // Уведомление о фоновой задаче — не слово человека: подсказку не печатаем. Таких событий две трети,
+      // и каждая подсказка ложилась в память разговора (замер лимитов 01.12.2026). Что сделал человек, скажет сам сторож.
+      if (isNotice(input.prompt)) {
+        saveWatch({ turn: new Date().toISOString() });
+        return;
+      }
     }
     // ход начался: пока он идёт, экран честно пишет «Claude уже берётся», даже если сторож между событиями не запущен
     if (opt.hook) saveWatch({ turn: new Date().toISOString() });
@@ -2789,6 +2814,10 @@ const commands = {
         maybeSelfcheck();
         return;
       }
+      // Чат и так работает (ход идёт): не будим его посреди работы — каждый такой выход стоил лишнего шага и перезапуска
+      // сторожа (замер лимитов 01.12.2026). Свежее чат увидит в подсказке и в проверке конца хода; после хода сторож разбудит,
+      // если что-то осталось. Отметка хода старше 20 минут — считаем, что ход оборвался.
+      if (w.turn && Date.now() - +new Date(w.turn) < 20 * 60e3 && !fresh.some((i) => i.kind === 'alarm')) return;
       // человек может ответить на несколько вопросов подряд: ждём, пока он остановится
       if (fresh.length !== count) (count = fresh.length), (stableAt = Date.now());
       if (Date.now() - stableAt < quiet) return;
@@ -3000,7 +3029,8 @@ const commands = {
     const leaks = [];
     for (const f of kept) {
       if (!isText(f)) continue;
-      const t = fs.readFileSync(path.join(dir, f), 'utf8').toLowerCase();
+      // адрес открытой страницы Экрана публичный и нужен программе (обновление с GitHub) — его не считаем личным
+      const t = (conf.public ?? []).reduce((acc, p) => acc.split(String(p).toLowerCase()).join(''), fs.readFileSync(path.join(dir, f), 'utf8').toLowerCase());
       for (const w of words) if (t.includes(w.toLowerCase())) leaks.push(`${f}: «${w}»`);
       // ключи доступа (решение 272): ни ключ OpenRouter, ни любой другой не уходят из рук владельца
       // (в самопроверках — нарочно выдуманные ключи: проверяем, что Экран их прячет; настоящий ключ ищем ниже и там)
@@ -3022,10 +3052,10 @@ const commands = {
     const out = path.resolve(typeof opt.out === 'string' ? opt.out.replace(/^~(?=\/)/, os.homedir()) : path.join(os.homedir(), 'Desktop', `Ekran-Claude${verLabel ? `-${verLabel}` : ''}${xen ? '-en' : ''}.zip`));
     fs.rmSync(out, { force: true });
     try {
-      execFileSync('zip', ['-r', '-X', '-q', out, name], { cwd: tmp });
+      packZip(out, name, tmp);
     } catch (e) {
       fs.rmSync(tmp, { recursive: true, force: true });
-      fail(`не удалось упаковать (нужна программа zip): ${e.message}`);
+      fail(`не удалось упаковать архив: ${e.message}`);
     }
     fs.rmSync(tmp, { recursive: true, force: true });
     console.log(`архив собран: ${out}${verLabel ? ` (версия ${verLabel})` : ''}\nфайлов ${kept.length + 1}, ${(fs.statSync(out).size / 1024).toFixed(0)} КБ. Данных экрана, истории правок и личных заметок внутри нет (проверено по ${words.length} словам).`);
@@ -3560,6 +3590,22 @@ const commands = {
     const inDir = (d) => (fs.existsSync(d) ? fs.readdirSync(d).filter(looks).map((f) => path.join(d, f)) : []);
     const day = (f) => new Date(fs.statSync(f).mtimeMs).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
     let zip = pos[0] ? path.resolve(pos[0].replace(/^~(?=\/)/, os.homedir())) : null;
+    // «Обновись» с открытой страницы (решение 288): свежая версия берётся с GitHub, архив пересылать не нужно.
+    let fromGithub = false;
+    if (!zip && opt.github) {
+      const src = process.env.SCREEN_UPDATE_ZIP || GITHUB_ZIP;
+      zip = path.join(os.tmpdir(), `ekran-github-${Date.now()}.zip`);
+      try {
+        if (/^https?:/.test(src)) {
+          const r = spawnSync('curl', ['-sSfL', '-m', '120', '-o', zip, src], { timeout: 130000 });
+          if (r.status !== 0) throw new Error(String(r.stderr || `код ${r.status}`).trim());
+        } else fs.copyFileSync(path.resolve(src), zip);
+      } catch (e) {
+        fs.rmSync(zip, { force: true });
+        fail(`не удалось скачать новую версию с GitHub (${GITHUB_PAGE}): ${e.message}. Нет интернета или страница недоступна — попробуй позже или поставь из архива: screen upgrade "<путь к архиву>"`);
+      }
+      fromGithub = true;
+    }
     if (!zip) {
       zip = fresh(inDir(ROOT))[0] ?? null;
       if (!zip) {
@@ -3571,18 +3617,18 @@ const commands = {
               .map((f) => `  ${f}  (от ${day(f)})`)
               .join('\n')}\nПоставить названный: screen upgrade "<путь к архиву>"`,
           );
-        fail('не нашёл архив Ekran-Claude…zip — положи его в папку экрана или назови путь: screen upgrade "<путь к архиву>"');
+        fail('не нашёл архив Ekran-Claude…zip. Свежая версия есть на GitHub: screen upgrade --github. Или положи архив в папку экрана, или назови путь: screen upgrade "<путь к архиву>"');
       }
     }
     if (!fs.existsSync(zip)) fail(`архива нет: ${zip}`);
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ekran-upgrade-'));
     try {
       try {
-        execFileSync('unzip', ['-q', '-o', zip, '-d', tmp], { stdio: 'ignore' });
+        unpackZip(zip, tmp);
       } catch {
         fail(`архив ${path.basename(zip)} не открывается: он повреждён или скачался не целиком. Программа и данные не тронуты. Скачай архив заново`);
       }
-      const src = path.join(tmp, 'ekran-claude');
+      const src = [path.join(tmp, 'ekran-claude'), ...fs.readdirSync(tmp).map((d) => path.join(tmp, d))].find((d) => fs.existsSync(path.join(d, 'screen', 'tools', 'screen.mjs'))) ?? path.join(tmp, 'ekran-claude');
       if (!fs.existsSync(path.join(src, 'screen', 'tools', 'screen.mjs'))) fail(`в архиве ${path.basename(zip)} нет программы Экрана`);
       const numOf = (dir) => {
         try {
@@ -3595,15 +3641,16 @@ const commands = {
       const was = numOf(ROOT);
       const next = numOf(src);
       const show = (n) => (n == null ? 'без номера' : `0.${n}`);
-      if (was != null && next != null && next < was && !opt.force) fail(`архив ${path.basename(zip)} старее программы: в нём версия ${show(next)}, а стоит ${show(was)}. Не ставлю. Нужно именно вернуться назад — скажи это человеку и повтори с --force`);
-      if (was != null && next != null && next === was && !opt.force) fail(`в архиве ${path.basename(zip)} та же версия ${show(was)}, что уже стоит. Ставить нечего. Переставить заново: --force`);
+      if (was != null && next != null && next < was && !opt.force) fail(`${fromGithub ? 'версия на GitHub' : `архив ${path.basename(zip)}`} старее программы: в нём версия ${show(next)}, а стоит ${show(was)}. Не ставлю. Нужно именно вернуться назад — скажи это человеку и повтори с --force`);
+      if (was != null && next != null && next === was && !opt.force) fail(`${fromGithub ? 'на GitHub' : `в архиве ${path.basename(zip)}`} та же версия ${show(was)}, что уже стоит. Ставить нечего. Переставить заново: --force`);
       // данные обновление не трогает, но копию перед ним делаем: вернуть можно будет всё
       try {
         if (fs.existsSync(F.graph)) snapshot(DATA, { force: true, reason: `перед обновлением программы до ${show(next)}` });
       } catch {
         /* копия не снялась — обновление программы данные не меняет, идём дальше */
       }
-      const keep = (rel) => rel.startsWith('screen/data') || rel.startsWith('node_modules') || rel === '.claude/settings.local.json';
+      const keep = (rel) => rel.startsWith('screen/data') || rel.startsWith('node_modules') || rel === '.claude/settings.local.json' || (rel === 'screen/tools/defaults.json' && fs.existsSync(path.join(ROOT, rel)));
+      const myLang = screenLang();
       const oldPkg = fs.existsSync(path.join(ROOT, 'package.json')) ? fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8') : '';
       // правки человека в правилах и настройках не пропадают: прежние файлы ложатся рядом, в папку «до обновления»
       const mine = new Set(['CLAUDE.md', '.claude/settings.json', '.claude/launch.json', 'README.md']);
@@ -3632,15 +3679,22 @@ const commands = {
         }
       };
       walk(src);
+      // Страница на GitHub собрана по-английски: правила для Claude там английские, русские лежат в docs/ru.
+      // У русского экрана правила остаются русскими.
+      const ruRules = path.join(src, 'docs', 'ru', 'CLAUDE.md');
+      if (myLang === 'ru' && fs.existsSync(ruRules) && !/[а-яё]{4}/i.test(fs.readFileSync(path.join(src, 'CLAUDE.md'), 'utf8').slice(0, 400))) fs.copyFileSync(ruRules, path.join(ROOT, 'CLAUDE.md'));
+      // и новые экраны в этой копии тоже заводятся по-русски
+      if (myLang === 'ru' && /"en"/.test(fs.existsSync(path.join(ROOT, 'screen', 'tools', 'defaults.json')) ? fs.readFileSync(path.join(ROOT, 'screen', 'tools', 'defaults.json'), 'utf8') : '')) fs.writeFileSync(path.join(ROOT, 'screen', 'tools', 'defaults.json'), JSON.stringify({ lang: 'ru' }, null, 2) + '\n');
       const pkgChanged = oldPkg !== fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8');
       if (pkgChanged || !fs.existsSync(path.join(ROOT, 'node_modules'))) execFileSync('npm', ['install', '--no-audit', '--no-fund'], { cwd: ROOT, stdio: 'ignore' });
       console.log(
-        `обновлено с ${show(was)} до ${show(next)} из архива ${path.basename(zip)} (от ${day(zip)}): заменено файлов ${n}${pkgChanged ? ', пакеты доставлены' : ''}. Твои задачи и отчёты на месте, копия данных сделана.` +
+        `обновлено с ${show(was)} до ${show(next)} ${fromGithub ? `с GitHub (${GITHUB_PAGE})` : `из архива ${path.basename(zip)} (от ${day(zip)})`}: заменено файлов ${n}${pkgChanged ? ', пакеты доставлены' : ''}. Твои задачи и отчёты на месте, копия данных сделана.` +
           (saved.length ? `\nПрежние ${saved.join(', ')} отличались от новых — они сохранены в ${path.relative(ROOT, aside)}: если человек что-то дописывал туда сам, перенеси его правки в новые файлы.` : '') +
           `\nДальше: перезапусти экран (останови и запусти снова) и обнови страницу.`,
       );
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
+      if (fromGithub) fs.rmSync(zip, { force: true });
     }
   },
 
@@ -4300,6 +4354,28 @@ const commands = {
     console.log(id);
   },
 
+  /** Начать задачу одной командой (замер лимитов 01.12.2026: каждый отдельный шаг перечитывает весь разговор):
+      пузырь (если его ещё нет) + слова пользователя к нему + «в работе» + фокус. */
+  begin({ pos, opt }) {
+    const id = need(pos[0], Ts('id пузыря', 'bubble id'));
+    if (!allBubbles(loadGraph()).some((b) => b.id === id)) commands.add({ pos: [id], opt });
+    if (typeof opt.msg === 'string') {
+      const m = read(path.join(F.messages, `${opt.msg}.json`), null) ?? fail(Ts(`сообщения «${opt.msg}» нет`, `there is no message "${opt.msg}"`));
+      commands.fragment({ pos: [opt.msg, id], opt: { quote: typeof opt.frag === 'string' ? opt.frag : m.text, ...(opt.guess ? { guess: opt.guess } : {}) } });
+    }
+    if (!opt.idle) commands.status({ pos: [id, 'working'], opt: {} });
+    commands.focus({ pos: [id] });
+  },
+
+  /** Закончить задачу одной командой: отчёт + статус (готово, или ждёт с --needs) + проверка данных. */
+  finish({ pos, opt }) {
+    const id = need(pos[0], Ts('id пузыря', 'bubble id'));
+    if (pos[1]) commands.report({ pos: [id, pos[1]], opt });
+    const to = typeof opt.needs === 'string' ? 'waiting' : opt.blocked ? 'blocked' : 'done';
+    commands.status({ pos: [id, to], opt: { ...(opt.note ? { note: opt.note } : {}), ...(opt.needs ? { needs: opt.needs } : {}), ...(opt.unverified ? { unverified: opt.unverified } : {}) } });
+    commands.check({ opt: { brief: true } });
+  },
+
   fragment({ pos, opt }) {
     const mid = need(pos[0], 'id сообщения');
     const bubble = need(pos[1], 'id пузыря');
@@ -4847,7 +4923,7 @@ try {
     process.exit(0);
   }
   // Всё, что пишет в данные, идёт под защитой: страж версии, замок от одновременной записи, копия перед записью.
-  const WRITES = new Set(['drop-message', 'media', 'nobubble', 'confirm', 'unfragment', 'add', 'set', 'status', 'note', 'link', 'unlink', 'archive', 'restore', 'focus', 'message', 'fragment', 'comment', 'read', 'report', 'compact', 'restore-backup', 'attach', 'detach', 'update', 'tutorial', 'goal', 'autopilot', 'plan', 'due', 'remind', 'comment-mine', 'attach-check']);
+  const WRITES = new Set(['begin', 'finish', 'drop-message', 'media', 'nobubble', 'confirm', 'unfragment', 'add', 'set', 'status', 'note', 'link', 'unlink', 'archive', 'restore', 'focus', 'message', 'fragment', 'comment', 'read', 'report', 'compact', 'restore-backup', 'attach', 'detach', 'update', 'tutorial', 'goal', 'autopilot', 'plan', 'due', 'remind', 'comment-mine', 'attach-check']);
   // update --all сам ничего не пишет: он по очереди запускает update для каждого экрана, и замок берёт каждый из них
   const writes = (WRITES.has(cmd) && !(cmd === 'update' && args.opt.all)) || (cmd === 'category' && (args.pos[0] === 'rename' || args.pos[0] === 'hue')) || (cmd === 'queue' && (args.pos.length > 0 || !!args.opt.clear)) || (cmd === 'wake' && args.pos.length > 0) || (cmd === 'rule' && ['add', 'drop', 'set', 'sync'].includes(args.pos[0])) ||
     // ночная проверка 27.11: эти команды писали без очереди и стирали соседние правки (из пяти напоминаний разом уцелели одно-два)

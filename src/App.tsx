@@ -6,6 +6,7 @@ import { GraphView } from './graph/GraphView';
 import { Brand, Dock, InboxBack, SideSwitch, TimeBar, Tools, ViewSwitch } from './ui/chrome';
 import { AskBar } from './ui/AskBar';
 import { PermBanner } from './ui/PermBanner';
+import { UpdateBanner } from './ui/UpdateBanner';
 import { PomoBreak } from './ui/Pomodoro';
 import { ReportSheet } from './report/ReportSheet';
 import { Morning } from './views/Morning';
@@ -255,6 +256,7 @@ export function App() {
         <InboxBack />
         <AskBar />
         <PermBanner />
+        <UpdateBanner />
         {(view === 'graph' || (view === 'inbox' && inboxFrom === 'graph')) && (
           <div className="chrome-bottom">
             <div className="chrome-left">

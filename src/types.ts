@@ -319,6 +319,8 @@ export interface Settings {
   notifyWaiting: boolean;
   /** Показывать в отчёте «Что задача трогала» (решение 233). Выключено по умолчанию: для простого вида это лишнее. */
   showTouched: boolean;
+  /** Раз в день узнавать на GitHub, вышла ли новая версия, и показывать тихую плашку (решение 288). Включено по умолчанию. */
+  updateCheck: boolean;
   /** «Пока тебя не было» само при каждом открытии Экрана. Выключено по умолчанию (пользователь, 26.11.2026: «каждый раз вылезает, бесит»). */
   summaryAuto: boolean;
   /** Помидор: сколько работать и отдыхать (минуты) и где он сейчас. Живой счёт — на странице, сюда сохраняется время от времени. */
@@ -326,7 +328,7 @@ export interface Settings {
   pomo?: { work: number; rest: number; run: 'off' | 'run' | 'pause'; phase: 'work' | 'rest'; left: number; snoozed: boolean; sound?: boolean; done?: number; day?: string };
 }
 
-export const DEFAULT_SETTINGS: Settings = { detail: 'normal', theme: 'auto', density: 'normal', bubbleSize: 'weight', bubbleColor: 'status', wheel: 'auto', motion: 'auto', lang: 'ru', content: 'ru', voice: 'auto', voiceLang: 'auto', helpDev: true, whatsNewAuto: false, quietChat: true, notifyWaiting: true, showTouched: false, summaryAuto: false };
+export const DEFAULT_SETTINGS: Settings = { detail: 'normal', theme: 'auto', density: 'normal', bubbleSize: 'weight', bubbleColor: 'status', wheel: 'auto', motion: 'auto', lang: 'ru', content: 'ru', voice: 'auto', voiceLang: 'auto', helpDev: true, whatsNewAuto: false, quietChat: true, notifyWaiting: true, showTouched: false, summaryAuto: false, updateCheck: true };
 
 /** Одно действие Claude обычными словами и пузырь, к которому оно относится. */
 export interface NowLine {
@@ -346,6 +348,8 @@ export interface Snapshot {
   helpers?: Helper[];
   /** Чат ждёт разрешения в окне Claude (perm-notice): с какого момента и над какой задачей. */
   perm?: { at: string; bubble?: string | null; text?: string } | null;
+  /** Вышла новая версия на GitHub (решение 288): номер стоящей и последней; null — плашки нет. */
+  update?: { current: number; latest: number; page: string } | null;
   /** Что Claude делает прямо сейчас: строка главного чата и строки помощников. */
   now?: { main?: NowLine; helpers?: NowLine[] };
   /** Что задача трогала: пузырь → файлы, которые Claude писал или правил (решение 233). */

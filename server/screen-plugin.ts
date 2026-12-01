@@ -142,6 +142,44 @@ export function screenData(): Plugin {
       }
     }
   };
+  // Последняя версия на GitHub: раз в сутки один маленький запрос за файлом VERSION, ответ помнится в ~/.ekran.
+  // Ничего, кроме самого запроса, не уходит. Нет интернета — плашки просто нет.
+  const GITHUB_PAGE = 'https://github.com/igrikum/ekran';
+  const GITHUB_VERSION = 'https://raw.githubusercontent.com/igrikum/ekran/main/VERSION';
+  const updateCache = path.join(os.homedir(), '.ekran', 'update-check.json');
+  let updateAsking = false;
+  const latestOnGithub = (force = false): number => {
+    let cached: { at?: number; latest?: number } = {};
+    try {
+      cached = JSON.parse(fs.readFileSync(updateCache, 'utf8'));
+    } catch {
+      /* ещё не спрашивали */
+    }
+    if (!updateAsking && (force || !(Date.now() - (cached.at ?? 0) < 24 * 60 * 60 * 1000))) {
+      updateAsking = true;
+      fetch(GITHUB_VERSION, { signal: AbortSignal.timeout(8000) })
+        .then((r) => (r.ok ? r.text() : ''))
+        .then((t) => {
+          const n = Number(t.trim());
+          fs.mkdirSync(path.dirname(updateCache), { recursive: true });
+          fs.writeFileSync(updateCache, JSON.stringify({ at: Date.now(), latest: Number.isInteger(n) && n > 0 ? n : (cached.latest ?? 0) }));
+        })
+        .catch(() => {
+          // нет сети — следующая попытка через час, а не на каждом обновлении страницы
+          try {
+            fs.mkdirSync(path.dirname(updateCache), { recursive: true });
+            fs.writeFileSync(updateCache, JSON.stringify({ at: Date.now() - 23 * 60 * 60 * 1000, latest: cached.latest ?? 0 }));
+          } catch {
+            /* записать некуда — не страшно */
+          }
+        })
+        .finally(() => {
+          updateAsking = false;
+        });
+    }
+    return cached.latest ?? 0;
+  };
+
   const snapshot = () => {
     const problems: string[] = [];
     const safe = <T,>(file: string, fallback: T): T => {
@@ -283,10 +321,19 @@ export function screenData(): Plugin {
         /* заметок нет — окно «Что нового» не покажется */
       }
     }
+    // Новая версия на GitHub (решение 288): только у копии из архива или с GitHub; рабочая папка и подключённые проекты
+    // обновляются с полки по слову пользователя. SCREEN_UPDATE_DEMO=N — показать плашку для проверки вида.
+    let update: { current: number; latest: number; page: string } | null = null;
+    const demo = Number(process.env.SCREEN_UPDATE_DEMO || 0);
+    if ((settings as { updateCheck?: boolean })?.updateCheck !== false && (versionKind === 'archive' || demo)) {
+      const current = version || (demo ? demo - 1 : 0);
+      const latest = demo || latestOnGithub();
+      if (current && latest && latest > current) update = { current, latest, page: GITHUB_PAGE };
+    }
     // boot — отметка этого запуска программы: открытая вкладка сверяет её и перезагружается сама, когда программу обновили или перезапустили
     // что каждая задача трогала (решение 233): файлы, которые Claude писал и правил; ведёт хук «сейчас»
     const touched = safe(path.join(dir(), 'touched.json'), {} as unknown);
-    return { graph, messages, reports, comments, state, settings, helpers, now: nowLine, perm, touched, watch, rules, problems, serverTime: new Date().toISOString(), boot: `${BOOT}:${pageStamp() || 'dev'}`, version, versionKind, ...(versionFrom ? { versionFrom } : {}) };
+    return { graph, messages, reports, comments, state, settings, helpers, now: nowLine, perm, update, touched, watch, rules, problems, serverTime: new Date().toISOString(), boot: `${BOOT}:${pageStamp() || 'dev'}`, version, versionKind, ...(versionFrom ? { versionFrom } : {}) };
   };
 
   const send = (res: ServerResponse, code: number, body: unknown) => {
@@ -1600,6 +1647,18 @@ export function screenData(): Plugin {
     if (/\/screen\/(data|workspaces|\.backups|\.locks)(\/|$)/.test(plain) || plain.includes('/.ekran/')) return send(res, 403, { ok: false, error: 'отказано: данные отдаются только самому экрану' });
     try {
       if (url === '/api/data' && req.method === 'GET') return send(res, 200, snapshot());
+      // «Проверить обновления» в настройках (решение 288): спросить GitHub сейчас, не дожидаясь суток
+      if (url === '/api/update-check' && req.method === 'GET') {
+        latestOnGithub(true);
+        for (let i = 0; i < 40 && updateAsking; i++) await new Promise((r) => setTimeout(r, 200));
+        let latest = 0;
+        try {
+          latest = JSON.parse(fs.readFileSync(updateCache, 'utf8')).latest ?? 0;
+        } catch {
+          /* не спросили — нет сети */
+        }
+        return send(res, 200, { latest, page: GITHUB_PAGE });
+      }
       if (url === '/api/usage' && req.method === 'POST') {
         usage((await readBody(req))?.events);
         return send(res, 200, { ok: true });

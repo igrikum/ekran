@@ -377,6 +377,31 @@ export function InboxBack() {
 }
 
 /** Док: фокус дня и закреплённые пузыри — всегда под рукой. */
+/**
+ * Колонка виджетов слева. Растворение внизу (маска) включается, только когда виджетам тесно и колонка прокручивается:
+ * под маской браузер не умеет размывать то, что лежит под стеклом, и виджет просвечивал насквозь — сквозь цифры
+ * читались надписи пузырей (1.12.2026, слова пользователя: «что за беспонтовая прозрачность у виджета?»).
+ */
+function DockColumn({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const check = () => setOver(el.scrollHeight > el.clientHeight + 2);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    for (const c of Array.from(el.children)) ro.observe(c);
+    return () => ro.disconnect();
+  });
+  return (
+    <div ref={ref} className={`dock${over ? ' is-over' : ''}`}>
+      {children}
+    </div>
+  );
+}
+
 export function Dock() {
   const t = useT();
   const graph = useStore((s) => s.data.graph);
@@ -434,7 +459,7 @@ export function Dock() {
   };
   return (
     <>
-      {docked.length > 0 && <div className="dock">{docked.map(card)}</div>}
+      {docked.length > 0 && <DockColumn>{docked.map(card)}</DockColumn>}
       {free.length > 0 && <div className="dock-free">{free.map(card)}</div>}
     </>
   );
