@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { actions, get, resolvedTheme, set, useStore, useT } from '../store';
 import type { Bubble, Status } from '../types';
-import { asleep, byTopic, groupOf, groupsOf, plural, upload } from '../lib';
+import { byTopic, groupOf, groupsOf, plural, upload } from '../lib';
 import { Icon } from './Icon';
 import { MicButton } from './MicButton';
 import { Persona } from './Persona';
@@ -47,8 +47,10 @@ export function AskBar() {
   const statuses = useStore((s) => s.statuses);
   const range = useStore((s) => s.range);
   const pending = useMemo(() => messages.filter((m) => !m.noBubble && !(m.fragments?.length ?? 0)).length, [messages]);
-  // отложенные до срока (решение 243): их нет на графе — здесь видно, сколько их, и одним нажатием они в списке
-  const later = useMemo(() => (graph?.bubbles ?? []).filter((b) => asleep(b)).length, [graph]);
+  const ideasN = useMemo(() => (graph?.bubbles ?? []).filter((b) => b.status === 'idea' && !b.archived).length, [graph]);
+  // «+N» у лампочки — только идеи, появившиеся после прошлого захода в окно Идей (решение 299)
+  const ideasSeen = useStore((s) => s.ideasSeen);
+  const ideasNew = useMemo(() => (graph?.bubbles ?? []).filter((b) => b.status === 'idea' && !b.archived && +new Date(b.createdAt) > ideasSeen).length, [graph, ideasSeen]);
 
   // строка внизу помнит недописанное (решение 242): ушёл в отчёт, перезагрузил — текст на месте
   const [q, setQ] = useDraft('ask', '');
@@ -59,8 +61,8 @@ export function AskBar() {
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
 
-  // Ширина: в покое 330 px (Входящие, Медиа, надпись, микрофон), при наборе — до 560, но всегда между Изнанкой слева и часами справа (строка стоит по центру).
-  const [room, setRoom] = useState({ rest: 330, wide: 560 });
+  // Ширина: в покое 440 px (Входящие, Медиа, Идеи, поле, скрепка, микрофон — полю нужно место, решение 300), при наборе — до 600, но всегда между Изнанкой слева и часами справа (строка стоит по центру).
+  const [room, setRoom] = useState({ rest: 440, wide: 600 });
   useLayoutEffect(() => {
     const fit = () => {
       const W = window.innerWidth;
@@ -69,7 +71,7 @@ export function AskBar() {
       const right = document.querySelector('.timewrap')?.getBoundingClientRect();
       const half = Math.min(mid - (left && left.width ? left.right : 0) - 12, (right && right.width ? right.left : W) - mid - 12, mid - 14);
       const max = Math.max(160, Math.floor(half * 2));
-      setRoom({ rest: Math.min(330, max), wide: Math.min(560, max) });
+      setRoom({ rest: Math.min(440, max), wide: Math.min(600, max) });
     };
     fit();
     const id = window.setTimeout(fit, 400); // Изнанка меняет подпись при переходе — меряем ещё раз
@@ -391,20 +393,13 @@ export function AskBar() {
         <button className={`ask-inbox${pics ? ' on' : ''}`} aria-pressed={pics} onClick={() => (pics ? set({ pics: false }) : actions.openPics())} title={t('Галерея проекта: картинки, видео, файлы  P', 'Project gallery: pictures, videos, files  P')} aria-label={t('Галерея', 'Gallery')}>
           <Icon name="media" size={17} />
         </button>
-        {later > 0 && (
-          <button
-            className="ask-inbox ask-later"
-            onClick={() => {
-              set({ view: 'list', open: null });
-              window.setTimeout(() => document.getElementById('later')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 360);
-            }}
-            title={t(`Позже: ${later} ${plural(later, 'задача ждёт', 'задачи ждут', 'задач ждут')} своего срока. До срока их нет на графе и в очереди Claude`, `Later: ${later} task${later === 1 ? '' : 's'} waiting for their time. Until then they are off the graph and out of Claude's queue`)}
-            aria-label={t('Позже', 'Later')}
-          >
-            <Icon name="clock" size={17} />
-            <i className="ask-badge is-later">{later}</i>
-          </button>
-        )}
+        {/* Идеи — лампочка рядом с Входящими (решение 295): отсюда ставят новое, отсюда же и идеи */}
+        <button className={`ask-inbox${view === 'ideas' ? ' on' : ''}`} aria-pressed={view === 'ideas'} onClick={() => actions.toggleIdeas()} title={ideasNew > 0 ? t(`Идеи: ${ideasN}, новых ${ideasNew}  K`, `Ideas: ${ideasN}, ${ideasNew} new  K`) : t(`Идеи: ${ideasN}  K`, `Ideas: ${ideasN}  K`)} aria-label={t('Идеи', 'Ideas')}>
+          <Icon name="bulb" size={17} />
+          {/* только новые с прошлого захода: «+3»; новых нет — ничего (решение 299) */}
+          {ideasNew > 0 && view !== 'ideas' && <i className="ask-new">+{ideasNew > 99 ? 99 : ideasNew}</i>}
+        </button>
+        {/* «Позже» (часы с числом) отсюда убрана по слову пользователя (решение 300): отложенные видны в Списке */}
         {filtered.length > 0 && !status && (
           <span className="ask-filter">
             <Icon name="filter" size={13} stroke={2} />
@@ -534,6 +529,7 @@ export function AskBar() {
         />
         {!status && (
           <MicButton
+            keep="ask"
             field={() => input.current}
             onText={(said) => {
               // микрофон только печатает в строку: голосовых команд нет

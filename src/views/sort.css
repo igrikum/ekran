@@ -1,4 +1,4 @@
-/* Разбор Копилки по одной карточке. Стекло экрана, решения — зелёный, лиловый, красный; жёлтого нет. */
+/* Разбор идей по одной карточке. Стекло экрана, решения — зелёный, лиловый, красный; жёлтого нет. */
 .modal.sort {
   --yes: var(--ok);
   --no: var(--bad);
@@ -121,44 +121,4 @@
   .sort-prog { display: none; }
   .sort-head { gap: 10px; }
   .sort-head .sort-count { margin-left: auto; }
-}
-
-/* Вход в разбор — главное действие Копилки: крупная кнопка цвета акцента справа от названия, со стопкой карточек и числом идей. */
-.inbox-head.stash-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 28px; align-items: center; }
-.stash-head h1 { grid-column: 1; grid-row: 1; }
-.stash-head p { grid-column: 1; grid-row: 2; }
-.sort-cta {
-  grid-column: 2; grid-row: 1 / span 2; align-self: center;
-  position: relative; isolation: isolate; overflow: hidden;
-  display: inline-flex; align-items: center; gap: 12px; height: 52px; padding: 0 9px 0 14px; border-radius: 26px;
-  font-size: 15.5px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; color: var(--on-color, #fff);
-  background: linear-gradient(135deg, color-mix(in oklab, var(--accent) 78%, #fff) 0%, var(--accent) 48%, color-mix(in oklab, var(--accent) 82%, oklch(0.45 0.2 290)) 100%);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.45) inset, 0 0 0 0.5px color-mix(in oklab, var(--accent) 60%, #000) inset, 0 14px 30px -12px color-mix(in oklab, var(--accent) 85%, transparent), 0 4px 10px -4px color-mix(in oklab, var(--accent) 50%, transparent);
-  transition: transform 0.35s var(--spring), box-shadow 0.25s, filter 0.2s;
-}
-:root[data-theme='dark'] .sort-cta { color: #0e1016; box-shadow: 0 1px 0 rgba(255, 255, 255, 0.5) inset, 0 0 26px -6px color-mix(in oklab, var(--accent) 70%, transparent), 0 14px 30px -14px color-mix(in oklab, var(--accent) 80%, transparent); }
-/* стеклянный блик сверху и один проход света при появлении — кнопку замечаешь, но она не мигает всё время */
-.sort-cta::before { content: ''; position: absolute; inset: 0 0 50% 0; z-index: -1; border-radius: inherit; background: linear-gradient(180deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0)); pointer-events: none; }
-.sort-cta::after { content: ''; position: absolute; top: 0; bottom: 0; left: -40%; width: 34%; z-index: -1; background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.45), transparent); transform: skewX(-18deg); animation: sort-cta-shine 1.3s 0.6s var(--ease) 2 both; pointer-events: none; }
-@keyframes sort-cta-shine { from { left: -40%; } to { left: 120%; } }
-.sort-cta:hover { transform: translateY(-2px); filter: brightness(1.05) saturate(1.05); }
-.sort-cta:active { transform: scale(0.96); }
-.sort-cta:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-/* стопка карточек: при наведении раскрывается веером */
-.sort-cta-deck { position: relative; width: 26px; height: 28px; flex: none; }
-.sort-cta-deck i { position: absolute; left: 4px; top: 4px; width: 18px; height: 22px; border-radius: 5px; background: rgba(255, 255, 255, 0.95); box-shadow: 0 2px 6px -2px rgba(20, 24, 60, 0.45), inset 0 0 0 0.5px rgba(20, 24, 60, 0.12); transition: transform 0.4s var(--spring); }
-:root[data-theme='dark'] .sort-cta-deck i { background: #10131c; box-shadow: 0 2px 6px -2px rgba(0, 0, 0, 0.5), inset 0 0 0 0.8px rgba(255, 255, 255, 0.25); }
-.sort-cta-deck i:nth-child(1) { transform: rotate(-17deg) translate(-5px, 2px); opacity: 0.55; }
-.sort-cta-deck i:nth-child(2) { transform: rotate(-6deg) translate(-2px, 0); opacity: 0.8; }
-.sort-cta-deck i:nth-child(3) { transform: rotate(8deg) translate(2px, -1px); }
-.sort-cta-deck i:nth-child(3)::after { content: ''; position: absolute; left: 4px; right: 4px; top: 6px; height: 3px; border-radius: 2px; background: color-mix(in oklab, var(--accent) 75%, transparent); box-shadow: 0 6px 0 -0.5px color-mix(in oklab, var(--accent) 35%, transparent); }
-.sort-cta:hover .sort-cta-deck i:nth-child(1) { transform: rotate(-22deg) translate(-6px, 2px); }
-.sort-cta:hover .sort-cta-deck i:nth-child(2) { transform: rotate(-8deg) translate(-2px, -1px); }
-.sort-cta:hover .sort-cta-deck i:nth-child(3) { transform: rotate(14deg) translate(4px, -3px); }
-.sort-cta-n { min-width: 32px; height: 32px; padding: 0 9px; border-radius: 16px; display: grid; place-items: center; font-size: 14px; font-weight: 750; font-variant-numeric: tabular-nums; background: rgba(255, 255, 255, 0.24); box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.35); }
-:root[data-theme='dark'] .sort-cta-n { background: rgba(10, 12, 20, 0.16); box-shadow: inset 0 0 0 0.5px rgba(10, 12, 20, 0.2); }
-:root[data-motion='reduced'] .sort-cta::after { animation: none; display: none; }
-@media (max-width: 720px) {
-  .inbox-head.stash-head { grid-template-columns: minmax(0, 1fr); }
-  .sort-cta { grid-column: 1; grid-row: 3; justify-self: start; margin-top: 14px; }
 }

@@ -32,6 +32,12 @@
             "command": "node \"$CLAUDE_PROJECT_DIR/screen/tools/screen.mjs\" stop-check",
             "timeout": 15,
             "statusMessage": "Проверяю данные Экрана…"
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/screen/tools/screen.mjs\" watch --rewake",
+            "asyncRewake": true,
+            "timeout": 604800
           }
         ]
       }
@@ -88,6 +94,18 @@
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/screen/tools/screen.mjs\" perm --hook",
             "timeout": 5
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "matcher": "rate_limit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/screen/tools/screen.mjs\" limit --hook",
+            "timeout": 10
           }
         ]
       }

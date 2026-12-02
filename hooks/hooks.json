@@ -1,0 +1,14 @@
+{
+  "description": "Ekran: summary at the start of a chat, each message saved, a gentle check at the end of a turn. Silent in projects where Ekran is not on.",
+  "hooks": {
+    "SessionStart": [
+      { "matcher": "startup|resume|clear|compact", "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/ekran\" hook SessionStart", "timeout": 20 }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/ekran\" hook UserPromptSubmit", "timeout": 10 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/ekran\" hook Stop", "timeout": 15 }] }
+    ]
+  }
+}

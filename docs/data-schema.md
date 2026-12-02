@@ -34,13 +34,19 @@ interface Bubble {
   category: string;         // id категории (вид работы)
   topic?: string;           // id темы проекта; ровно одна, если темы заведены
   sub?: string;             // подкатегория
-  status: 'idea' | 'new' | 'working' | 'waiting' | 'done' | 'blocked'; // idea — в Копилке, не на графе
+  status: 'idea' | 'new' | 'working' | 'waiting' | 'done' | 'blocked'; // idea — на странице «Идеи», не на графе
   weight: 1 | 2 | 3 | 4 | 5; // масштаб задачи → размер пузыря
   createdAt: string; updatedAt: string;
   quote?: string;           // цитата просьбы для шапки отчёта
   needs?: string;           // что нужно от пользователя (waiting / blocked)
-  pinned?: boolean;
+  pinned?: boolean;         // виджет: закреплённый пузырь
+  pinAt?: { x: number; y: number }; // куда виджет перетащили: левый верхний угол в долях экрана; нет — колонка слева
+  remind?: { at: string; who: 'me' | 'claude'; every?: 'day' | 'weekdays' | 'week' | 'month'; note?: string; setAt?: string;
+             news?: boolean; newsFrom?: string }; // напоминание (решение 230); news — «Спрятать до…», вернуть раньше, если новое (решение 302)
+  reminded?: { at: string; note?: string; before?: Status; early?: 'report' | 'reply' | 'status' }; // напоминание сработало
+  due?: string;             // срок (решение 248): задачу не прячет, плашка считает дни
   goal?: string;           // шаг цели: id пузыря-цели (решение 239)
+  step?: number;            // номер шага в цели (решение 257); нет — из хвоста id («goal-3»)
   autopilot?: { on: boolean; limit?: number; ran?: number; at?: string; finished?: string }; // у цели: автопилот по шагам
   demo?: boolean;           // придуманная задача
   archived?: { at: string; reason?: string; by?: 'user' | 'claude' }; // есть поле → пузырь на Изнанке
@@ -170,7 +176,7 @@ Claude меняет данные только ими: `prime`, `ready`, `list`, 
 
 ## Адреса
 
-`/#/` граф · `/#/list` список · `/#/ideas` Копилка · `/#/b/<id>` отчёт · `/#/inbox` входящие · `/#/back` Изнанка · `/#/back/b/<id>` отчёт на Изнанке.
+`/#/` граф, `/#/list` список, `/#/board` канбан (задачи колонками), `/#/ideas` идеи, `/#/b/<id>` отчёт, `/#/inbox` входящие, `/#/back` Изнанка, `/#/back/b/<id>` отчёт на Изнанке.
 Параметры для снимков: `?theme=dark|light`, `?k=1.7&at=<id>` (масштаб и центр), `?shot=1` (без анимаций и без сводки), `?summary=1`, `?stories=<n>`, `?detail=brief|normal|full`, `?group=date`, `?since=<ISO>`, `?lang=en`.
 
 ## Дополнение 18.11.2026
@@ -189,3 +195,8 @@ Claude меняет данные только ими: `prime`, `ready`, `list`, 
 - У пузыря — необязательное поле `lesson: 1|2|3`: это урок из обучения (кладёт `screen tutorial`). Урок закрывается без блока проверки.
 - `state.json`: `seen: { <пузырь>: время }` — когда пользователь последний раз открывал пузырь. От этого момента считается «новое», и по нему же команда `report` решает, читал ли он часть.
 
+## Дополнение 02.12.2026
+
+- Блок `piece` — кусок Экрана в отчёте (решение 292): `bubbles: [id…]` — только эти пузыри тем же кодом, что на графе; или `part: "my-claude" | "brand"` — окно «Мой Claude» или панель «Claude сейчас»; необязательные `caption`, `height`.
+- Правила пользователя лежат вне данных, в `~/.ekran/rules.json` (общие для всех проектов): `[{ text, quote?, at?, from?, pending?, iron? }]`. `pending` — предложено в подключённом проекте и ждёт его «да». `iron: { pattern, where?: ['report', 'code'], say? }` — железное правило (решение 304): Экран сам не пропускает текст, где находит `pattern`.
+- Служебные отметки (в копию не входят): `attached.pulse.json` — какие повторяющиеся куски подсказки на сообщение и на каком сообщении показаны в последний раз (`{ n, seen }`); `attached.ideas.json` — уход за идеями (решение 293).

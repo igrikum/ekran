@@ -1,6 +1,6 @@
 /** Схема данных Экрана Claude. Подробности и пример — docs/data-schema.md */
 
-/** idea — записано, но делать ещё не решили (лежит в Копилке, не на графе). Остальные — стадии задачи. */
+/** idea — записано, но делать ещё не решили (лежит на странице идей, не на графе). Остальные — стадии задачи. */
 export type Status = 'idea' | 'new' | 'working' | 'waiting' | 'done' | 'blocked';
 export const STATUSES: Status[] = ['idea', 'new', 'working', 'waiting', 'done', 'blocked'];
 
@@ -68,11 +68,21 @@ export interface Bubble {
   /** «Разбить на части» (hold-split): когда попросили. Пузырь кипит, пока Claude не разобьёт и пока части в работе. */
   splitAsk?: string;
   /** Напоминание (решение 230): когда, кому, повтор. Срабатывает сервер экрана, пока он запущен. */
-  remind?: { at: string; who: 'me' | 'claude'; every?: 'day' | 'weekdays' | 'week' | 'month'; note?: string; setAt?: string };
+  remind?: {
+    at: string;
+    who: 'me' | 'claude';
+    every?: 'day' | 'weekdays' | 'week' | 'month';
+    note?: string;
+    setAt?: string;
+    /** «Спрятать до…» (find-snooze): вернуть раньше срока, если по пузырю новое от Claude — отчёт, разговор, статус. */
+    news?: boolean;
+    /** С какой минуты считать новое у повторяющегося: после прошлого раннего возврата. Нет — с setAt. */
+    newsFrom?: string;
+  };
   /** Срок (решение 248): дата, к которой надо успеть. Задачу не прячет: на пузыре плашка «⚑ через 3 дн. / завтра / просрочено». */
   due?: string;
   /** Напоминание тебе сработало: пузырь золотой, пока не «Готово» или «Отложить». before — какой был статус. */
-  reminded?: { at: string; note?: string; before?: Status; needsBefore?: string };
+  reminded?: { at: string; note?: string; before?: Status; needsBefore?: string; /** Вернулся раньше срока (find-snooze) — что нового: отчёт, ответ в разговоре, статус. Слова — на языке экрана. */ early?: 'report' | 'reply' | 'status'; news?: boolean };
   /** Шаг цели (решение 239): id пузыря-цели. Шаги идут цепочкой depends; в очередь встают, пока автопилот цели включён. */
   goal?: string;
   /** Номер шага в цели (решение 257): порядок «что за чем». Нет — берётся из хвоста id («goal-3»). */
@@ -231,6 +241,9 @@ export type Block =
   | (BlockBase & { type: 'tune'; src?: string; html?: string; caption?: string; knobs: Knob[] })
   /** Живая мини-программа: страничка со своим кодом в песочнице. Пользуешься прямо в отчёте; итог она шлёт Claude кнопкой «Взять». */
   | (BlockBase & { type: 'play'; src: string; caption?: string; height?: number })
+  // кусок Экрана (решение 292): в ответе — сами пузыри из кода Экрана, одни, без остального экрана
+  /** Кусок Экрана (решение 292): названные пузыри — или часть шапки: окно «Мой Claude» (part: 'my-claude'), панель «Claude сейчас» (part: 'brand'). */
+  | (BlockBase & { type: 'piece'; bubbles?: string[]; part?: 'my-claude' | 'brand'; caption?: string; height?: number })
   /** Живой кусок настоящего Экрана (решение 254): копия на копии данных, адрес только на этом компьютере. */
   | (BlockBase & { type: 'live'; src: string; caption?: string; height?: number })
   | (BlockBase & { type: 'persona' });
@@ -352,12 +365,15 @@ export interface Snapshot {
   update?: { current: number; latest: number; page: string } | null;
   /** Что Claude делает прямо сейчас: строка главного чата и строки помощников. */
   now?: { main?: NowLine; helpers?: NowLine[] };
+  /** Точные проценты лимитов Claude на весь аккаунт (окно «Мой Claude», панель «Claude сейчас»): приносит Claude из приложения (get_usage) или строка состояния. */
+  plan?: ClaudePlan | null;
   /** Что задача трогала: пузырь → файлы, которые Claude писал или правил (решение 233). */
   touched?: Record<string, { path: string; kind: 'added' | 'modified'; at: string; n: number }[]>;
   problems: string[];
   serverTime: string;
   /** Правила пользователя: его замечания, которые Claude запомнил. Общие для всех проектов. */
-  rules?: { text: string; quote?: string; at?: string; from?: string; pending?: boolean }[];
+  /** iron — железное правило (решение 304): его проверяет сам Экран; pattern — регулярное выражение нарушения. */
+  rules?: { text: string; quote?: string; at?: string; from?: string; pending?: boolean; iron?: { pattern: string; where?: string[]; say?: string } }[];
   /** Работает ли сторож, который будит чат после действий на экране. */
   watch?: { alive: boolean };
   /** Версия программы у этого экрана (0 — неизвестна). Подключённый проект — версия с полки, рабочая папка — последняя из заметок «Что нового». */
@@ -369,6 +385,24 @@ export interface Snapshot {
 }
 
 /** Помощник (субагент), которого Claude запустил на время: читает, ищет, сверяет. */
+export interface ClaudePlan {
+  /** название плана (Pro, Max, Ultra…), если известно */
+  name: string | null;
+  /** когда цифры принесли */
+  at: string;
+  source: 'app' | 'cli';
+  /** окна лимитов: five_hour, week, week:<модель>, spend */
+  windows: { id: string; label: string; pct: number; resetsAt: string | null; ends?: LimitForecast | null }[];
+}
+
+/** Прогноз окна лимита: когда дойдёт до 100% при нынешнем темпе (at), или хватит до сброса (enough). */
+export interface LimitForecast {
+  at: string | null;
+  enough: boolean;
+  /** recent — по темпу последних часов, average — по среднему с начала окна */
+  by: 'recent' | 'average';
+}
+
 export interface Helper {
   id: string;
   /** Короткое название дела — так Claude назвал его при запуске. */
@@ -377,4 +411,8 @@ export interface Helper {
   /** Над какой задачей работает. */
   bubble: string | null;
   at: string;
+  /** Отдельный чат (своя сессия, своя память), а не помощник внутри этого чата. */
+  chat?: boolean;
+  /** Номер чата в приложении Claude (local_…) — по нему значок открывает сам чат. */
+  app?: string;
 }

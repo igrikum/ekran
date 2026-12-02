@@ -16,6 +16,8 @@ import { execFile, spawn } from 'node:child_process';
 import os from 'node:os';
 import { acquireAsync, guardVersion, nextMessageNumber, stampSchema, snapshot as backupSnapshot } from '../screen/tools/safety.mjs';
 import { createVoice } from './voice';
+import { myClaude } from './my-claude';
+import { forecast, readUsage } from '../screen/tools/claude-usage.mjs';
 import { builtStamp, sourceStamp } from '../screen/tools/build.mjs';
 
 const MIME: Record<string, string> = {
@@ -24,6 +26,28 @@ const MIME: Record<string, string> = {
   '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.json': 'application/json',
   '.mov': 'video/quicktime', '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.csv': 'text/plain; charset=utf-8',
 };
+
+/**
+ * «Спрятать до…» (find-snooze, как snooze в Linear): пузырь спрятан до срока, но вернётся раньше, если по нему появилось
+ * новое от Claude — отчёт, комментарий или смена статуса. Считается с момента, как спрятали (или прошлого раннего возврата).
+ * Свои действия пользователя не в счёт: он их и так видел. Возвращает, что именно нового, или null.
+ */
+export function snoozeNews(b: any, comments: any[], t = Date.now()): { kind: 'report' | 'reply' | 'status'; ru: string; en: string } | null {
+  const r = b?.remind;
+  if (!r?.news || r.who !== 'me' || b.reminded || b.archived || b.status === 'done' || b.status === 'idea' || !(Date.parse(r.at) > t)) return null;
+  const since = Date.parse(r.newsFrom ?? r.setAt ?? '');
+  if (!Number.isFinite(since)) return null;
+  // команды Экрана пишут время с точностью до секунды, а отметку «спрятал» — до миллисекунды: сравниваем по секундам,
+  // иначе ответ Claude в ту же секунду, что «спрятал», не считался новым
+  const from = Math.floor(since / 1000) * 1000;
+  const after = (at: string) => Date.parse(at) >= from;
+  const h = [...(b.history ?? [])].reverse().find((e: any) => e.by === 'claude' && (e.type === 'report' || e.type === 'status') && after(e.at));
+  const c = comments.find((x: any) => x.bubbleId === b.id && x.author === 'claude' && after(x.at));
+  if (h?.type === 'report') return { kind: 'report', ru: 'Claude дописал отчёт', en: 'Claude updated the report' };
+  if (c) return { kind: 'reply', ru: 'Claude ответил в разговоре', en: 'Claude replied in the thread' };
+  if (h?.type === 'status') return { kind: 'status', ru: 'Claude сменил статус', en: 'Claude changed the status' };
+  return null;
+}
 
 /** Файл из разговора пузыря: не больше 50 МБ (решение 21A). */
 const UPLOAD_MAX = 50 * 1024 * 1024;
@@ -148,6 +172,24 @@ export function screenData(): Plugin {
   const GITHUB_VERSION = 'https://raw.githubusercontent.com/igrikum/ekran/main/VERSION';
   const updateCache = path.join(os.homedir(), '.ekran', 'update-check.json');
   let updateAsking = false;
+  // Сколько лимитов берёт сам Экран (пузырь limits-meter): итог лежит в attached.limits.json, считает его команда screen limits.
+  // Сервер зовёт её в фоне, когда итог старше 10 минут, — страница не ждёт: показывает прошлый итог, новый придёт следующим запросом.
+  let limitsBusy = false;
+  const LIMITS_EVERY = 10 * 60 * 1000;
+  const readLimits = (): { at?: string } | null => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(dir(), 'attached.limits.json'), 'utf8'));
+    } catch {
+      return null;
+    }
+  };
+  const refreshLimits = () => {
+    if (limitsBusy) return;
+    limitsBusy = true;
+    execFile(process.execPath, [path.join(root, 'screen', 'tools', 'screen.mjs'), 'limits', '--quiet'], { cwd: root, timeout: 120_000, env: { ...process.env, SCREEN_OFF: '1' } }, () => {
+      limitsBusy = false;
+    });
+  };
   const latestOnGithub = (force = false): number => {
     let cached: { at?: number; latest?: number } = {};
     try {
@@ -180,8 +222,122 @@ export function screenData(): Plugin {
     return cached.latest ?? 0;
   };
 
-  const snapshot = () => {
-    const problems: string[] = [];
+  /* ───────────── снимок данных ─────────────
+     Раньше на каждое изменение любого файла (а строка «что делается» меняется на каждое действие Claude) сервер заново
+     читал и разбирал ~1100 файлов и отдавал ~8 МБ (ревизия 02.12.2026). Теперь:
+      · каждый файл читается заново, только когда изменился (время, размер, номер файла), разобранное помнится;
+      · тяжёлые части (граф, сообщения, отчёты, комментарии) имеют свою отметку rev, страница присылает свои (?have=…),
+        и сервер кладёт в ответ только изменившиеся части — на шаг Claude уходит пара килобайт служебного.
+     Страница со старым кодом ?have не присылает — ей уходит весь снимок, как раньше. */
+  type Cached = { sig: string; text: string | null; value?: unknown; problem?: string };
+  const fileCache = new Map<string, Cached>();
+  const statSig = (file: string): string | null => {
+    try {
+      const st = fs.statSync(file);
+      return st.isFile() ? `${st.mtimeMs}:${st.size}:${st.ino}` : null;
+    } catch {
+      return null;
+    }
+  };
+  /** Файл одной строкой JSON (без отступов); value — разобранное, если нужно серверу (граф и архив). */
+  const cachedJson = (file: string, keepValue = false): Cached | null => {
+    const sig = statSig(file);
+    if (!sig) {
+      fileCache.delete(file);
+      return null;
+    }
+    const was = fileCache.get(file);
+    if (was && was.sig === sig && (!keepValue || was.text === null || was.value !== undefined)) return was;
+    let entry: Cached;
+    try {
+      const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+      entry = { sig, text: JSON.stringify(value), ...(keepValue ? { value } : {}) };
+    } catch (e) {
+      entry = { sig, text: null, problem: `${path.relative(root, file)}: ${(e as Error).message}` };
+    }
+    fileCache.set(file, entry);
+    return entry;
+  };
+  const rev = (sigs: string[]) => createHash('sha1').update(sigs.join('|')).digest('hex').slice(0, 12);
+  type Part = { rev: string; text: string; problems: string[] };
+  const partCache = new Map<string, Part>();
+  /** Список файлов папки: что из них прочитано и чем помечено. Пропавший файл чистится из памяти. */
+  const filesOf = (sub: string) => {
+    const files = listJson(sub);
+    const seen = new Set(files);
+    const prefix = path.join(dir(), sub) + path.sep;
+    for (const k of fileCache.keys()) if (k.startsWith(prefix) && !seen.has(k)) fileCache.delete(k);
+    return files.map((f) => ({ f, c: cachedJson(f) }));
+  };
+  const heavyParts = (): Record<'graph' | 'messages' | 'reports' | 'comments', Part> => {
+    const memo = (name: string, sigs: string[], build: () => { text: string; problems: string[] }): Part => {
+      const r = rev(sigs);
+      const was = partCache.get(name);
+      if (was && was.rev === r) return was;
+      const p = { rev: r, ...build() };
+      partCache.set(name, p);
+      return p;
+    };
+    const gFile = path.join(dir(), 'graph.json');
+    const aFile = path.join(dir(), 'archive.json');
+    const g = cachedJson(gFile, true);
+    const a = cachedJson(aFile, true);
+    const graph = memo('graph', [g?.sig ?? '-', a?.sig ?? '-'], () => {
+      const problems = [g?.problem, a?.problem].filter((x): x is string => !!x);
+      const gv = (g?.value ?? null) as any;
+      if (!gv) return { text: 'null', problems };
+      // Сжатый архив (screen compact) лежит отдельно, чтобы не раздувать граф. Экрану он нужен для Изнанки.
+      const av = (a?.value ?? null) as any;
+      if (!Array.isArray(gv.bubbles) || !Array.isArray(av?.bubbles) || !av.bubbles.length) return { text: g!.text!, problems };
+      const have = new Set(gv.bubbles.map((b: any) => b.id));
+      // разобранный граф в памяти не трогаем: он нужен в следующий раз таким, каким прочитан
+      return { text: JSON.stringify({ ...gv, bubbles: [...gv.bubbles, ...av.bubbles.filter((b: any) => !have.has(b.id)).map((b: any) => ({ ...b, compacted: true }))] }), problems };
+    });
+    const msgs = filesOf('messages');
+    const messages = memo('messages', msgs.map(({ f, c }) => `${path.basename(f)}=${c?.sig ?? '-'}`), () => ({
+      text: `[${msgs.flatMap(({ c }) => (c?.text && c.text !== 'null' ? [c.text] : [])).join(',')}]`,
+      problems: msgs.flatMap(({ c }) => (c?.problem ? [c.problem] : [])),
+    }));
+    const reps = filesOf('reports');
+    const reports = memo('reports', reps.map(({ f, c }) => `${path.basename(f)}=${c?.sig ?? '-'}`), () => ({
+      text: `{${reps.flatMap(({ f, c }) => (c?.text && c.text !== 'null' ? [`${JSON.stringify(path.basename(f, '.json'))}:${c.text}`] : [])).join(',')}}`,
+      problems: reps.flatMap(({ c }) => (c?.problem ? [c.problem] : [])),
+    }));
+    const cm = cachedJson(path.join(dir(), 'comments.json'));
+    const comments = memo('comments', [cm?.sig ?? '-'], () => ({ text: cm?.text ?? '[]', problems: cm?.problem ? [cm.problem] : [] }));
+    return { graph, messages, reports, comments };
+  };
+
+  /**
+   * Снимок текстом. have — отметки тяжёлых частей, которые у страницы уже есть («g.m.r.c»): совпавшие в ответ не кладутся.
+   * Без have — весь снимок (старая страница, первый заход, проверки).
+   */
+  const snapshotText = (have = ''): string => {
+    const heavy = heavyParts();
+    const mine = have.split('.');
+    const order = ['graph', 'messages', 'reports', 'comments'] as const;
+    const light = lightPart([...order.flatMap((k) => heavy[k].problems)]);
+    const pieces = order.filter((k, i) => !have || mine[i] !== heavy[k].rev).map((k) => `${JSON.stringify(k)}:${heavy[k].text}`);
+    const revs = JSON.stringify(Object.fromEntries(order.map((k) => [k, heavy[k].rev])));
+    const rest = JSON.stringify(light).slice(1, -1);
+    return `{${[...pieces, `"revs":${revs}`, ...(rest ? [rest] : [])].join(',')}}`;
+  };
+
+  /** Правила пользователя — общий список на все проекты, лежит в домашней папке рядом с версиями программы. */
+  const readRules = (): unknown[] => {
+    try {
+      const home = process.env.SCREEN_RELEASES ? path.dirname(path.resolve(process.env.SCREEN_RELEASES)) : path.join(process.env.HOME ?? root, '.ekran');
+      const raw = JSON.parse(fs.readFileSync(path.join(home, 'rules.json'), 'utf8'));
+      if (Array.isArray(raw)) return raw;
+    } catch {
+      /* правил ещё нет */
+    }
+    return [];
+  };
+
+  /** Лёгкая часть снимка: служебное (строка «что делается», помощники, сторож), состояние, настройки — читается каждый раз. */
+  const lightPart = (heavyProblems: string[]) => {
+    const problems: string[] = [...heavyProblems];
     const safe = <T,>(file: string, fallback: T): T => {
       if (!fs.existsSync(file)) return fallback;
       try {
@@ -191,20 +347,6 @@ export function screenData(): Plugin {
         return fallback;
       }
     };
-    const graph = safe(path.join(dir(), 'graph.json'), null as any);
-    // Сжатый архив (screen compact) лежит отдельно, чтобы не раздувать граф. Экрану он нужен для Изнанки.
-    const archive = safe(path.join(dir(), 'archive.json'), { bubbles: [] } as any);
-    if (graph && Array.isArray(archive?.bubbles) && archive.bubbles.length) {
-      const have = new Set(graph.bubbles.map((b: any) => b.id));
-      graph.bubbles = [...graph.bubbles, ...archive.bubbles.filter((b: any) => !have.has(b.id)).map((b: any) => ({ ...b, compacted: true }))];
-    }
-    const messages = listJson('messages').map((f) => safe(f, null as unknown)).filter(Boolean);
-    const reports: Record<string, unknown> = {};
-    for (const f of listJson('reports')) {
-      const r = safe(f, null as unknown);
-      if (r) reports[path.basename(f, '.json')] = r;
-    }
-    const comments = safe(path.join(dir(), 'comments.json'), [] as unknown[]);
     const state = safe(path.join(dir(), 'state.json'), {} as unknown);
     const settings = safe(path.join(dir(), 'settings.json'), {} as unknown);
     // Помощники Claude, которые сейчас работают: файл пишут хуки. Нет файла — никто не работает. Старше часа — не показываем.
@@ -218,7 +360,15 @@ export function screenData(): Plugin {
     // отдельные чаты (sub-chats) — на экране как помощники: значок на пузыре и подсказка «отдельный чат: …»
     try {
       const raw = JSON.parse(fs.readFileSync(path.join(dir(), 'attached.chats.json'), 'utf8'));
-      if (Array.isArray(raw)) for (const c of raw) if (c?.bubble && Date.now() - +new Date(c.at) < 3 * 60 * 60 * 1000) helpers.push({ id: `chat:${c.session}`, bubble: c.bubble, title: c.title, at: c.at, chat: true });
+      // номер чата в приложении (screen chat link): значок на пузыре открывает сам чат
+      let side: { app?: string; bubble?: string }[] = [];
+      try {
+        const v = JSON.parse(fs.readFileSync(path.join(dir(), 'attached.sidechats.json'), 'utf8'));
+        if (Array.isArray(v)) side = v;
+      } catch {
+        /* привязок нет */
+      }
+      if (Array.isArray(raw)) for (const c of raw) if (c?.bubble && Date.now() - +new Date(c.at) < 3 * 60 * 60 * 1000) helpers.push({ id: `chat:${c.session}`, bubble: c.bubble, title: c.title, at: c.at, chat: true, app: side.find((x) => x.bubble === c.bubble)?.app });
     } catch {
       /* отдельных чатов нет */
     }
@@ -226,7 +376,8 @@ export function screenData(): Plugin {
     let nowLine: { main?: unknown; helpers?: unknown[] } = {};
     try {
       const raw = JSON.parse(fs.readFileSync(path.join(dir(), 'attached.now.json'), 'utf8'));
-      const live = (x: any) => x && typeof x.text === 'string' && Date.now() - +new Date(x.at) < 15 * 60 * 1000;
+      // строка «упёрся в лимит — продолжу в 18:05» живёт до сброса лимита (пузырь find-limit-forecast)
+      const live = (x: any) => x && typeof x.text === 'string' && (Date.now() - +new Date(x.at) < 15 * 60 * 1000 || Date.parse(x.until ?? '') > Date.now());
       nowLine = { main: live(raw?.main) ? raw.main : undefined, helpers: Object.values(raw?.helpers ?? {}).filter(live) };
     } catch {
       /* файла нет — сейчас ничего не идёт */
@@ -267,15 +418,7 @@ export function screenData(): Plugin {
     } catch {
       /* не удалось понять — честнее сказать «не жив» */
     }
-    // Правила пользователя — общий список на все проекты, лежит в домашней папке рядом с версиями программы.
-    let rules: unknown[] = [];
-    try {
-      const home = process.env.SCREEN_RELEASES ? path.dirname(path.resolve(process.env.SCREEN_RELEASES)) : path.join(process.env.HOME ?? root, '.ekran');
-      const raw = JSON.parse(fs.readFileSync(path.join(home, 'rules.json'), 'utf8'));
-      if (Array.isArray(raw)) rules = raw;
-    } catch {
-      /* правил ещё нет */
-    }
+    const rules = readRules();
     // Какая версия программы у этого экрана — от неё окно «Что нового» считает, что показать.
     // Подключённый проект: номер, который записала команда update (attached.pin.json), и прежний номер — с него начинается «что нового».
     // Рабочая папка и архив для другого человека: самый большой номер в заметках docs/whats-new.json.
@@ -333,7 +476,14 @@ export function screenData(): Plugin {
     // boot — отметка этого запуска программы: открытая вкладка сверяет её и перезагружается сама, когда программу обновили или перезапустили
     // что каждая задача трогала (решение 233): файлы, которые Claude писал и правил; ведёт хук «сейчас»
     const touched = safe(path.join(dir(), 'touched.json'), {} as unknown);
-    return { graph, messages, reports, comments, state, settings, helpers, now: nowLine, perm, update, touched, watch, rules, problems, serverTime: new Date().toISOString(), boot: `${BOOT}:${pageStamp() || 'dev'}`, version, versionKind, ...(versionFrom ? { versionFrom } : {}) };
+    // «Мой Claude» и панель «Claude сейчас»: точные проценты лимитов на весь аккаунт (приносит Claude из приложения или строка состояния)
+    let plan: unknown = null;
+    {
+      const u = readUsage() as { plan?: { name?: string | null; windows?: { id: string; pct: number; resetsAt: string | null }[] }; planAt?: string; planSource?: string; hist?: Record<string, [string, number, string][]> } | null;
+      // у каждого окна — прогноз «при таком темпе хватит до …» по истории процентов (пузырь find-limit-forecast)
+      if (u?.plan?.windows?.length && u.planAt) plan = { name: u.plan.name ?? null, at: u.planAt, source: u.planSource === 'cli' ? 'cli' : 'app', windows: u.plan.windows.map((w) => ({ ...w, ends: forecast(w, { at: u.planAt, hist: u.hist }) })) };
+    }
+    return { state, settings, helpers, now: nowLine, perm, plan, update, touched, watch, rules, problems, serverTime: new Date().toISOString(), boot: `${BOOT}:${pageStamp() || 'dev'}`, version, versionKind, ...(versionFrom ? { versionFrom } : {}) };
   };
 
   const send = (res: ServerResponse, code: number, body: unknown) => {
@@ -1059,7 +1209,8 @@ export function screenData(): Plugin {
         withBubble((b) => {
           was = b.remind ? { ...b.remind } : undefined;
           if (!at) delete b.remind;
-          else b.remind = { at: at.toISOString(), who: a.who === 'claude' ? 'claude' : 'me', ...(every ? { every } : {}), ...(a.note ? { note: String(a.note).slice(0, 200) } : {}), setAt: now };
+          // news — вернуть раньше, если по пузырю будет новое (find-snooze); только для «мне»: Claude-напоминание пузырь не прячет
+          else b.remind = { at: at.toISOString(), who: a.who === 'claude' ? 'claude' : 'me', ...(every ? { every } : {}), ...(a.note ? { note: String(a.note).slice(0, 200) } : {}), ...(a.who !== 'claude' && a.news ? { news: true } : {}), setAt: now };
         });
         const remindMine = JSON.stringify(readJson<any>(graphFile, null)?.bubbles?.find((x: any) => x.id === a.id)?.remind ?? null);
         remember('remind', titleOf(a.id), () =>
@@ -1085,7 +1236,11 @@ export function screenData(): Plugin {
             else if (b.status !== 'waiting' && b.status !== 'blocked') delete b.needs;
             delete b.reminded;
           }
-          if (snooze) b.remind = { ...(b.remind ?? {}), at: snooze.toISOString(), who: 'me', note: r?.note || b.remind?.note || undefined, setAt: now };
+          // отложил снова: «раньше, если новое» сохраняется, новое считается с этой минуты
+          if (snooze) {
+            const { newsFrom: _, ...rest } = b.remind ?? {};
+            b.remind = { ...rest, at: snooze.toISOString(), who: 'me', note: r?.note || b.remind?.note || undefined, ...(b.remind?.news || r?.news ? { news: true } : {}), setAt: now };
+          }
         });
         return { ok: true };
       }
@@ -1094,10 +1249,25 @@ export function screenData(): Plugin {
         const g = readJson<any>(graphFile, null);
         if (!g) return { fired: [] };
         const t = Date.now();
-        const fired: { id: string; who: string; title: string; note?: string; late?: boolean }[] = [];
+        const fired: { id: string; who: string; title: string; note?: string; late?: boolean; early?: boolean }[] = [];
         const mdir = path.join(dir(), 'messages');
+        const cms = readJson<any[]>(path.join(dir(), 'comments.json'), []);
         for (const b of g.bubbles ?? []) {
           const r = b.remind;
+          // «Спрятать до…»: срок не пришёл, но по пузырю новое от Claude — возвращается раньше (find-snooze)
+          const news = snoozeNews(b, cms, t);
+          if (news) {
+            fired.push({ id: b.id, who: 'me', title: b.title, note: T(`Вернулся раньше: ${news.ru}`, `Back early: ${news.en}`), early: true });
+            b.reminded = { at: now, note: r.note ?? '', before: b.status, needsBefore: b.status === 'waiting' || b.status === 'blocked' ? b.needs : undefined, early: news.kind, news: true };
+            b.status = 'waiting';
+            b.needs = T(`Напоминание: вернулся раньше — ${news.ru}`, `Reminder: back early — ${news.en}`);
+            (b.history ??= []).push({ at: now, type: 'note', by: 'screen', note: T(`Вернулся раньше срока: ${news.ru}`, `Back before its time: ${news.en}`) });
+            // повтор остаётся по расписанию; разовое напоминание сработало — его больше нет
+            if (r.every) r.newsFrom = now;
+            else delete b.remind;
+            b.updatedAt = now;
+            continue;
+          }
           if (!r?.at || b.archived || Date.parse(r.at) > t) continue;
           // срок прошёл больше двух минут назад — экран был выключен или компьютер спал
           fired.push({ id: b.id, who: r.who, title: b.title, note: r.note, late: t - Date.parse(r.at) > 120_000 });
@@ -1111,7 +1281,7 @@ export function screenData(): Plugin {
             // повторное срабатывание (отложил — снова пришло): пузырь уже золотой от напоминания, прежний статус берём из прошлой отметки.
             // Отметка могла остаться от давнего напоминания — тогда она не в счёт, статус берём настоящий
             const again = b.reminded && b.status === 'waiting' && String(b.needs ?? '').startsWith('Напоминание:') ? b.reminded : null;
-            b.reminded = { at: now, note: r.note ?? '', before: again ? (again.before ?? 'new') : b.status, needsBefore: again ? again.needsBefore : b.status === 'waiting' || b.status === 'blocked' ? b.needs : undefined };
+            b.reminded = { at: now, note: r.note ?? '', before: again ? (again.before ?? 'new') : b.status, needsBefore: again ? again.needsBefore : b.status === 'waiting' || b.status === 'blocked' ? b.needs : undefined, ...(r.news ? { news: true } : {}) };
             b.status = 'waiting';
             b.needs = `Напоминание: ${r.note || b.title}`;
           }
@@ -1151,6 +1321,20 @@ export function screenData(): Plugin {
             writeJson(file, list);
           }
         });
+        return { ok: true };
+      }
+      case 'unsplit': {
+        // «Остановить деление» (пользователь, 01.12.2026: «как отменить, как остановить»): пузырь перестаёт кипеть.
+        // Claude ещё не взялся — просьба «разбей» просто уходит; уже взялся — ему остаётся слово «стоп».
+        withBubble((b) => {
+          delete b.splitAsk;
+        });
+        const file = path.join(dir(), 'comments.json');
+        const list = readJson<any[]>(file, []);
+        const k = list.map((c) => c.bubbleId === a.id && c.author === 'user' && !c.read && /^(Разбей эту задачу на части|Split this task into part)/.test(c.text ?? '')).lastIndexOf(true);
+        if (k >= 0) list.splice(k, 1);
+        else list.push({ id: `c-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, bubbleId: a.id, author: 'user', text: T('Стоп: не разбивай эту задачу на части.', 'Stop: do not split this task into parts.'), at: new Date().toISOString(), read: false });
+        writeJson(file, list);
         return { ok: true };
       }
       case 'pinMove': {
@@ -1359,6 +1543,27 @@ export function screenData(): Plugin {
           if (!g2?.topics) throw new Error('групп уже нет — отменить нельзя');
           const rest = g2.topics.filter((t: any) => !cur.includes(t.id));
           g2.topics = [...cur.map((id) => g2.topics.find((t: any) => t.id === id)).filter(Boolean), ...rest];
+          g2.updatedAt = new Date().toISOString();
+          writeJson(graphFile, g2);
+        });
+        return { ok: true };
+      }
+      // Порядок очереди с экрана (list-views): перенос в «Списке» и в «Канбане». Пишет то же поле, что `screen queue`.
+      case 'queue': {
+        const g = readJson<any>(graphFile, null);
+        if (!g) throw new Error('graph.json не найден');
+        const ids: string[] = Array.isArray(a.ids) ? [...new Set<string>(a.ids.map(String))] : [];
+        const live = new Set(g.bubbles.filter((b: any) => !b.archived && b.status === 'new').map((b: any) => b.id));
+        if (!ids.length || ids.some((id) => !live.has(id))) throw new Error('порядок очереди: только новые задачи');
+        const was: string[] | undefined = g.queue ? [...g.queue] : undefined;
+        g.queue = ids;
+        g.updatedAt = now;
+        writeJson(graphFile, g);
+        remember('queue', '', () => {
+          const g2 = readJson<any>(graphFile, null);
+          if (!g2) throw new Error('graph.json не найден');
+          if (was) g2.queue = was;
+          else delete g2.queue;
           g2.updatedAt = new Date().toISOString();
           writeJson(graphFile, g2);
         });
@@ -1646,7 +1851,13 @@ export function screenData(): Plugin {
     }
     if (/\/screen\/(data|workspaces|\.backups|\.locks)(\/|$)/.test(plain) || plain.includes('/.ekran/')) return send(res, 403, { ok: false, error: 'отказано: данные отдаются только самому экрану' });
     try {
-      if (url === '/api/data' && req.method === 'GET') return send(res, 200, snapshot());
+      if (url === '/api/data' && req.method === 'GET') {
+        const have = new URL(req.url ?? '', 'http://x').searchParams.get('have') ?? '';
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        return res.end(snapshotText(/^[0-9a-f.-]{0,80}$/.test(have) ? have : ''));
+      }
       // «Проверить обновления» в настройках (решение 288): спросить GitHub сейчас, не дожидаясь суток
       if (url === '/api/update-check' && req.method === 'GET') {
         latestOnGithub(true);
@@ -1658,6 +1869,24 @@ export function screenData(): Plugin {
           /* не спросили — нет сети */
         }
         return send(res, 200, { latest, page: GITHUB_PAGE });
+      }
+      // «Экран сегодня: N% лимитов» в настройках, раздел «О программе»
+      if (url === '/api/limits' && req.method === 'GET') {
+        let v = readLimits();
+        if (!v || !(Date.now() - Date.parse(v.at ?? '') < LIMITS_EVERY)) {
+          refreshLimits();
+          // итога ещё нет совсем — подождать первый подсчёт (обычно пара секунд)
+          for (let i = 0; i < 75 && !v && limitsBusy; i++) await new Promise((r) => setTimeout(r, 200));
+          if (!v) v = readLimits();
+        }
+        return send(res, 200, { limits: v, busy: limitsBusy });
+      }
+      // «Мой Claude» (за флагом ?try=my-claude): из чего состоит начало разговора с Claude — только чтение, только этот компьютер
+      if (url === '/api/my-claude' && req.method === 'GET') {
+        const data = dir();
+        const at = data.indexOf(`${path.sep}.ekran${path.sep}`);
+        const project = at > 0 ? data.slice(0, at) : root;
+        return send(res, 200, await myClaude(project, readRules() as { text: string }[]));
       }
       if (url === '/api/usage' && req.method === 'POST') {
         usage((await readBody(req))?.events);
@@ -1871,7 +2100,11 @@ export function screenData(): Plugin {
         try {
           const g = readJson<any>(path.join(dir(), 'graph.json'), null);
           const t = Date.now();
-          if (!g?.bubbles?.some((b: any) => b.remind?.at && !b.archived && Date.parse(b.remind.at) <= t)) return;
+          const due = g?.bubbles?.some((b: any) => b.remind?.at && !b.archived && Date.parse(b.remind.at) <= t);
+          // спрятанные «до новостей» — смотрим, нет ли по ним нового (комментарии читаем, только если такие есть)
+          const hid = (g?.bubbles ?? []).filter((b: any) => b.remind?.news);
+          const cms = hid.length ? readJson<any[]>(path.join(dir(), 'comments.json'), []) : [];
+          if (!due && !hid.some((b: any) => snoozeNews(b, cms, t))) return;
           guardVersion(dir());
           const release = await acquireAsync(dir(), 'экран: напоминание');
           let res: any;

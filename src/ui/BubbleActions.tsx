@@ -9,8 +9,8 @@ import { Icon } from './Icon';
  * Что можно сделать с задачей (решение 260). Человеку — действия, а не статусы: статусы — отчёт Claude о работе.
  * Набор один и тот же в меню пузыря и в отчёте и зависит от того, где задача сейчас:
  *  · готово — «Принять» или «Доделать…» (с причиной);
- *  · идея в Копилке — «Взять в работу» или «Снять»;
- *  · всё остальное — «В Копилку» или «Отменить задачу…» (с причиной).
+ *  · идея — «Взять в работу» или «Снять»;
+ *  · всё остальное — «В идеи» или «На Изнанку».
  * Причина пишется одной строкой прямо здесь и не теряется, если закрыть окно (черновик).
  */
 export function BubbleActions({ bubble, onDone, where }: { bubble: Bubble; onDone?: () => void; where: string }) {
@@ -38,36 +38,36 @@ export function BubbleActions({ bubble, onDone, where }: { bubble: Bubble; onDon
                 {t('Примется вместе с целью', 'Accepted with its goal')}
               </span>
             ) : (
-              <button className="bact-main" onClick={() => run(() => actions.archive(bubble.id))}>
+              <button className="bact-main" data-hint={t('Работа сделана как надо. Пузырь уходит на Изнанку — там хранится всё принятое.', 'The work is done right. The bubble goes to the Underside, where everything accepted is kept.')} onClick={() => run(() => actions.archive(bubble.id))}>
                 <Icon name="check" size={15} stroke={2.4} />
                 {kids ? t('Принять всё', 'Accept all') : t('Принять', 'Accept')}
               </button>
             )}
             {/* «Доделать» — сразу, без вопроса «почему» (решение 273): что не так, Claude понимает сам */}
-            <button onClick={() => run(() => actions.sendBack(bubble.id, '', where))} title={t('Не готово — Claude сам поймёт, что не так, и доделает', 'Not done — Claude works out what is wrong and continues')}>
+            <button data-hint={t('Не готово. Claude сам перечитает задачу, поймёт, что не так, и доделает.', 'Not done. Claude rereads the task, works out what is wrong and finishes it.')} onClick={() => run(() => actions.sendBack(bubble.id, '', where))} title={t('Не готово — Claude сам поймёт, что не так, и доделает', 'Not done — Claude works out what is wrong and continues')}>
               <Icon name="restore" size={15} />
               {t('Доделать', 'Send back')}
             </button>
           </>
         ) : idea ? (
           <>
-            <button className="bact-main" onClick={() => run(() => actions.status(bubble.id, 'new', 'Взято из Копилки'))}>
+            <button className="bact-main" data-hint={t('Взять из идей: задача встаёт в очередь, Claude за неё возьмётся.', 'Take it out of the ideas: the task joins the queue and Claude will pick it up.')} onClick={() => run(() => actions.status(bubble.id, 'new', 'Взято из идей'))}>
               <Icon name="check" size={15} stroke={2.4} />
               {t('Взять в работу', 'Take it')}
             </button>
-            <button onClick={() => run(() => actions.cancel(bubble.id, 'идея снята'))}>
+            <button data-hint={t('Идея не нужна — уходит на Изнанку. Не удаляется, вернуть можно.', 'The idea is not needed: it goes to the Underside. Not deleted, you can bring it back.')} onClick={() => run(() => actions.cancel(bubble.id, 'идея снята'))}>
               <Icon name="archive" size={15} />
               {t('Снять', 'Drop')}
             </button>
           </>
         ) : (
           <>
-            <button onClick={() => run(() => actions.status(bubble.id, 'idea', 'Отложено в Копилку'))} >
+            <button data-hint={t('Отложить на потом: задача уходит с графа в идеи (лампочка в строке внизу) и ждёт, пока ты скажешь «берём».', 'Put it off: the task leaves the graph for the ideas (the bulb in the bottom bar) and waits until you say "take it".')} onClick={() => run(() => actions.status(bubble.id, 'idea', 'Отложено в идеи'))} >
               <Icon name="bulb" size={15} />
-              {t('В Копилку', 'To the stash')}
+              {t('В идеи', 'To ideas')}
             </button>
             {/* «Убрать» (menu-list): сразу на Изнанку, без вопроса «почему» — вернуть можно оттуда или «Отменить» внизу */}
-            <button onClick={() => run(() => actions.cancel(bubble.id, ''))}>
+            <button data-hint={t('Задача больше не нужна: уходит на Изнанку. Не удаляется, вернуть можно оттуда.', 'The task is no longer needed: it goes to the Underside. Not deleted, you can bring it back from there.')} onClick={() => run(() => actions.cancel(bubble.id, ''))}>
               <Icon name="archive" size={15} />
               {t('На Изнанку', 'To the Underside')}
             </button>

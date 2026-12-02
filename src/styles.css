@@ -214,7 +214,12 @@ a:hover { text-decoration: underline; }
 .app:has(.sheet) .problems { display: none; }
 
 /* встроенный в отчёт Экран (решение 254): только граф — без шапки, строки внизу, полки слева и кнопок по углам */
-:root[data-embed='1'] .chrome { display: none; }
+:root[data-embed='1']:not([data-try]):not([data-part]) .chrome { display: none; }
+/* кусок шапки в отчёте: видно только окно «Мой Claude» или панель «Claude сейчас» — тем же кодом, на своих местах */
+:root[data-part] body * { visibility: hidden; }
+:root[data-part='my-claude'] .my-panel, :root[data-part='my-claude'] .my-panel *, :root[data-part='brand'] .chrome-top > .brand, :root[data-part='brand'] .chrome-top > .brand * { visibility: visible; }
+:root[data-part='brand'] .chrome-top > .brand { pointer-events: none; }
+:root[data-part='my-claude'] .my-panel { max-height: calc(100% - 28px); }
 .embed-merge { position: fixed; z-index: 50; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 18px; }
 .embed-merge button { height: 28px; padding: 0 14px; border-radius: 14px; font-size: 13px; font-weight: 640; color: var(--ink-2); transition: background 0.2s, color 0.2s; }
 .embed-merge button:hover { background: var(--fill-2); color: var(--ink); }

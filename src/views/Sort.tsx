@@ -10,16 +10,16 @@ import { Boundary } from '../ui/Boundary';
 import './sort.css';
 
 /**
- * Разбор Копилки по одной карточке: → беру, ← убрать, ↓ потом.
- * Каждое решение сразу меняет данные теми же действиями, что и кнопки в Копилке: «Беру» — статус «новая»,
- * «Убрать» — на Изнанку. «Потом» данных не трогает: идея остаётся в Копилке. Отмена (⌘Z или название в корзине)
+ * Разбор идей по одной карточке: → беру, ← убрать, ↓ потом.
+ * Каждое решение сразу меняет данные теми же действиями, что и кнопки на странице идей: «Беру» — статус «новая»,
+ * «Убрать» — на Изнанку. «Потом» данных не трогает: идея остаётся идеей. Отмена (⌘Z или название в корзине)
  * просит сервер отменить ровно это решение — история пузыря остаётся чистой.
  */
 type V = 'take' | 'drop' | 'later';
 const FLY: Record<V, [number, number]> = { take: [1, 0], drop: [-1, 0], later: [0, 1] };
 const ORDER: V[] = ['take', 'later', 'drop'];
 
-/** Когда идею отложили: последний переход в Копилку, иначе — когда пузырь завели. */
+/** Когда идею отложили: последний переход в идеи, иначе — когда пузырь завели. */
 const putAside = (b: Bubble) => [...(b.history ?? [])].reverse().find((h) => h.type === 'status' && h.to === 'idea')?.at ?? b.createdAt;
 
 /** Сценка идеи — первый рисунок или живая сценка из её отчёта (как у пунктов «Что нового»). Нет — карточка без сценки. */
@@ -55,7 +55,7 @@ export function Sort({ ids, onClose }: { ids: string[]; onClose: () => void }) {
   const chain = useRef<Promise<unknown>>(Promise.resolve());
   const seq = useRef(0);
 
-  // Карточка помнит пузырь, даже когда он ушёл из Копилки: в корзине «Убрать» он уже на Изнанке.
+  // Карточка помнит пузырь, даже когда он перестал быть идеей: в корзине «Убрать» он уже на Изнанке.
   const cache = useRef(new Map<string, Bubble>());
   for (const b of graph.bubbles) if (ids.includes(b.id)) cache.current.set(b.id, b);
 
@@ -107,8 +107,8 @@ export function Sort({ ids, onClose }: { ids: string[]; onClose: () => void }) {
       setLog((l) => l.filter((h) => !(h.id === id && h.v === v)));
       setQueue((q) => [id, ...q.filter((x) => x !== id)]);
     };
-    if (v === 'take') run(id, () => post({ type: 'status', id, status: 'new', note: tc('Взято при разборе Копилки', 'Taken while sorting the Stash') }), undoLocal);
-    if (v === 'drop') run(id, () => post({ type: 'archive', id, reason: tc('Снято при разборе Копилки', 'Dropped while sorting the Stash') }), undoLocal);
+    if (v === 'take') run(id, () => post({ type: 'status', id, status: 'new', note: tc('Взято при разборе идей', 'Taken while sorting ideas') }), undoLocal);
+    if (v === 'drop') run(id, () => post({ type: 'archive', id, reason: tc('Снято при разборе идей', 'Dropped while sorting ideas') }), undoLocal);
   };
 
   /** Вернуть карточку в стопку: отменить решение по ней. Сервер отменяет ровно его, даже если оно не последнее. */
@@ -126,7 +126,7 @@ export function Sort({ ids, onClose }: { ids: string[]; onClose: () => void }) {
         const r = (await post({ type: 'undo', id, kind: h.v === 'take' ? 'status' : 'archive' })) as { kind: string | null; failed?: string };
         if (r.failed) throw new Error(r.failed);
         // экран перезапускали — сервер отмену забыл; возвращаем обратным действием
-        if (!r.kind) await post(h.v === 'take' ? { type: 'status', id, status: 'idea', note: tc('Возвращено при разборе Копилки', 'Returned while sorting the Stash') } : { type: 'restore', id });
+        if (!r.kind) await post(h.v === 'take' ? { type: 'status', id, status: 'idea', note: tc('Возвращено при разборе идей', 'Returned while sorting ideas') } : { type: 'restore', id });
       },
       () => {
         setQueue((q) => q.filter((x) => x !== id));
@@ -144,7 +144,7 @@ export function Sort({ ids, onClose }: { ids: string[]; onClose: () => void }) {
     onClose();
   };
 
-  // Клавиши разбора перехватываются раньше общих: Esc не уводит из Копилки, ⌘Z отменяет решение, а не что-то другое.
+  // Клавиши разбора перехватываются раньше общих: Esc не закрывает окно идей, ⌘Z отменяет решение, а не что-то другое.
   const keys = useRef({ decide, undo, close, finished });
   keys.current = { decide, undo, close, finished };
   useEffect(() => {
@@ -179,7 +179,7 @@ export function Sort({ ids, onClose }: { ids: string[]; onClose: () => void }) {
         <motion.section
           className="modal glass sort"
           role="dialog"
-          aria-label={t('Разбор Копилки по одной', 'Sorting the Stash one by one')}
+          aria-label={t('Разбор идей по одной', 'Sorting ideas one by one')}
           initial={{ opacity: 0, scale: 0.95, y: 16 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.12 } }}
@@ -215,7 +215,7 @@ export function Sort({ ids, onClose }: { ids: string[]; onClose: () => void }) {
                 ))}
                 {finished && (
                   <motion.div className="sort-end" initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: reduced ? 0 : 0.18, type: 'spring', stiffness: 300, damping: 28 }}>
-                    <b>{decided ? t(`Разобрано ${decided}`, `Sorted ${decided}`) : t('В Копилке пусто', 'The Stash is empty')}</b>
+                    <b>{decided ? t(`Разобрано ${decided}`, `Sorted ${decided}`) : t('Идей не осталось', 'No ideas left')}</b>
                     {decided > 0 && (
                       <span>
                         {t(`беру ${counts.take}, убрал ${counts.drop}, потом ${counts.later}`, `taken ${counts.take}, dropped ${counts.drop}, later ${counts.later}`)}

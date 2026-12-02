@@ -1,6 +1,6 @@
 /* Входящие — окно поверх графа (решение 236): затемнение, по центру стеклянное окно; граф и вкладки наверху на месте */
 .inbox-scrim { position: fixed; inset: 0; z-index: 4; /* под верхней панелью и строкой внизу: они остаются живыми */ display: grid; place-items: center; padding: 64px 16px 76px; background: color-mix(in oklab, var(--bg-0) 42%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
-/* Список и Копилка — по-прежнему полная страница (у них тот же класс .inbox) */
+/* Список — по-прежнему полная страница (тот же класс .inbox) */
 .inbox { position: absolute; inset: 0; z-index: 3; padding: 84px 16px 84px; /* снизу — место под строкой внизу: последнее сообщение прокручивается выше неё */ background: color-mix(in oklab, var(--bg-0) 70%, transparent); -webkit-backdrop-filter: blur(38px) saturate(150%); backdrop-filter: blur(38px) saturate(150%); }
 /* а Входящие — окно внутри затемнения */
 .inbox-scrim > .inbox { position: relative; inset: auto; z-index: auto; width: min(1000px, 100%); max-height: 100%; overflow: auto; padding: 22px 26px 28px; border-radius: 30px; background: color-mix(in oklab, var(--bg-0) 82%, transparent); -webkit-backdrop-filter: blur(40px) saturate(170%); backdrop-filter: blur(40px) saturate(170%); box-shadow: var(--glass-shadow), 0 60px 120px -40px rgba(20, 24, 60, 0.35); border: 0.5px solid var(--glass-edge); }
@@ -9,6 +9,8 @@
 .inbox-col { max-width: 1040px; margin: 0 auto; }
 .inbox-head { margin: 8px 4px 22px; }
 .inbox-head h1 { margin: 0; font-size: clamp(32px, 5vw, 44px); line-height: 1.05; font-weight: 730; letter-spacing: -0.034em; }
+.inbox-head.is-quiet { margin: 0 4px 14px; min-height: 8px; }
+.inbox-head.is-quiet .kb-sleep { margin: 0; font-size: 12.5px; }
 .inbox-head p { margin: 8px 0 0; max-width: 560px; font-size: 16px; line-height: 1.42; color: var(--ink-2); text-wrap: pretty; }
 .inbox-none { color: var(--ink-3); padding: 20px 4px; }
 .msg { margin-bottom: 18px; padding: 22px 24px 26px; border-radius: 30px; background: var(--sheet); border: 0.500px solid var(--glass-edge); box-shadow: var(--glass-shadow); }

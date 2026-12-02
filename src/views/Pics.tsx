@@ -5,6 +5,7 @@ import type { Bubble, Comment, Graph, Report } from '../types';
 import { fmtDay, fmtTime, groupOf, isImageName, media, plural, sameDay, type Lang } from '../lib';
 import { isVideoSrc } from '../report/CompareBoard';
 import { Icon } from '../ui/Icon';
+import { Win } from '../ui/Win';
 import { Viewer, type ViewItem } from '../ui/Viewer';
 import './pics.css';
 
@@ -140,7 +141,6 @@ export function Pics() {
 function PicsSheet() {
   const t = useT();
   const lang = useStore((s) => s.settings.lang);
-  const shot = useStore((s) => s.shot);
   const reduced = useStore(reducedMotion);
   const graph = useStore((s) => s.data.graph);
   const reports = useStore((s) => s.data.reports);
@@ -201,25 +201,13 @@ function PicsSheet() {
   }[tab];
   return (
     <>
-      {/* окно из строки внизу — как Входящие (решение 262): между верхней панелью и строкой, обе живые */}
-      <motion.div className="pics-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={close} />
-      <div className="pics-wrap">
-        <motion.section
-          className="pics glass"
-          initial={shot || reduced ? false : { opacity: 0, y: 24, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={reduced ? { opacity: 0, transition: { duration: 0.1 } } : { opacity: 0, scale: 0.97, y: 8, transition: { duration: 0.15 } }}
-          transition={{ type: 'spring', stiffness: 280, damping: 28 }}
-          role="dialog"
-          aria-label={t('Медиа', 'Media')}
-        >
-          <header className="pics-head">
-            <h2>{t('Медиа', 'Media')}</h2>
-            {pics.length > 0 && <span className="pics-count">{lang === 'ru' ? `${pics.length} из ${tasks} ${plural(tasks, 'задачи', 'задач', 'задач')}` : `${pics.length} from ${tasks} ${tasks === 1 ? 'task' : 'tasks'}`}</span>}
-            <button className="tool sheet-close" onClick={close} title="Esc" aria-label={t('Закрыть', 'Close')}>
-              <Icon name="close" />
-            </button>
-          </header>
+      {/* окно из строки внизу — общее с Входящими и Идеями (решение 297) */}
+      <Win
+        label={t('Медиа', 'Media')}
+        title={t('Медиа', 'Media')}
+        count={pics.length > 0 ? (lang === 'ru' ? `${pics.length} из ${tasks} ${plural(tasks, 'задачи', 'задач', 'задач')}` : `${pics.length} from ${tasks} ${tasks === 1 ? 'task' : 'tasks'}`) : undefined}
+        onClose={close}
+      >
           <div className="pics-seg" role="tablist" aria-label={t('Что показать', 'What to show')}>
             {TABS.map((x) => (
               <button key={x.id} role="tab" aria-selected={tab === x.id} className={tab === x.id ? 'on' : undefined} onClick={() => setTab(x.id)}>
@@ -256,8 +244,7 @@ function PicsSheet() {
               ))
             )}
           </div>
-        </motion.section>
-      </div>
+      </Win>
       <Viewer items={items} index={view} onIndex={setView} onOpen={(i) => openPic(visual[i])} openTitle={t('Открыть в пузыре: отчёт у этого места  ↩', 'Open in its bubble, at this spot  ↩')} />
     </>
   );

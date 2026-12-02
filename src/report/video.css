@@ -20,7 +20,7 @@
 
 /* большая кнопка посередине, пока видео не запускали */
 .videop-big { position: absolute; left: 50%; top: 50%; width: 68px; height: 68px; margin: -34px 0 0 -34px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: rgba(22, 24, 32, 0.42); -webkit-backdrop-filter: blur(14px) saturate(1.5); backdrop-filter: blur(14px) saturate(1.5); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 14px 34px -12px rgba(0, 0, 0, 0.65); transition: transform 0.4s var(--spring), background 0.2s var(--ease); z-index: 2; }
-.videop-big svg { fill: currentColor; transform: translateX(1.5px); filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.35)); }
+.videop-big svg { fill: currentColor; transform: translateX(-2px); /* треугольник в значке уже сдвинут вправо: ставим его центр почти в центр круга, с лёгким оптическим сдвигом */ filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.35)); }
 .videop-big:hover { transform: scale(1.08); background: rgba(22, 24, 32, 0.56); }
 .videop-big:active { transform: scale(0.94); }
 .videop.is-tile .videop-big { width: 46px; height: 46px; margin: -23px 0 0 -23px; }

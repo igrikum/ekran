@@ -34,13 +34,19 @@ interface Bubble {
   category: string;         // category id (the kind of work)
   topic?: string;           // project topic id; exactly one, if topics are set up
   sub?: string;             // subcategory
-  status: 'idea' | 'new' | 'working' | 'waiting' | 'done' | 'blocked'; // idea — in the Stash, not on the graph
+  status: 'idea' | 'new' | 'working' | 'waiting' | 'done' | 'blocked'; // idea — on the Ideas page, not on the graph
   weight: 1 | 2 | 3 | 4 | 5; // the scale of the task → the size of the bubble
   createdAt: string; updatedAt: string;
   quote?: string;           // a quote of the request for the report header
   needs?: string;           // what is needed from the user (waiting / blocked)
-  pinned?: boolean;
+  pinned?: boolean;         // a widget: a pinned bubble
+  pinAt?: { x: number; y: number }; // where the widget was dragged: top left corner as fractions of the screen; none — the column on the left
+  remind?: { at: string; who: 'me' | 'claude'; every?: 'day' | 'weekdays' | 'week' | 'month'; note?: string; setAt?: string;
+             news?: boolean; newsFrom?: string }; // a reminder (decision 230); news — "Hide until…", back earlier if there is news (decision 302)
+  reminded?: { at: string; note?: string; before?: Status; early?: 'report' | 'reply' | 'status' }; // the reminder went off
+  due?: string;             // a deadline (decision 248): does not hide the task, a badge counts the days
   goal?: string;           // a step of a goal: the id of the goal bubble (decision 239)
+  step?: number;            // the step number in the goal (decision 257); none — from the tail of the id ("goal-3")
   autopilot?: { on: boolean; limit?: number; ran?: number; at?: string; finished?: string }; // on a goal: autopilot over the steps
   demo?: boolean;           // a made-up task
   archived?: { at: string; reason?: string; by?: 'user' | 'claude' }; // the field exists → the bubble is on the Underside
@@ -170,7 +176,7 @@ The plugin watches the folder and sends the screen a `screen:data` event — aft
 
 ## Addresses
 
-`/#/` graph · `/#/list` list · `/#/ideas` the Stash · `/#/b/<id>` report · `/#/inbox` Inbox · `/#/back` the Underside · `/#/back/b/<id>` a report on the Underside.
+`/#/` graph, `/#/list` list, `/#/board` kanban (tasks in columns), `/#/ideas` ideas, `/#/b/<id>` report, `/#/inbox` Inbox, `/#/back` the Underside, `/#/back/b/<id>` a report on the Underside.
 Parameters for screenshots: `?theme=dark|light`, `?k=1.7&at=<id>` (scale and center), `?shot=1` (no animations and no summary), `?summary=1`, `?stories=<n>`, `?detail=brief|normal|full`, `?group=date`, `?since=<ISO>`, `?lang=en`.
 
 ## Addendum 2026-11-18
@@ -188,3 +194,9 @@ Parameters for screenshots: `?theme=dark|light`, `?k=1.7&at=<id>` (scale and cen
 - The graph has an optional `queue: [id]`: the order of new tasks set explicitly (`screen queue`). A bubble has `parallel: true`: the task is in nobody's way. A message has `via: "screen"`: said right on the screen. The file `attached.watch.json` — the watcher's mark (`pid`, `since`, `fired`, `woke`); it is not included in backups.
 - A bubble has an optional field `lesson: 1|2|3`: this is a lesson from the tutorial (placed by `screen tutorial`). A lesson is closed without a check block.
 - `state.json`: `seen: { <bubble>: time }` — when the user last opened the bubble. "New" is counted from this moment, and by it the `report` command decides whether the user has read a part.
+
+## Addition 2026-12-02
+
+- The `piece` block — a piece of Ekran in a report (decision 292): `bubbles: [id…]` — only these bubbles with the same code as on the graph; or `part: "my-claude" | "brand"` — the "My Claude" window or the "Claude now" panel; optional `caption`, `height`.
+- The user's rules live outside the data, in `~/.ekran/rules.json` (shared by all projects): `[{ text, quote?, at?, from?, pending?, iron? }]`. `pending` — suggested in an attached project and waiting for the user's "yes". `iron: { pattern, where?: ['report', 'code'], say? }` — an iron rule (decision 304): Ekran itself refuses text where it finds `pattern`.
+- Service marks (not part of a copy): `attached.pulse.json` — which repeating pieces of the per-message hint were shown last and on which message (`{ n, seen }`); `attached.ideas.json` — the upkeep of ideas (decision 293).

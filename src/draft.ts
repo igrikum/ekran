@@ -64,3 +64,11 @@ export function useDraft<T>(key: string | null, empty: T): [T, (v: T | ((p: T) =
   const clear = useCallback(() => set(empty), [set, empty]);
   return [value, set, clear];
 }
+
+/** Дописать текст в черновик поля, которого сейчас нет на экране (например, расшифровка микрофона пришла,
+ *  когда пузырь уже закрыли): вернулся в пузырь — текст в поле. */
+export function appendDraft(key: string, text: string) {
+  const prev = load<string>(key, '');
+  const next = prev.trim() ? `${prev.replace(/\s*$/, '')} ${text}` : text;
+  save(key, next, '');
+}

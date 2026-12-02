@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Bubble as B, Status } from '../types';
 import { actions, get, reducedMotion, resolvedTheme, set, track, useStore, useT, type Side } from '../store';
-import { STATUS_HUE, byTopic, changesSince, clamp, claudeTurn, fmtDay, fmtWhen, groupId, groupsAsTopics, groupsOf, radiusByLinks, radiusOf, shownAt, statusAt, queueOf, remindWhen, turnLineOf, doneAt, agoShort, asleep, dueInfo, stepsOf } from '../lib';
+import { answeredOf, STATUS_HUE, byTopic, changesSince, clamp, claudeTurn, fmtDay, groupId, groupsAsTopics, groupsOf, radiusByLinks, radiusOf, shownAt, statusAt, queueOf, remindWhen, firedText, turnLineOf, type TurnLine, doneAt, agoShort, asleep, dueInfo, stepsOf } from '../lib';
 import { Engine, sizeScale, type ClusterIn, type NodeIn } from './engine';
 import { StatusGlyph, STATUS_META } from '../ui/status';
 import { Icon } from '../ui/Icon';
@@ -11,7 +11,7 @@ import './graph.css';
 
 const PAD = { airy: 30, normal: 18, dense: 8 } as const;
 
-/** Пузырь стоит на обычном графе этой стороны. Идеи живут в Копилке, пузырь-виджет — слева, а не кругом на графе. */
+/** Пузырь стоит на обычном графе этой стороны. Идеи — на своей странице (решение 295, капля 293 отменена), пузырь-виджет — слева, а не кругом на графе. */
 // отложенная до срока (напоминание «мне» ещё не сработало) ждёт в «Позже», а не на графе (решение 243)
 // на Изнанке шаг, ушедший вместе со своей целью, лежит внутри неё — отдельным пузырём не стоит (решение 277)
 const onFace = (b: B, side: Side, later = false) =>
@@ -28,6 +28,9 @@ function weekKey(iso: string) {
 
 /** Текущий масштаб — отдельным маленьким сигналом, чтобы не перерисовывать весь интерфейс на каждый кадр. */
 export const zoomSignal = { k: 1, level: 1 as 0 | 1 | 2, listeners: new Set<() => void>() };
+
+/** Кусок Экрана в ответе (решение 292): ?only=a,b — на графе только эти пузыри, где бы они ни лежали */
+const ONLY = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('only')?.split(',').filter(Boolean) ?? null : null;
 
 export function GraphView({ side }: { side: Side }) {
   const t = useT();
@@ -159,10 +162,25 @@ export function GraphView({ side }: { side: Side }) {
   useEffect(() => {
     if (!tipId) return;
     let raf = 0;
+    let frame = 0;
+    // Сторону выбираем заново раз в 12 кадров: для этого меряются все пузыри. В остальные кадры карточка просто идёт
+    // за своим пузырём с той же стороны — меряется только он (ревизия 02.12.2026: при 500 пузырях это было каждый кадр).
+    const follow = (cur: string) => {
+      const o = els.current.get(tipId);
+      const g = (o?.querySelector('.bubble-glass') as HTMLElement | null) ?? o;
+      const root = rootRef.current;
+      if (!g || !root) return null;
+      const b = g.getBoundingClientRect();
+      const r = root.getBoundingClientRect();
+      const G = 14;
+      const x = cur === 'left' ? b.left - G : cur === 'right' ? b.right + G : b.left + b.width / 2;
+      const y = cur === 'below' ? b.bottom + G : cur === 'above' ? b.top - G : b.top + b.height / 2;
+      return { x: x - r.left, y: y - r.top, side: cur };
+    };
     const tick = () => {
       const el = tipEl.current;
       const cur = el?.classList.contains('flip') ? 'left' : el?.classList.contains('below') ? 'below' : el?.classList.contains('above') ? 'above' : 'right';
-      const p = placeTip(tipId, cur);
+      const p = frame++ % 12 === 0 ? placeTip(tipId, cur) : follow(cur);
       if (p && el) {
         el.style.left = `${p.x}px`;
         el.style.top = `${p.y}px`;
@@ -191,12 +209,13 @@ export function GraphView({ side }: { side: Side }) {
   }, [timeOpen]);
   const listOpen = timeOpen || timeLag;
 
-  // идеи живут в Копилке: на лицевой стороне графа только то, что решили делать
+  // идеи стоят своей каплей «Идеи» (решение 293): свёрнута, пока её не раскрыли
   // Пока открыта лента времени, на графе стоят все пузыри, которые когда-либо были на этой стороне:
   // те, что в выбранный момент ещё не появились или уже ушли, просто скрыты. Так прошлое видно целиком.
+  const leaving = useStore((st) => st.leaving);
   const bubbles = useMemo(
-    () => graph.bubbles.filter((b) => (listOpen ? side === 'back' ? !!b.archived : true : onFace(b, side, showLater))),
-    [graph, side, listOpen, showLater],
+    () => graph.bubbles.filter((b) => (ONLY ? ONLY.includes(b.id) : listOpen ? side === 'back' ? !!b.archived : true : onFace(b, side, showLater) || (side === 'front' && b.id === leaving))),
+    [graph, side, listOpen, showLater, leaving],
   );
   // Кто из них сейчас скрыт: на ленте — кого в выбранный момент не было; пока лента закрывается — всё, чего нет на обычном графе.
   const hidden = useMemo(() => {
@@ -366,6 +385,9 @@ export function GraphView({ side }: { side: Side }) {
       st.forEach((x, i) => slotOf.set(x.id, { parent: g.id, slot: i, slots: st.length }));
     }
     const nodes: NodeIn[] = bubbles.map((b) => ({ id: b.id, r: radii.get(b.id) ?? radiusOf(b), cluster: clusterOf(b), hue: hueOf(b), ...(slotOf.get(b.id) ?? {}) }));
+    // свёрнутые группы движок знает до раскладки: иначе при первой расстановке капля держала место всей группы
+    // и её отталкивало далеко от остальных (капля «Идеи» вставала на краю пустого поля)
+    e.folded = new Set(side === 'front' && !timeOpen ? get().folded : []);
     e.measure();
     // Человек смотрел весь граф целиком — после того как состав пузырей изменился (принял, открепил, вернул), граф снова
     // вписывается в окно сам. Если он был приближен к чему-то своему, вид не трогаем.
@@ -378,7 +400,6 @@ export function GraphView({ side }: { side: Side }) {
     // «ждёт» у законченной задачи уже ничего не держит: такую стрелку показываем только под курсором
     const over = new Set(graph.bubbles.filter((b) => b.archived || b.status === 'done').map((b) => b.id));
     const goalOf = new Map(graph.bubbles.filter((b) => b.goal).map((b) => [b.id, b.goal!]));
-    const shown = new Set(nodes.map((n) => n.id));
     // цель и её шаги (решения 257, 277): шаги стоят на орбите цели, лучи рисует движок; цепочка шагов видна только под курсором
     e.setData(
       nodes,
@@ -551,7 +572,11 @@ export function GraphView({ side }: { side: Side }) {
     let space = false;
     const typing = (el: EventTarget | null) => !!(el as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]');
     const keyDown = (ev: KeyboardEvent) => {
-      if (ev.code !== 'Space' || typing(ev.target) || get().open || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      if (ev.code !== 'Space' || typing(ev.target) || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      // граф смонтирован всегда, даже под Списком, Канбаном и окнами: пробел он берёт, только когда сам на виду —
+      // иначе пробел не листал Список, Канбан и Идеи (ревизия 02.12.2026)
+      const st = get();
+      if (st.open || st.view !== 'graph' || st.pics || st.morning !== 'off' || st.settingsOpen || st.help || st.myOpen || st.spotlight || st.menu) return;
       if ((ev.target as HTMLElement | null)?.closest?.('button, a, [role="tab"]')) return;
       ev.preventDefault();
       if (!space) root.classList.add('can-pan');
@@ -567,7 +592,12 @@ export function GraphView({ side }: { side: Side }) {
       root.classList.remove('can-pan');
     };
 
-    const bubbleOf = (target: EventTarget | null) => (target as HTMLElement | null)?.closest?.('.bubble') as HTMLElement | null;
+    // спрятанный пузырь (в свёрнутой капле, вне ленты времени) — не цель для мыши: нажатие и правая кнопка
+    // достаются капле и полю, а не невидимому пузырю под ними (решение 306)
+    const bubbleOf = (target: EventTarget | null) => {
+      const el = (target as HTMLElement | null)?.closest?.('.bubble') as HTMLElement | null;
+      return el && !(el.dataset.id && hiddenNow.current.has(el.dataset.id)) ? el : null;
+    };
     // Группы руками. Своими могут быть только темы проекта: «Без темы» и недели на Изнанке не трогаем.
     // Тем ещё нет — группы по виду работы ведут себя так же: в миг, когда перенос совершился (отпустил), они сами
     // становятся темами с теми же id, а затем выполняется само действие (решение 209). До этого данные не меняются.
@@ -759,7 +789,7 @@ export function GraphView({ side }: { side: Side }) {
       if (!A || !id) return;
       const k = E.cam.k;
       // свёрнутая группа — своей каплей, и как несомая, и как цель: тянутся друг к другу в обе стороны одинаково
-      const ab = E.body(A);
+      const ab = E.heldBody(A);
       const a = E.toScreen(ab.x, ab.y);
       let best: (typeof E.clusters)[number] | null = null;
       let gap = Infinity;
@@ -774,7 +804,10 @@ export function GraphView({ side }: { side: Side }) {
         }
       }
       const hit = E.clusterAt(p.x, p.y, 6, id);
-      const deep = !!best && gap < -0.35 * Math.min(ab.r, E.body(best).r) * k;
+      // Две развёрнутые группы ловят друг друга, когда круги зашли на треть. Если хоть одна — капля, хватает касания:
+      // капля-цель теперь ждёт, и «вплотную» — ясный знак (пользователь ставил две капли вплотную, и они не сливались).
+      const drop = !!best && (E.foldR(A) > 0 || E.foldR(best) > 0);
+      const deep = !!best && gap < (drop ? 0 : -0.35 * Math.min(ab.r, E.body(best).r) * k);
       dropKey = hit && isTopic(hit.key) && hit.key !== id ? hit.key : deep && best ? best.key : null;
       mark(dropKey ? [dropKey] : []);
       const B = dropKey ? (E.clusters.find((c) => c.key === dropKey) ?? best) : best;
@@ -802,8 +835,21 @@ export function GraphView({ side }: { side: Side }) {
         const mixHue = (from: number, t: number) => (from + (((((B.hue - from) % 360) + 540) % 360) - 180) * t + 360) % 360;
         mine.forEach((n, i) => E.tintNode(n.id, mixHue(n.hue, ease(clamp(P * 1.5 - ((dist[i] - lo) / span) * 0.5, 0, 1)))));
         E.tintCluster(id, mixHue(A.hue, ease(P)));
+      } else if (B && P > 0.01) {
+        // цель — капля свёрнутой группы: волне течь не от чего, вся несомая группа ровно перетекает в цвет капли
+        const mixHue = (from: number, t: number) => (from + (((((B.hue - from) % 360) + 540) % 360) - 180) * t + 360) % 360;
+        for (const n of E.nodes) if (n.cluster === id) E.tintNode(n.id, mixHue(n.hue, ease(P)));
+        E.tintCluster(id, mixHue(A.hue, ease(P)));
       } else tintGroup(id, null);
       root.classList.toggle('group-joining', !!dropKey);
+    };
+    /** Капля свёрнутой группы что-то впитала — чуть вздувается («бульк»). */
+    const gulp = (key: string) => {
+      const lab = labelOf(key);
+      lab?.classList.remove('is-gulp');
+      void lab?.offsetWidth;
+      lab?.classList.add('is-gulp');
+      window.setTimeout(() => lab?.classList.remove('is-gulp'), 700);
     };
     /** Всё, что рисовалось, пока тащили, — убрать. */
     const calm = () => {
@@ -964,12 +1010,18 @@ export function GraphView({ side }: { side: Side }) {
             to.appendChild(plus);
             setTimeout(() => plus.remove(), 1700);
           }
-          // свёрнутая группа сливается: раскрываем её, и её пузыри видно перетекают в соседнюю
-          if (get().folded.includes(id)) actions.fold(id);
+          // Свёрнутая сливается с развёрнутой: раскрываем её, и её пузыри видно перетекают в соседнюю.
+          // Цель свёрнута: несомая (капля или группа) втекает в её каплю, ничего не раскрывая; капля-цель «булькает».
+          // Отмена (⌘Z) вернёт несомую такой, какой она была, — свёрнутой или развёрнутой (wasFolded).
+          const wasFolded = get().folded.includes(id);
+          const intoDrop = get().folded.includes(into);
+          if (wasFolded && !intoDrop) actions.fold(id);
           e().mergeCluster(id, into);
+          const wait = e().reduced ? 0 : count * 60 + 400;
+          if (intoDrop) window.setTimeout(() => gulp(into), Math.max(0, wait - 200));
           // сервер записывает после того, как все пузыри влились: иначе ответ данных перекладывает их разом
           const gid = id;
-          setTimeout(() => void actions.topicMerge(gid, into, pos), e().reduced ? 0 : count * 60 + 400);
+          setTimeout(() => void actions.topicMerge(gid, into, pos, wasFolded), wait);
         } else if (id) {
           tintGroup(id, null);
           e().dropCluster(id);
@@ -990,14 +1042,7 @@ export function GraphView({ side }: { side: Side }) {
           E.release(nid);
           E.moveNode(nid, to);
           const title = groupTitle(to);
-          // капля свёрнутой группы впитала пузырь — чуть вздувается («бульк»)
-          if (get().folded.includes(to)) {
-            const lab = labelOf(to);
-            lab?.classList.remove('is-gulp');
-            void lab?.offsetWidth;
-            lab?.classList.add('is-gulp');
-            window.setTimeout(() => lab?.classList.remove('is-gulp'), 700);
-          }
+          if (get().folded.includes(to)) gulp(to);
           void actions
             .topic(nid, to, pos)
             .then(() => actions.did(`Перенесено в «${title}»`, `Moved to “${title}”`))
@@ -1030,12 +1075,28 @@ export function GraphView({ side }: { side: Side }) {
     };
     const hideTip = () => hoverTip(null, true);
     const menu = (ev: MouseEvent) => {
+      // меню группы (решение 306): правая кнопка по названию группы или по свёрнутой капле. Пузыри, спрятанные в капле,
+      // в счёт не идут — раньше правая кнопка попадала в них и открывала меню чужого пузыря
+      const groupMenu = (key: string) => {
+        ev.preventDefault();
+        clearTimeout(press);
+        mode = 'none';
+        set({ menu: { id: key, x: ev.clientX, y: ev.clientY, group: true } });
+      };
+      const label = (ev.target as HTMLElement).closest?.('.cluster-label') as HTMLElement | null;
+      if (label?.dataset.key && side === 'front') return groupMenu(label.dataset.key);
       const b = bubbleOf(ev.target);
-      if (!b?.dataset.id) return;
-      ev.preventDefault();
-      clearTimeout(press);
-      mode = 'none';
-      set({ menu: { id: b.dataset.id, x: ev.clientX, y: ev.clientY } });
+      if (b?.dataset.id) {
+        ev.preventDefault();
+        clearTimeout(press);
+        mode = 'none';
+        set({ menu: { id: b.dataset.id, x: ev.clientX, y: ev.clientY } });
+        return;
+      }
+      if (side !== 'front') return;
+      const p = local(ev);
+      const c = e().clusterAt(p.x, p.y, 4);
+      if (c && e().foldR(c) > 0) groupMenu(c.key);
     };
     const dbl = (ev: MouseEvent) => {
       if (bubbleOf(ev.target)) return;
@@ -1113,6 +1174,15 @@ export function GraphView({ side }: { side: Side }) {
     for (const h of helpers ?? []) if (h.bubble) m.set(h.bubble, [...(m.get(h.bubble) ?? []), h]);
     return m;
   }, [helpers]);
+  // Подписи под пузырями считаются один раз и не пересчитываются на каждую смену строки «что делается»:
+  // от неё зависят только задачи в работе — их подпись считается при каждом кадре отрисовки (ревизия 02.12.2026)
+  const helpersOn = useCallback((id: string) => (side === 'front' ? (helpersBy.get(id) ?? []) : []), [side, helpersBy]);
+  const baseLines = useMemo(() => {
+    const m = new Map<string, TurnLine | null>();
+    if (side !== 'front' || time != null) return m;
+    for (const b of bubbles) if (b.status !== 'working') m.set(b.id, turnLineOf(graph, b, { turn: turn.has(b.id), lang, queue, helpers: helpersOn(b.id).filter((h) => !h.chat).length, result: reports[b.id]?.tldr || b.summary, brief: true }));
+    return m;
+  }, [bubbles, graph, side, time, turn, lang, queue, helpersOn, reports]);
 
   const now = Date.now();
   const rangeFrom = range === 'today' ? new Date().setHours(0, 0, 0, 0) : range === 'week' ? now - 7 * 864e5 : 0;
@@ -1169,8 +1239,10 @@ export function GraphView({ side }: { side: Side }) {
             (statuses.length > 0 && !statuses.includes(status)) ||
             (rangeFrom > 0 && +new Date(b.updatedAt) < rangeFrom);
           // одна подпись под пузырём: что делается, что нужно, когда Claude возьмётся или что вышло
-          const hs = side === 'front' ? (helpersBy.get(b.id)?.length ?? 0) : 0;
-          const line = side === 'front' && time == null ? turnLineOf(graph, b, { turn: turn.has(b.id), lang, now: nowLine, queue, helpers: hs, result: reports[b.id]?.tldr || b.summary, brief: true }) : null;
+          const hsAll = helpersOn(b.id);
+          const hs = hsAll.filter((h) => !h.chat).length;
+          const chatH = hsAll.find((h) => h.chat);
+          const line = side === 'front' && time == null ? (b.status === 'working' ? turnLineOf(graph, b, { turn: turn.has(b.id), lang, now: nowLine, queue, helpers: hs, result: reports[b.id]?.tldr || b.summary, brief: true }) : (baseLines.get(b.id) ?? null)) : null;
           // на Изнанке и в прошлом подпись — то, чем задача была: её итог или описание
           const caption = side === 'front' && time == null ? (line?.text ?? '') : reports[b.id]?.tldr || b.summary;
           return (
@@ -1184,6 +1256,7 @@ export function GraphView({ side }: { side: Side }) {
               changed={changed.has(b.id)}
               unread={unreadBy.get(b.id) ?? 0}
               helpers={hs}
+              chat={chatH ? { title: chatH.title, app: chatH.app } : undefined}
               line={caption}
               lineYou={line?.who === 'you'}
               queue={side === 'front' && time == null && status === 'new' ? (queue.get(b.id)?.n ?? 0) : 0}
@@ -1219,7 +1292,9 @@ export function GraphView({ side }: { side: Side }) {
               ? `${t('Убрано', 'Archived')}: ${b.archived.reason}`
               : t('В архиве', 'Archived')
             : helpers.length
-              ? `${t('Субагенты', 'Subagents')}: ${helpers.map((h) => h.title).join(', ')}`
+              ? helpers.some((h) => h.chat)
+                ? `${t('Отдельный чат', 'Separate chat')}: ${helpers.filter((h) => h.chat).map((h) => h.title.replace(/^отдельный чат: /, '')).join(', ')}`
+                : `${t('Помощники', 'Helpers')}: ${helpers.map((h) => h.title).join(', ')}`
               : time == null && turn.has(b.id)
                 ? awake
                   ? t('Ты ответил — я уже берусь', 'You answered — I am on it')
@@ -1238,7 +1313,7 @@ export function GraphView({ side }: { side: Side }) {
                         ? t('В работе', 'In progress')
                         : STATUS_META[st][lang];
           // открытый вопрос с вариантами — прямо здесь, ответ одной кнопкой (решение 231)
-          const answered = new Set(comments.filter((c) => c.bubbleId === b.id && c.author === 'user' && c.answerTo).map((c) => c.answerTo));
+          const answered = answeredOf(comments, b.id);
           const openQs = back || time != null ? [] : (rep?.blocks ?? []).flatMap((bl) => (bl.type === 'needs' ? bl.items.filter((q) => !answered.has(q.id) && (q.options?.length ?? 0) > 0).map((q) => ({ ...q, blockId: bl.id })) : []));
           const oq = openQs[0];
           // сработавшее напоминание тебе: в подсказке «Готово» и «Отложить» — пузырь открывать не нужно
@@ -1286,7 +1361,7 @@ export function GraphView({ side }: { side: Side }) {
               )}
               {fired && (
                 <div className="hn-ask is-remind">
-                  <b>{fired.note || t('Напоминание', 'Reminder')}</b>
+                  <b>{firedText(fired, lang)}</b>
                   <div className="hn-opts">
                     {(
                       [
@@ -1373,6 +1448,8 @@ interface NodeProps {
   unread: number;
   /** Сколько помощников Claude сейчас работает над этой задачей. */
   helpers: number;
+  /** Пузырём занят отдельный чат (своя сессия): свой значок, нажатие открывает чат. */
+  chat?: { title: string; app?: string };
   /** Серая подпись под пузырём вблизи: что делается, что нужно от пользователя, когда Claude возьмётся или что вышло. */
   line: string;
   /** Строка говорит о том, что нужно от пользователя. */
@@ -1399,7 +1476,6 @@ const NEW_GROUP_HUES = [25, 220, 295, 85, 175, 335, 260, 140, 55, 120];
 /** Карточка группы: её название и цвет. Меняется сразу, отменяется плашкой «Отменить». */
 function GroupCard({ at, onClose }: { at: { key: string; x: number; y: number; above?: number }; onClose: () => void }) {
   const t = useT();
-  const lang = useStore((s) => s.settings.lang);
   const topic = useStore((s) => s.data.graph?.topics?.find((x) => x.id === at.key));
   const shown = topic?.title ?? ''; // название темы — на языке разговора
   const [name, setName] = useState(shown);
@@ -1482,7 +1558,7 @@ function stepsByGoal(g: { bubbles: B[] }) {
   return m;
 }
 
-const BubbleNode = memo(function BubbleNode({ b, hue, status: real, turn, dim, changed, unread, helpers, line, lineYou, queue, focus, open, back, lang, attach, r, was, latest }: NodeProps) {
+const BubbleNode = memo(function BubbleNode({ b, hue, status: real, turn, dim, changed, unread, helpers, chat, line, lineYou, queue, focus, open, back, lang, attach, r, was, latest }: NodeProps) {
   // Ответил на все вопросы — пузырь перестаёт просить внимания. Значок работы он не получает:
   // Claude за него ещё не взялся, и крутящееся кольцо читалось как «думает над этим».
   const status: Status = turn ? 'new' : real;
@@ -1509,11 +1585,12 @@ const BubbleNode = memo(function BubbleNode({ b, hue, status: real, turn, dim, c
   // «Разбить на части» (hold-split): кипит и течёт, пока Claude разбивает и пока части в работе; все готовы — ровный круг
   // чат ждёт разрешения над этой задачей (perm-notice) — оранжевое кольцо
   const permWait = useStore((s) => !back && s.data.perm?.bubble === b.id);
+  const leavingMe = useStore((st) => st.leaving === b.id);
   const boiling = !back && !!b.splitAsk && status !== 'done' && (!isGoal || gDone < gTotal);
   return (
     <div
       ref={ref}
-      className={`bubble hue${dim ? ' dim' : ''}${open ? ' is-open' : ''}${was ? ' was-here' : ''}${attention ? ' attention' : ''}${b.demo ? ' demo' : ''}${b.alarm && !back && status !== 'done' ? ' alarm' : ''}${latest && status === 'done' ? ' is-latest' : ''}${!back && asleep(b) ? ' is-later' : ''}${boiling ? ' is-boiling' : ''}${permWait ? ' perm-wait' : ''}`}
+      className={`bubble hue${dim ? ' dim' : ''}${open ? ' is-open' : ''}${was ? ' was-here' : ''}${attention ? ' attention' : ''}${b.demo ? ' demo' : ''}${b.alarm && !back && status !== 'done' ? ' alarm' : ''}${latest && status === 'done' ? ' is-latest' : ''}${!back && asleep(b) ? ' is-later' : ''}${boiling ? ' is-boiling' : ''}${leavingMe ? ' is-leaving' : ''}${permWait ? ' perm-wait' : ''}`}
       data-id={b.id}
       data-family={b.goal ?? (isGoal ? b.id : undefined)}
       data-step={b.goal ? '' : undefined}
@@ -1530,6 +1607,22 @@ const BubbleNode = memo(function BubbleNode({ b, hue, status: real, turn, dim, c
         }
       }}
     >
+      {/* «Стоп» деления — вне .bubble-body: тело пузыря кипит и дёргается, кнопка стоит на месте */}
+      {boiling && (
+        <button
+          className="bubble-boil-stop"
+          title={lang === 'ru' ? 'Остановить деление на части' : 'Stop splitting into parts'}
+          aria-label={lang === 'ru' ? 'Остановить деление на части' : 'Stop splitting into parts'}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            void actions.unsplit(b.id);
+          }}
+        >
+          <Icon name="close" size={12} stroke={2.6} />
+          <span>{lang === 'ru' ? 'Стоп' : 'Stop'}</span>
+        </button>
+      )}
       <div className="bubble-body">
         {(attention || (b.alarm && !back && status !== 'done')) && <span className="bubble-pulse" />}
         <span className="bubble-glass" />
@@ -1541,6 +1634,24 @@ const BubbleNode = memo(function BubbleNode({ b, hue, status: real, turn, dim, c
         <span className={`bubble-pip${queue > 0 && !stepN ? ' is-queue' : ''}${stepN && status !== 'done' ? ' is-step' : ''}`} title={stepN ? (lang === 'ru' ? `Шаг ${stepN} из ${stepOf}` : `Step ${stepN} of ${stepOf}`) : queue > 0 ? (lang === 'ru' ? (queue === 1 ? 'Следующая на очереди' : `В очереди: ${queue}-я`) : queue === 1 ? 'Next in line' : `Queued: #${queue}`) : undefined}>
           {stepN && status !== 'done' && status !== 'working' && status !== 'waiting' ? <b>{stepN}</b> : queue > 0 && !stepN ? <b>{queue}</b> : <StatusGlyph status={status} size={15} />}
         </span>
+        {/* отдельный чат — не помощник: своя сессия со своей памятью (side-chat-look). Значок «чат» с живой точкой; нажал — открылся сам чат в приложении */}
+        {chat && (
+          <button
+            className="bubble-chat"
+            aria-label={lang === 'ru' ? 'Отдельный чат' : 'Separate chat'}
+            title={lang === 'ru' ? `Этим пузырём занят отдельный чат «${chat.title.replace(/^отдельный чат: /, '')}». ${chat.app ? 'Нажми — откроется он сам.' : 'Итог он положит сюда.'}` : `A separate chat is on this bubble: “${chat.title.replace(/^отдельный чат: /, "")}”. ${chat.app ? 'Click to open it.' : 'It will put the result here.'}`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (chat.app) window.location.href = `claude://claude.ai/epitaxy/${chat.app}`;
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M2 3.6A1.6 1.6 0 0 1 3.6 2h6.2a1.6 1.6 0 0 1 1.6 1.6v3.9a1.6 1.6 0 0 1-1.6 1.6H6.1L3.6 11V9.1A1.6 1.6 0 0 1 2 7.5z" fill="currentColor" />
+              <path d="M12.6 5.6h.3A1.6 1.6 0 0 1 14.5 7.2v3.6a1.6 1.6 0 0 1-1.6 1.6v1.8l-2.4-1.8H8.4a1.6 1.6 0 0 1-1.6-1.6v-.3h3a2.8 2.8 0 0 0 2.8-2.8z" fill="currentColor" opacity="0.7" />
+            </svg>
+          </button>
+        )}
         {helpers > 0 && (
           <span className="bubble-helpers" title={lang === 'ru' ? `Над задачей работают субагенты: ${helpers}` : `Subagents at work: ${helpers}`}>
             <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
@@ -1585,7 +1696,7 @@ const BubbleNode = memo(function BubbleNode({ b, hue, status: real, turn, dim, c
           и короткая серая подпись: что делается, что нужно, после чего возьмётся или что вышло. */}
       <div className={`bubble-caption${lineYou ? ' is-you' : ''}`}>
         <span className="bubble-status" style={{ ['--sc' as string]: STATUS_META[status].color }}>
-          {b.alarm && !back && status !== 'done' ? (lang === 'ru' ? 'Сломалось — чиню' : 'Broken — fixing') : turn ? (lang === 'ru' ? 'Ты ответил' : 'You answered') : queue > 0 && !stepN ? (lang === 'ru' ? (queue === 1 ? 'Следующая' : `В очереди, ${queue}`) : queue === 1 ? 'Next' : `Queued, ${queue}`) : latest && status === 'done' ? (lang === 'ru' ? `Готово последней, ${agoShort(latest, lang)}` : `Done last, ${agoShort(latest, lang)}`) : STATUS_META[status][lang]}
+          {boiling ? (lang === 'ru' ? 'Claude делит на шаги' : 'Claude is splitting it into steps') : b.alarm && !back && status !== 'done' ? (lang === 'ru' ? 'Сломалось — чиню' : 'Broken — fixing') : turn ? (lang === 'ru' ? 'Ты ответил' : 'You answered') : queue > 0 && !stepN ? (lang === 'ru' ? (queue === 1 ? 'Следующая' : `В очереди, ${queue}`) : queue === 1 ? 'Next' : `Queued, ${queue}`) : latest && status === 'done' ? (lang === 'ru' ? `Готово последней, ${agoShort(latest, lang)}` : `Done last, ${agoShort(latest, lang)}`) : STATUS_META[status][lang]}
           {stepN ? (lang === 'ru' ? `, шаг ${stepN} из ${stepOf}` : `, step ${stepN} of ${stepOf}`) : ''}
           {b.demo ? (lang === 'ru' ? ', демо' : ', demo') : ''}
           {b.lesson ? (lang === 'ru' ? `, урок ${b.lesson}` : `, lesson ${b.lesson}`) : ''}
@@ -1596,7 +1707,7 @@ const BubbleNode = memo(function BubbleNode({ b, hue, status: real, turn, dim, c
             {gDone >= gTotal ? '' : gOn ? (lang === 'ru' ? ', идёт' : ', running') : b.autopilot?.at ? (lang === 'ru' ? ', пауза' : ', paused') : lang === 'ru' ? ', не запущена' : ', not started'}
           </span>
         )}
-        {line && <span className="bubble-line">{line}</span>}
+        {boiling ? <span className="bubble-line">{lang === 'ru' ? 'передумал — нажми «Стоп»' : 'changed your mind — press Stop'}</span> : line && <span className="bubble-line">{line}</span>}
       </div>
     </div>
   );

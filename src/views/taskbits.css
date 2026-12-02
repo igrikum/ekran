@@ -1,0 +1,25 @@
+/* Общие кусочки строки «Списка» и карточки «Канбана» (list-views): вопрос с кнопками, напоминание, «Принять / Доделать», строка «что делается». */
+.tb-ask { min-width: 0; }
+.tb-ask p { margin: 5px 0 0; font-size: 13px; line-height: 1.38; font-weight: 560; color: var(--ink); overflow-wrap: anywhere; }
+.tb-ask.is-remind p { display: flex; align-items: center; gap: 5px; color: color-mix(in oklab, var(--warn) 55%, var(--ink)); }
+.tb-opts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.tb-opts button { max-width: 100%; height: 28px; padding: 0 12px; border-radius: 14px; font-size: 12.5px; font-weight: 600; background: color-mix(in oklab, var(--card) 70%, transparent); box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--warn) 55%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: transform 0.3s var(--spring), background 0.2s, color 0.2s; }
+.tb-opts button:hover { background: var(--accent); color: var(--on-color); box-shadow: none; transform: scale(1.04); }
+.tb-opts button:active { transform: scale(0.95); }
+.tb-more { display: block; margin-top: 6px; font-style: normal; font-size: 11.5px; color: var(--ink-3); }
+
+/* что делается сейчас: живая строка — с пульсом, как под пузырём на графе */
+.tb-work { display: flex; align-items: baseline; gap: 6px; margin-top: 5px; font-size: 12.5px; line-height: 1.38; color: var(--ink-2); overflow-wrap: anywhere; }
+.tb-work.is-live { color: color-mix(in oklab, var(--work) 70%, var(--ink)); font-weight: 560; }
+.tb-work.is-live::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--work); transform: translateY(-1px); animation: tb-pulse 1.6s ease-in-out infinite; }
+@keyframes tb-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in oklab, var(--work) 22%, transparent); } }
+:root[data-motion='reduced'] .tb-work.is-live::before { animation: none; }
+
+.tb-done { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+.tb-done button { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 12px; border-radius: 15px; font-size: 13px; font-weight: 640; cursor: pointer; white-space: nowrap; transition: transform 0.3s var(--spring), background 0.2s, color 0.2s; }
+.tb-done.is-small button { height: 24px; padding: 0 9px; border-radius: 12px; font-size: 12px; }
+.tb-back { color: var(--ink-2); }
+.tb-back:hover { background: var(--fill-2); color: var(--ink); }
+.tb-accept { color: #fff; background: var(--ok); }
+.tb-accept:hover { transform: scale(1.05); }
+:root[data-theme='dark'] .tb-accept { color: #10121a; }

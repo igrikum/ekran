@@ -33,23 +33,27 @@
 
 .brand { display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 15px 0 5px; border-radius: 22px; text-align: left; transition: transform 0.4s var(--spring); }
 .brand { position: relative; }
-/* есть новое с прошлого захода — точка на плече Блика, внутри его круга: на название она не налезает */
-.brand-face { position: relative; flex: none; display: grid; }
-.brand-dot { position: absolute; right: -1px; top: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--glass-strong); }
-/* «N ждут тебя» — первой: это главное для человека; строка «что делается сейчас» идёт за ней */
-.brand-line.has-yours { color: var(--ink-2); }
-.brand-yours { flex: none; font-weight: 640; color: var(--ink); }
 .brand:hover { transform: scale(1.02); }
 .brand:active { transform: scale(0.98); }
 .brand-text { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
-.brand-name { font-size: 15px; font-weight: 680; letter-spacing: -0.015em; white-space: nowrap; }
-.brand-line { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
-/* что Claude делает прямо сейчас: на месте счётчика, с живой точкой; длинное обрезается, целиком — в подсказке */
-.brand-line.is-now { display: flex; align-items: center; gap: 6px; max-width: 250px; color: var(--accent-ink); font-weight: 590; }
-.brand-line.is-now span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.brand-line.is-now i, .bubble-now i { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: now-dot 1.4s var(--ease) infinite; }
+/* «Claude сейчас» (my-claude-one): сверху — что Claude делает, снизу — сколько чатов работает и полоска лимитов */
+.brand-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; font-weight: 660; letter-spacing: -0.012em; white-space: nowrap; }
+.brand-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.brand-name.is-now { color: var(--accent-ink); font-size: 13.5px; font-weight: 620; }
+.brand-line { display: flex; align-items: center; gap: 8px; margin-top: 3px; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
+.brand-chats { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.brand-chats.is-icon { flex: none; display: inline-flex; align-items: center; gap: 3px; font-weight: 650; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.brand-chats.is-icon + .brand-limit { margin-left: 4px; }
+.brand-limit { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-left: auto; }
+.brand-limit .my-meter { width: 64px; height: 5px; border-radius: 3px; }
+.brand-limit b { font-size: 11px; font-weight: 650; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.brand-limit.is-high b { color: var(--bad); }
+.brand-line:not(:has(.brand-chats)) .brand-limit { margin-left: 0; }
+/* окно «Мой Claude» вырастает из панели — пока оно открыто, на месте панели стоит оно само */
+.brand.on { visibility: hidden; }
+.brand-name.is-now i, .bubble-now i { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: now-dot 1.4s var(--ease) infinite; }
 @keyframes now-dot { 50% { opacity: 0.35; transform: scale(0.7); } }
-:root[data-motion='reduced'] .brand-line.is-now i, :root[data-motion='reduced'] .bubble-now i { animation: none; }
+:root[data-motion='reduced'] .brand-name.is-now i, :root[data-motion='reduced'] .bubble-now i { animation: none; }
 
 .seg { display: inline-flex; padding: 4px; border-radius: 22px; gap: 2px; height: 44px; }
 .seg button { display: inline-flex; align-items: center; gap: 7px; padding: 0 15px; border-radius: 18px; font-size: 14px; font-weight: 590; color: var(--ink-2); transition: background 0.3s var(--ease), color 0.2s, transform 0.3s var(--spring); white-space: nowrap; }
@@ -57,9 +61,8 @@
 /* правило 1 (решение 245): значок или вкладка в панели — мягкая подложка при наведении, лёгкое сжатие при нажатии */
 .seg button:not([aria-selected='true']):not([aria-pressed='true']):hover { background: var(--fill-2); }
 .seg button.seg-icon { padding: 0 12px; }
-/* вкладки видов — значками; слово только у открытой. Цифра Копилки — мелко и серо, без подложки */
+/* вкладки видов — значками; слово только у открытой */
 .seg-views button.seg-icon { padding: 0 13px; gap: 3px; }
-.seg-views button.seg-icon .seg-count { min-width: 0; height: auto; padding: 0; background: none; font-size: 10.5px; font-weight: 650; color: var(--ink-3); align-self: flex-start; margin-top: 9px; }
 .seg button:active { transform: scale(0.94); }
 .seg button[aria-selected='true'] { background: var(--glass-strong); color: var(--ink); box-shadow: 0 0 0 0.5px var(--hairline), 0 2px 8px -2px rgba(20, 24, 60, 0.18); }
 :root[data-theme='dark'] .seg button[aria-selected='true'] { background: rgba(255, 255, 255, 0.14); }
@@ -77,7 +80,6 @@
 .chrome-top > .tools:not(.is-wish) { width: var(--top-w); justify-content: space-evenly; }
 .seg-views button[aria-selected='true'] { flex: 1; justify-content: center; }
 .seg-views button.seg-icon { padding: 0 11px; }
-.seg-views button[aria-selected='true'] .seg-count { display: none; }
 .seg-views button.seg-media[aria-pressed='true'] { color: var(--accent); }
 /* поле пожелания или помидора — на месте группы: остальные значки уступают ему место */
 .tools.is-wish > :not(.wish), .tools.is-pomo > :not(.pomo) { display: none; }
@@ -90,8 +92,7 @@
   .chrome-top > .tools:not(.is-wish) { justify-content: center; }
 }
 .brand-text, .brand-line { min-width: 0; max-width: 100%; }
-.brand-line { overflow: hidden; text-overflow: ellipsis; }
-.brand-line.is-now { max-width: 100%; }
+.brand-text { flex: 1; }
 .tool { position: relative; display: inline-grid; place-items: center; grid-auto-flow: column; gap: 5px; min-width: 36px; height: 36px; padding: 0 9px; border-radius: 18px; color: var(--ink-2); transition: background 0.2s, color 0.2s, transform 0.35s var(--spring); }
 .tool:hover { background: var(--fill-2); color: var(--ink); }
 .tool:active { transform: scale(0.94); }
@@ -223,8 +224,10 @@
 .inbox-back:active { transform: scale(0.96); }
 .inbox-back span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.seg-count { font-style: normal; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--ink-2); background: var(--fill-2); }
 @media (max-width: 900px) { .seg button { padding: 0 11px; } }
-/* Копилка пополнилась с прошлого захода (stash-flow): синяя точка у числа — видно, куда пузырь делся */
-.seg-views .seg-count.is-new { position: relative; color: var(--accent); }
-.seg-views .seg-count.is-new::after { content: ''; position: absolute; right: -6px; top: -2px; width: 6px; height: 6px; border-radius: 3px; background: var(--accent); box-shadow: 0 0 0 1.5px var(--glass-strong); }
+
+/* свернуть виджет (решение 307): уголок справа в шапке; тихий, пока не навёл на виджет. Свёрнутый — одна шапка */
+.shelf-fold { flex: none; width: 22px; height: 22px; margin-right: -4px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-3); opacity: 0; transition: opacity 0.18s, background 0.18s, color 0.18s; cursor: pointer; }
+.shelf:hover .shelf-fold, .shelf-fold:focus-visible, .shelf.is-shut .shelf-fold { opacity: 1; }
+.shelf-fold:hover { color: var(--ink); background: color-mix(in oklab, var(--c-ink) 10%, transparent); }
+.shelf.is-shut { padding-bottom: 4px; }

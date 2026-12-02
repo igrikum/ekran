@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { actions, get, reducedMotion, set, useStore, useT } from '../store';
-import type { Settings } from '../types';
 import { Icon } from './Icon';
 import { WHATS_NEW_EVENT } from '../views/WhatsNew';
 import { showVersion } from '../lib';
@@ -8,27 +7,16 @@ import './overlays.css';
 import { WISH_EVENT } from './Wish';
 import { Group, NavRow, SegRow, SwitchRow } from './SetRows';
 
-/* Одна настройка: название, под ним переключатель, под ним серая строка «что изменится на экране». */
-function Row<K extends keyof Settings>({ k, label, hint, options }: { k: K; label: string; hint?: string; options: [Settings[K], string][] }) {
-  const value = useStore((s) => s.settings[k]);
-  return (
-    <div className="set-row">
-      <b>{label}</b>
-      <div className="seg seg-inline" role="radiogroup" aria-label={label}>
-        {options.map(([v, name]) => (
-          <button key={String(v)} role="radio" aria-checked={value === v} aria-selected={value === v} onClick={() => void actions.settings({ [k]: v } as Partial<Settings>)}>
-            {name}
-          </button>
-        ))}
-      </div>
-      {hint && <span className="set-hint">{hint}</span>}
-    </div>
-  );
-}
-
 /* Настройки — панель у правого края, на месте панели фильтров. Фон под ней не затемнён и не размыт:
    переключил тему или размер пузырей — и сразу видишь это на графе рядом. Граф под открытой панелью живой:
    его можно двигать и приближать. Закрывают панель крестик, Esc и нажатие мимо. */
+/** Подсказка у замка: что именно не пропустит Экран. */
+const ironTip = (where: string[] | undefined, t: (ru: string, en: string) => string) => {
+  const w = where?.length ? where : ['report', 'code'];
+  const parts = [w.includes('report') && t('в отчётах', 'in reports'), w.includes('code') && t('в коде интерфейса', 'in interface code')].filter(Boolean).join(t(' и ', ' and '));
+  return t(`Железное: Экран сам не пропустит нарушение ${parts}`, `Iron: Ekran itself blocks a violation ${parts}`);
+};
+
 export function SettingsSheet() {
   const t = useT();
   const rules = useStore((st) => st.data.rules ?? []);
@@ -41,8 +29,6 @@ export function SettingsSheet() {
     setPage(p);
     panel.current?.scrollTo({ top: 0 });
   };
-  const bubbleSize = useStore((s) => s.settings.bubbleSize);
-  const wheel = useStore((s) => s.settings.wheel);
   const version = useStore((s) => s.data.version ?? 0);
   // закрыли панель — в следующий раз она открывается с главной страницы
   useEffect(() => {
@@ -143,6 +129,12 @@ export function SettingsSheet() {
                 {rules.map((r, i) => (
                   <li key={i} title={r.quote ? `«${r.quote}»` : undefined} className={r.pending ? 'is-pending' : undefined}>
                     {r.text}
+                    {/* железное правило (решение 304): его не пропустит сам Экран — серый замок, что проверяется — при наведении */}
+                    {r.iron && !r.pending && (
+                      <span className="sgrp-rule-iron" title={ironTip(r.iron.where, t)} aria-label={t('Железное правило', 'Iron rule')}>
+                        <Icon name="lock" size={12} stroke={1.8} />
+                      </span>
+                    )}
                     {/* предложено чатом подключённого проекта: общим правилом станет только после твоего «да» */}
                     {r.pending && (
                       <span className="sgrp-rule-ask">

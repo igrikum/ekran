@@ -91,3 +91,6 @@
 
 /* «Позже» — отложенные до срока (решение 243): цифра спокойным серым, это не срочно */
 .ask-badge.is-later { color: var(--ink); background: var(--fill-2); box-shadow: 0 0 0 2px var(--glass-strong), inset 0 0 0 0.5px var(--hairline); }
+
+/* Идеи: «+N» только новых — маленькая фиолетовая метка цвета идей у края значка (решение 299) */
+.ask-new { position: absolute; top: 1px; right: -5px; height: 14px; padding: 0 4px; border-radius: 7px; font: 700 9.5px/14px var(--font); font-style: normal; color: #fff; background: oklch(0.62 0.17 300); box-shadow: 0 0 0 2px var(--glass-strong); pointer-events: none; }

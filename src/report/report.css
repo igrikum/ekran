@@ -62,7 +62,7 @@
 .block > h3, .sheet-links h3, .sheet-comments h3 { margin: 0 0 12px; font-size: 13px; font-weight: 650; letter-spacing: 0.01em; color: var(--ink-3); display: flex; align-items: center; gap: 7px; }
 .sheet-comments h3 em { font-style: normal; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--fill-2); display: inline-grid; place-items: center; font-size: 11.500px; }
 /* значок «написать про эту часть» стоит на поле справа от текста, а не поверх него (пользователь, 01.12.2026: «значок на текст залезает») */
-.block-comment { position: absolute; right: -30px; top: -3px; display: inline-flex; align-items: center; gap: 4px; height: 26px; min-width: 26px; justify-content: center; padding: 0 5px; border-radius: 14px; color: var(--ink-2); opacity: 0; transition: opacity 0.2s, background 0.2s, color 0.2s, transform 0.3s var(--spring); }
+.block-comment { position: absolute; right: calc(100% + 4px); top: -2px; display: inline-flex; align-items: center; gap: 4px; height: 26px; min-width: 26px; justify-content: center; padding: 0 5px; border-radius: 14px; color: var(--ink-2); opacity: 0; transition: opacity 0.2s, background 0.2s, color 0.2s, transform 0.3s var(--spring); }
 .block:hover .block-comment, .block-comment.has, .block-comment:focus-visible { opacity: 1; }
 .block-comment:hover { background: var(--fill-2); color: var(--ink); transform: scale(1.06); }
 .block-comment.has { color: var(--accent-ink); }
@@ -422,7 +422,7 @@ figcaption { margin-top: 9px; font-size: 13px; color: var(--ink-3); text-align: 
 .b-needs li.answered .b-needs-n { background: var(--ok); }
 .b-needs-q { flex: 1; min-width: 0; }
 .b-needs-q p { margin: 1px 0 0; font-size: 15.500px; font-weight: 600; line-height: 1.38; text-wrap: pretty; }
-.b-needs-hint { display: block; margin-top: 3px; font-size: 13.500px; color: var(--ink-2); line-height: 1.4; }
+.b-needs-hint { display: block; margin-top: 3px; font-size: 13.500px; color: var(--ink-2); line-height: 1.4; white-space: pre-line; }
 .b-needs-options { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .b-needs-options button { height: 34px; padding: 0 14px; border-radius: 17px; font-size: 14px; font-weight: 590; background: var(--fill-2); transition: transform 0.3s var(--spring), background 0.2s, color 0.2s; }
 .b-needs-options button:hover { background: var(--accent); color: var(--on-color); transform: scale(1.04); }
@@ -692,7 +692,7 @@ figcaption { margin-top: 9px; font-size: 13px; color: var(--ink-3); text-align: 
 .move-card.ok { background: color-mix(in oklab, var(--ok) 10%, var(--glass-strong)); box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--ok) 34%, transparent); }
 .move-q { display: flex; flex-direction: column; gap: 5px; }
 .move-q b { font-size: 14.5px; line-height: 1.3; font-weight: 680; letter-spacing: -0.01em; }
-.move-q > span { font-size: 12.5px; line-height: 1.36; color: var(--ink-2); }
+.move-q > span { font-size: 12.5px; line-height: 1.36; color: var(--ink-2); white-space: pre-line; }
 .move-note { margin: 0; font-size: 13px; line-height: 1.36; color: var(--ink-2); }
 /* У кнопки «Принять»: что не проверено и как проверить самому. Мелко и тихо — это оговорка, а не новый блок. */
 .move-nv, .move-try { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 0; padding: 1px 0 1px 9px; text-align: left; border-left: 2.5px solid var(--warn); border-radius: 1px; background: none; }
@@ -743,17 +743,19 @@ figcaption { margin-top: 9px; font-size: 13px; color: var(--ink-3); text-align: 
 /* к соседнему пузырю: стрелки у краёв отчёта. Главный способ — смахнуть двумя пальцами или нажать ← → */
 /* ряд точек под отчётом: где ты среди соседних пузырей */
 #root:has(.pager) .sheet-wrap, body:has(.pager) .sheet-wrap { padding-bottom: 38px; }
-.pager { position: absolute; left: 50%; bottom: 7px; z-index: 22; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; height: 26px; padding: 0 4px; border-radius: 13px; background: var(--glass-strong); box-shadow: inset 0 0 0 0.5px var(--hairline), 0 6px 18px -10px rgba(30, 34, 80, 0.45); -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%); }
+.pager { position: absolute; left: 50%; bottom: 7px; z-index: 22; transform: translateX(calc(-50% + var(--shift, 0px))); display: flex; align-items: center; gap: 2px; height: 26px; padding: 0 4px; border-radius: 13px; background: var(--glass-strong); box-shadow: inset 0 0 0 0.5px var(--hairline), 0 6px 18px -10px rgba(30, 34, 80, 0.45); -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%); }
 .pager-arrow { width: 24px; height: 22px; border-radius: 11px; display: grid; place-items: center; color: var(--ink-2); transition: background 0.2s, color 0.2s, opacity 0.2s; }
 .pager-arrow:not(:disabled):hover { background: var(--fill-2); color: var(--ink); }
 .pager-arrow:disabled { opacity: 0.25; cursor: default; }
 .pager-dots { display: flex; align-items: center; gap: 0; padding: 0 2px; }
 .pager-dot { position: relative; width: 15px; height: 22px; flex: none; }
 .pager-dot::before { content: ''; position: absolute; left: 50%; top: 50%; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 4px; background: color-mix(in oklab, var(--sc) 62%, var(--ink-4)); opacity: 0.6; transition: opacity 0.2s, transform 0.25s var(--spring), width 0.25s var(--spring), margin 0.25s var(--spring), background 0.2s; }
-.pager-dot:hover::before { opacity: 1; transform: scale(1.35); }
-.pager-dot.more::before { transform: scale(0.6); opacity: 0.45; }
+.pager-dot::before { transform: translateY(calc(-5px * (var(--mag, 1) - 1))) scale(calc(1 + (var(--mag, 1) - 1) * 1.4)); box-shadow: 0 calc(3px * (var(--mag, 1) - 1)) calc(6px * (var(--mag, 1) - 1)) -2px rgba(30, 34, 80, 0.35); }
+.pager-dot:hover::before { opacity: 1; }
+.pager-dot.on::before { transform: translateY(calc(-5px * (var(--mag, 1) - 1))) scale(calc(1 + (var(--mag, 1) - 1) * 0.35)); }
+.pager-dot.more::before { transform: translateY(calc(-5px * (var(--mag, 1) - 1))) scale(calc(0.6 * var(--mag, 1))); opacity: 0.45; }
 .pager-dot.on { width: 30px; }
-.pager-dot.on::before { width: 22px; margin-left: -11px; background: var(--sc); opacity: 1; transform: none; }
+.pager-dot.on::before { width: 22px; margin-left: -11px; background: var(--sc); opacity: 1; }
 .pager-count { margin: 0 7px 0 3px; font-size: 11.5px; font-weight: 620; font-variant-numeric: tabular-nums; color: var(--ink-3); white-space: nowrap; }
 @media (max-width: 520px) { .pager-count { display: none; } }
 
@@ -870,7 +872,7 @@ button.layer-note:hover { color: var(--accent-ink); text-decoration: underline; 
 .feed-n { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink-3); }
 .feed-card[open] > summary .feed-n { display: none; }
 .feed-card > summary .fresh-dot { flex: none; align-self: center; }
-.feed-body { padding: 0 14px 14px; }
+.feed-body { padding: 0 14px 14px 42px; } /* слева — место для кнопки комментария к части (01.12.2026: справа она налезала на край колонки) */
 .feed-body > :first-child { margin-top: 2px; }
 /* лента картинок в карточке захода доходит ровно до краёв карточки: раньше она вылезала на 14px с каждой стороны,
    потому что её выход за край (28px) рассчитан на отчёт без карточек (просьба 30.11: «лента выходит за границы рамки ответа») */
@@ -1006,4 +1008,58 @@ button.sn-side.is-next:hover .sn-arrow { transform: translateX(2px); }
 .move-options.is-accept { flex-wrap: nowrap; }
 .move-options.is-accept > * { white-space: nowrap; }
 .b-tune-acts .btn.primary { background: var(--c-accent); box-shadow: 0 10px 20px -10px var(--c-glow); }
-@media (max-width: 700px) { .block-comment { right: -16px; } }
+@media (max-width: 700px) { .block-comment { right: calc(100% - 6px); } }
+.answer-ask.in-feed { margin: 0 0 8px; font-size: 14px; font-weight: 500; color: var(--ink-2); }
+.answer-ask.in-feed b { font-weight: 700; color: var(--ink); }
+
+/* Док целиком, как на Mac (пользователь, 01.12.2026: «панелька увеличилась, как весь док»): мышь над рядом —
+   панель подрастает, точка у курсора и соседи раздвигают ряд, а не только растут сами */
+.pager { transition: height 0.22s var(--spring), border-radius 0.22s var(--spring), box-shadow 0.22s, transform 0.12s ease-out; }
+/* как док на Mac (пользователь: «раздвигается по горизонтали, а не по вертикали»): высота панели та же, ряд расходится вширь,
+   а точка у курсора растёт и приподнимается над панелью */
+.pager:hover { box-shadow: inset 0 0 0 0.5px var(--hairline), 0 10px 26px -10px rgba(30, 34, 80, 0.5); }
+.pager, .pager-dots { overflow: visible; }
+.pager-dots { height: 100%; }
+/* План задачи наверху отчёта (решение 289): полоска шагов под главной фразой, нажал — весь план */
+.plan-strip { margin: 10px 0 4px; border-radius: 14px; background: var(--glass-strong); box-shadow: inset 0 0 0 0.5px var(--hairline); overflow: hidden; }
+.plan-strip-head { width: 100%; display: flex; align-items: center; gap: 12px; padding: 10px 12px; text-align: left; color: var(--ink-2); }
+.plan-strip-head:hover { background: var(--fill); }
+.plan-strip-bar { flex: none; display: flex; gap: 3px; width: 120px; }
+.plan-strip-bar i { flex: 1; height: 6px; border-radius: 3px; background: color-mix(in oklab, var(--ink) 12%, transparent); }
+.plan-strip-bar i.is-done { background: var(--ok); }
+.plan-strip-bar i.is-now { background: var(--accent); }
+.plan-strip-now { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.35; }
+.plan-strip-now b { color: var(--ink); font-weight: 650; }
+.plan-strip-head svg { flex: none; color: var(--ink-3); }
+.plan-strip-body { padding: 4px 14px 14px; }
+/* Подвал ответа: «Свернуть» и «Это ответ про…» — одним ровным рядом, не наезжая (пользователь, 01.12.2026: «грязный лейаут») */
+.answer-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; }
+.answer-foot:empty { display: none; }
+.answer-foot .answer-toggle, .answer-foot .answer-about { margin: 0; }
+.answer-foot .answer-about.is-link { margin-left: -6px; }
+/* часть, к которой перевели: мягкая подсветка на две секунды */
+.block.is-flash, section.is-flash { animation: block-flash 2.2s ease-out; border-radius: 14px; }
+@keyframes block-flash { 0%, 25% { box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 55%, transparent); background: color-mix(in oklab, var(--accent) 9%, transparent); } 100% { box-shadow: 0 0 0 3px transparent; background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .block.is-flash, section.is-flash { animation: none; box-shadow: 0 0 0 2px var(--accent); } }
+.play-app { display: block; width: 100%; border: 0; border-radius: 16px; box-shadow: inset 0 0 0 .5px var(--hairline), 0 12px 30px -18px rgba(30,40,120,.45); background: var(--bg-0); }
+
+/* Док точек как на Mac (pager-mag, переделано 01.12.2026): ширина ячейки и размер точки идут за курсором без запаздывания
+   (под мышью переходов нет — иначе точки догоняют курсор и дёргаются); точку под курсором держит на месте сдвиг панели --shift.
+   Мышь ушла — всё плавно возвращается. */
+.pager .pager-dot { --w: 15px; width: calc(var(--w) * var(--mag, 1)); height: 100%; min-height: 22px; transition: none; }
+.pager .pager-dot.on { --w: 30px; }
+.pager .pager-dot::before { transition: opacity 0.2s, background 0.2s; }
+.pager:not(:hover) .pager-dot { transition: width 0.28s var(--spring); }
+.pager:not(:hover) .pager-dot::before { transition: opacity 0.2s, transform 0.28s var(--spring), background 0.2s, box-shadow 0.28s; }
+.pager:not(:hover) { transition: height 0.22s var(--spring), border-radius 0.22s var(--spring), box-shadow 0.22s, transform 0.28s var(--spring); }
+.pager:hover { transition: height 0.22s var(--spring), border-radius 0.22s var(--spring), box-shadow 0.22s; }
+.pager .pager-dot::before { transform: scale(var(--mag, 1)); box-shadow: none; }
+.pager .pager-dot.on::before { transform: scale(calc(1 + (var(--mag, 1) - 1) * 0.45)); }
+.pager .pager-dot.more::before { transform: scale(calc(0.6 * var(--mag, 1))); }
+
+/* кусок Экрана (решение 292): сами пузыри, без рамки окна — как будто стоят прямо в ответе */
+.piece { margin: 0; }
+.piece-frame { display: block; width: 100%; border: 0; border-radius: 18px; background: transparent; pointer-events: none; }
+/* ровный ряд (01.12.2026: «не ровно ещё всё»): точки растут от середины, без подъёма; до стрелок одинаково с обеих сторон */
+.pager .pager-dots { padding: 0 6px; }
+.pager .pager-arrow { flex: none; }

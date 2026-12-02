@@ -1,0 +1,12 @@
+{
+  "name": "ekran",
+  "owner": { "name": "Ekran" },
+  "description": "Ekran — a second screen for Claude Code.",
+  "plugins": [
+    {
+      "name": "ekran",
+      "source": "./",
+      "description": "A second screen for Claude Code: every request becomes a bubble with a report. Turn it on in a project with /ekran:start."
+    }
+  ]
+}

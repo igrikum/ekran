@@ -5,7 +5,7 @@ import { byTopic, neighborsOf, post, writeEpoch } from './lib';
 import { cleanSnapshot, oneOf } from './sanitize';
 
 export type Side = 'front' | 'back';
-export type View = 'graph' | 'list' | 'ideas' | 'inbox';
+export type View = 'graph' | 'list' | 'board' | 'ideas' | 'inbox';
 
 export interface UIState {
   loaded: boolean;
@@ -45,17 +45,25 @@ export interface UIState {
   help: boolean;
   /** Окно «Медиа»: картинки, видео и файлы из всех отчётов и разговоров проекта, по дням. */
   pics: boolean;
+  /** Когда последний раз открывали окно Идей (решение 299): у лампочки — «+N» только тех, что появились после. */
+  ideasSeen: number;
   /** Куда подвести открывшийся отчёт: часть и картинка в ней («Открыть в пузыре» в окне «Медиа»). n — повтор того же. */
   /** Куда подвести открытый отчёт: к картинке части block или (talk) к файлу в разговоре пузыря. */
   seek: { id: string; block: string; src: string; n: number; talk?: boolean } | null;
+  /** пузырь, который сейчас уходит на Изнанку: граф ещё секунду рисует его, чтобы было видно, какой и куда (решение 290) */
+  leaving: string | null;
+  /** Сервер не отвечает уже второй раз подряд: тихая плашка «нет связи с Экраном», уходит сама, когда связь вернулась. */
+  offline: boolean;
   /** Короткая плашка внизу: что только что сделано, с кнопкой «Отменить». n — чтобы таймер стартовал заново. */
   toast: { text: string; undo: boolean; n: number; action?: { label: string; run: () => void } } | null;
   filtersOpen: boolean;
-  menu: { id: string; x: number; y: number } | null;
+  /** group — меню группы (решение 306): id — ключ группы, а не пузыря */
+  menu: { id: string; x: number; y: number; group?: boolean } | null;
   /** Окно напоминания у пузыря (решение 230). */
-  remindAt: { id: string; x: number; y: number; note?: string; said?: string } | null;
+  /** group — «Спрятать до…» на всю группу (решение 306): id — ключ группы */
+  remindAt: { id: string; x: number; y: number; note?: string; said?: string; group?: boolean } | null;
   /** Откуда открыли Входящие (решение 236): они — окно поверх этого вида, вкладки наверху не меняются. */
-  inboxFrom: Exclude<View, 'inbox'>;
+  inboxFrom: Exclude<View, 'inbox' | 'ideas'>;
 
   cats: string[];
   statuses: Status[];
@@ -65,8 +73,10 @@ export interface UIState {
   folded: string[];
   /** Панель «Вид» открыта (решение 245): вырастает из правой группы шапки, как настройки. */
   viewOpen: boolean;
+  /** «Мой Claude» (за флагом ?try=my-claude): из чего состоит начало разговора с Claude. */
+  myOpen: boolean;
   /** Меню «Вид»: порядок списка — по разделам (как было), по сроку напоминания, по последнему изменению. */
-  listSort: 'sections' | 'due' | 'changed';
+  listSort: 'sections' | 'topics' | 'due' | 'changed';
   range: 'all' | 'today' | 'week';
   /** Ползунок времени: null — сейчас. */
   time: number | null;
@@ -124,7 +134,19 @@ let state: UIState = {
   settingsOpen: false,
   help: false,
   pics: false,
+  ideasSeen: (() => {
+    const v = Number(localStorage.getItem('ekran:ideasSeen'));
+    if (v > 0) return v;
+    // первый раз — считаем, что все нынешние идеи уже видел: иначе у лампочки сразу «+31»
+    const t = Date.now();
+    try {
+      localStorage.setItem('ekran:ideasSeen', String(t));
+    } catch {}
+    return t;
+  })(),
   seek: null,
+  leaving: null,
+  offline: false,
   toast: null,
   filtersOpen: false,
   menu: null,
@@ -134,14 +156,18 @@ let state: UIState = {
   statuses: [],
   showLater: false,
   folded: (() => {
+    // кусок Экрана в отчёте (?only=…, решение 292) показывает пузыри как есть: свёрнутых групп в нём нет
+    if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('only')) return [];
     try {
       const v = JSON.parse(localStorage.getItem('ekran:folded') ?? '[]');
-      return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+      // '~ideas' — ключ бывшей капли «Идеи» (решение 293, отменено решением 295): из старых записей выбрасываем
+      return Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x !== '~ideas') : [];
     } catch {
       return [];
     }
   })(),
   viewOpen: false,
+  myOpen: false,
   listSort: 'sections',
   range: 'all',
   time: null,
@@ -182,7 +208,8 @@ export function set(patch: Partial<UIState> | ((s: UIState) => Partial<UIState>)
     if (!next.open) next.trail = [];
     else if (state.open) next.trail = state.trail[state.trail.length - 1] === next.open ? state.trail.slice(0, -1) : [...state.trail, state.open];
   }
-  if (next.view === 'inbox' && state.view !== 'inbox' && !('inboxFrom' in p)) next.inboxFrom = state.view;
+  // Входящие и Идеи — окна поверх вида (решение 297): под ними остаётся тот вид, откуда их открыли
+  if ((next.view === 'inbox' || next.view === 'ideas') && state.view !== 'inbox' && state.view !== 'ideas' && !('inboxFrom' in p)) next.inboxFrom = state.view;
   if (next.view !== 'inbox' && next.returnTo) next.returnTo = null;
   state = next;
   listeners.forEach((l) => l());
@@ -290,25 +317,65 @@ let lastBody = '';
 /** quiet — страховочная сверка: если с прошлого раза на сервере ничего не изменилось, экран не трогаем. */
 let loadSeq = 0;
 let loadApplied = 0;
+/* Тяжёлые части снимка (граф, сообщения, отчёты, комментарии) сервер присылает, только когда они изменились (ревизия 02.12.2026):
+   страница называет отметки того, что у неё есть (?have=…), и на шаг Claude приходит пара килобайт служебного вместо ~8 МБ.
+   Старый сервер ?have не знает и присылает всё — тогда отметок нет, и каждый ответ разбирается целиком, как раньше. */
+const HEAVY = ['graph', 'messages', 'reports', 'comments'] as const;
+type Heavy = (typeof HEAVY)[number];
+let revs: Record<Heavy, string> | null = null;
+/** Тяжёлые части, как пришли с сервера (до приведения к виду): из них собирается снимок, когда пришла только часть. */
+const rawHeavy: Partial<Record<Heavy, unknown>> = {};
+/** Те же части после приведения к виду: ими снимок восстанавливается, если экран поправил их у себя заранее (pinMove и т. п.). */
+let cleanHeavy: Pick<Snapshot, Heavy> | null = null;
+let lastFixed = 0;
+/** Встроенное окошко в отчёте (?embed=1, блок piece и play): сервер не опрашиваем, данные берутся один раз при открытии. */
+const embedded = params.get('embed') === '1';
+/** Сколько раз подряд сервер не ответил: со второго — плашка «нет связи», сверка чаще. */
+let fails = 0;
+const fixedNote = (n: number) => (state.settings.lang === 'en' ? `Some records are damaged (${n}) and are shown partly. Ask Claude to run «screen doctor».` : `В данных есть испорченные записи (${n}): они показаны частично. Скажи Claude: «проверь экран».`);
+
 export async function load(quiet = false): Promise<void> {
   // Два запроса данных могут вернуться не по порядку, а ответ, запрошенный до нажатия кнопки, приходит уже после него.
   // Применяется только самый свежий; запрошенный до действия — выбрасывается и берётся заново (обзор 30.11).
   const seq = ++loadSeq;
   const epoch = writeEpoch();
   try {
-    const res = await fetch('/api/data', { cache: 'no-store' });
+    const have = !first && revs && cleanHeavy ? HEAVY.map((k) => revs![k]).join('.') : '';
+    const res = await fetch(have ? `/api/data?have=${have}` : '/api/data', { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const text = await res.text();
     if (seq < loadApplied) return;
     if (epoch !== writeEpoch()) return load(quiet);
     loadApplied = seq;
-    const json = JSON.parse(text);
-    if (staleProgram(json)) return;
+    if (fails) {
+      fails = 0;
+      set({ offline: false });
+    }
+    // сверка до разбора: тот же ответ, что в прошлый раз (кроме часов сервера), — разбирать нечего
     const body = text.replace(/"serverTime":"[^"]*"/, '');
     if (quiet && !first && body === lastBody) return;
     lastBody = body;
-    // всё, что пришло из файлов, сначала приводится к ожидаемому виду: испорченное поле не должно ронять экран
-    const { data, fixed } = cleanSnapshot(json);
-    if (fixed) data.problems = [...data.problems, state.settings.lang === 'en' ? `Some records are damaged (${fixed}) and are shown partly. Ask Claude to run «screen doctor».` : `В данных есть испорченные записи (${fixed}): они показаны частично. Скажи Claude: «проверь экран».`];
+    const json = JSON.parse(text) as Record<string, unknown>;
+    if (staleProgram(json)) return;
+    const r = json.revs as Record<Heavy, string> | undefined;
+    const valid = !!r && typeof r === 'object' && HEAVY.every((k) => typeof r[k] === 'string');
+    // что из тяжёлого пришло: от старого сервера — всё; от нового — только изменившееся
+    const got = valid ? HEAVY.filter((k) => k in json) : [...HEAVY];
+    for (const k of got) rawHeavy[k] = json[k];
+    revs = valid ? r! : null;
+    const light: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(json)) if (k !== 'revs' && !(HEAVY as readonly string[]).includes(k)) light[k] = v;
+    let data: Snapshot;
+    if (got.length || !cleanHeavy) {
+      // всё, что пришло из файлов, сначала приводится к ожидаемому виду: испорченное поле не должно ронять экран
+      const c = cleanSnapshot({ ...light, ...rawHeavy });
+      data = c.data;
+      lastFixed = c.fixed;
+    } else {
+      // пришло только служебное (строка «что делается», помощники, сторож): тяжёлое остаётся прежним
+      data = { ...cleanSnapshot(light).data, ...cleanHeavy };
+    }
+    if (lastFixed) data.problems = [...data.problems, fixedNote(lastFixed)];
     const raw = { ...DEFAULT_SETTINGS, ...data.settings } as Settings;
     const settings: Settings = {
       ...raw,
@@ -337,7 +404,10 @@ export async function load(quiet = false): Promise<void> {
     if (color === 'status' || color === 'group') settings.bubbleColor = color;
     const lang = params.get('lang');
     if (lang === 'ru' || lang === 'en') settings.lang = lang;
-    const patch: Partial<UIState> = { data: first ? data : share(state.data, data), settings: share(state.settings, settings), loaded: true, error: data.graph ? null : 'graph.json не найден или повреждён' };
+    const next = first ? data : share(state.data, data);
+    // запоминаем уже сверенные части: следующий лёгкий ответ подставит их как есть, без новой сверки
+    cleanHeavy = { graph: next.graph, messages: next.messages, reports: next.reports, comments: next.comments };
+    const patch: Partial<UIState> = { data: next, settings: share(state.settings, settings), loaded: true, error: data.graph ? null : 'graph.json не найден или повреждён' };
     if (first) {
       first = false;
       patch.since = params.get('since') ?? data.state.lastVisit ?? null;
@@ -347,17 +417,27 @@ export async function load(quiet = false): Promise<void> {
     }
     set(patch);
   } catch (e) {
-    set({ loaded: true, error: (e as Error).message });
+    if (seq < loadApplied) return;
+    // нет связи с сервером: первый раз — как раньше (экран загрузки покажет ошибку); потом — тихая плашка, данные остаются
+    if (!get().loaded) return set({ loaded: true, error: (e as Error).message });
+    if (++fails === 2) set({ offline: true });
   }
 }
 
-if (import.meta.hot) {
+if (embedded) {
+  /* встроенное окошко не опрашивает сервер и не держит с ним связь: снимок берётся один раз */
+} else if (import.meta.hot) {
   import.meta.hot.on('screen:data', () => void load());
   // Страховка. Сервер сам сообщает странице о переменах, но после перезапуска программы эта связь может молча оборваться —
-  // и вкладка навсегда остаётся со старыми данными и старым кодом. Поэтому раз в восемь секунд страница сверяется сама.
-  setInterval(() => void load(true), 8000);
+  // и вкладка навсегда остаётся со старыми данными и старым кодом. Поэтому раз в восемь секунд страница сверяется сама
+  // (без связи — раз в две секунды, чтобы плашка ушла сразу, как сервер вернулся).
+  let tick = 0;
+  setInterval(() => {
+    tick++;
+    if (fails || tick % 4 === 0) void load(true);
+  }, 2000);
 } else {
-  // собранная страница: о переменах сообщает сервер потоком событий; страховочная сверка — раз в пятнадцать секунд
+  // собранная страница: о переменах сообщает сервер потоком событий; страховочная сверка — раз в пятнадцать секунд (без связи — раз в три)
   // в виде «посмотреть самому» (?shot=1) связь не держим: это снимок, а открытая связь не даёт безголовому браузеру его закончить
   if (!params.has('shot')) {
     try {
@@ -367,7 +447,11 @@ if (import.meta.hot) {
       /* нет потока — останется сверка */
     }
   }
-  setInterval(() => void load(true), 15_000);
+  let tick = 0;
+  setInterval(() => {
+    tick++;
+    if (fails || tick % 5 === 0) void load(true);
+  }, 3000);
 }
 
 mqDark.addEventListener('change', (e) => set({ systemDark: e.matches }));
@@ -377,6 +461,9 @@ mqReduced.addEventListener('change', (e) => set({ systemReduced: e.matches }));
 
 /** Тем в экране ещё нет: перенос руками сначала превратит группы (виды работы) в темы. Если темы уже есть — сервер флаг пропустит. */
 const adopting = () => (state.data.graph && !byTopic(state.data.graph) ? true : undefined);
+
+/** Слияния групп за этот заход, по порядку: была ли несомая группа свёрнутой. Отмена слияния возвращает её такой же. */
+const merges: { from: string; folded: boolean }[] = [];
 
 export const actions = {
   async comment(bubbleId: string, text: string, extra: { blockId?: string; answerTo?: string; files?: string[]; via?: 'play' } = {}) {
@@ -394,6 +481,11 @@ export const actions = {
   async undo() {
     const ru = state.settings.lang === 'ru';
     const r = (await post({ type: 'undo' })) as { kind: string | null; title?: string; failed?: string };
+    // слияние групп отменено: несомая группа возвращается, какой была, — свёрнутая снова каплей
+    if (r.kind === 'topicMerge' && !r.failed) {
+      const m = merges.pop();
+      if (m) actions.setFolded(m.from, m.folded);
+    }
     await load();
     const what: Record<string, [string, string]> = {
       archive: ['Вернул на экран', 'Brought back'],
@@ -412,6 +504,7 @@ export const actions = {
       topicNew: ['Вернул в прежнюю группу', 'Moved back to its group'],
       topicMerge: ['Группы снова раздельно', 'Groups are apart again'],
       topicAdopt: ['Группы снова по виду работы', 'Groups are by kind of work again'],
+      queue: ['Вернул прежний порядок очереди', 'Queue order restored'],
     };
     const text = !r.kind ? (ru ? 'Отменять нечего' : 'Nothing to undo') : r.failed ? r.failed : `${what[r.kind]?.[ru ? 0 : 1] ?? (ru ? 'Отменено' : 'Undone')}${r.title && r.kind !== 'archiveDone' ? `: «${r.title}»` : ''}`;
     set((s) => ({ toast: { text, undo: false, n: (s.toast?.n ?? 0) + 1 } }));
@@ -460,15 +553,31 @@ export const actions = {
     await post({ type: 'status', id, status, note });
     await load();
     // плашка отвечает на вопрос «куда он делся», а не сообщает, что «статус изменён»
-    if (status === 'idea') return actions.did('Отложено в Копилку', 'Put in the Stash');
+    if (status === 'idea') return actions.did('Отложено в идеи', 'Put in the ideas');
     if (was === 'idea') return actions.did('Снова на графе', 'Back on the graph');
     if (status === 'working') return actions.did('Возвращено в работу', 'Back in progress');
     if (status === 'done') return actions.did('Отмечено готовым', 'Marked as done');
     actions.did('Статус изменён', 'Status changed');
   },
-  async archive(id: string) {
-    await post({ type: 'archive', id });
+  /** Порядок очереди (list-views): первые — те, что Claude возьмёт раньше. Остальные новые встают следом сами. */
+  async queue(ids: string[]) {
+    await post({ type: 'queue', ids });
     await load();
+    actions.did('Порядок очереди изменён', 'Queue order changed');
+  },
+  async archive(id: string) {
+    // «Принять» видно на графе (пользователь, 01.12.2026: «он просто беспонтово пропал»): пузырь уходит на месте —
+    // вспышка, кольцо, растворяется (решение 290)
+    // уходит сразу, не дожидаясь сервера; граф отпускает его, когда и анимация кончилась, и данные пришли
+    set({ leaving: id });
+    const t0 = Date.now();
+    try {
+      await post({ type: 'archive', id });
+      await load();
+    } finally {
+      // сервер не ответил — пузырь не должен остаться невидимым: «уход» снимается в любом случае
+      window.setTimeout(() => get().leaving === id && set({ leaving: null }), Math.max(0, 480 - (Date.now() - t0)));
+    }
     actions.did('Убрано на Изнанку', 'Moved to the Underside');
     // плашка сразу показывает дорогу к нему: «Показать» переворачивает на Изнанку и подлетает к пузырю
     set((s) => ({
@@ -503,10 +612,22 @@ export const actions = {
   },
   /** Закрепить пузырь слева (виджет) или открепить. Каждый раз говорим, куда он делся: это главный вопрос человека в эту секунду. */
   /** Напоминание на пузыре: at — время (ISO) или null, чтобы убрать. */
-  async remind(id: string, at: string | null, who: 'me' | 'claude' = 'me', extra: { every?: string; note?: string } = {}) {
+  async remind(id: string, at: string | null, who: 'me' | 'claude' = 'me', extra: { every?: string; note?: string; news?: boolean } = {}) {
     await post({ type: 'remind', id, at, who, ...extra });
     await load();
-    return actions.did(at ? 'Напомню' : 'Напоминание убрано', at ? 'Reminder set' : 'Reminder removed');
+    // «мне» — пузырь прячется до срока (find-snooze); Claude — только напоминание ему, пузырь остаётся
+    return actions.did(!at ? 'Напоминание убрано' : who === 'me' ? 'Спрятано' : 'Напомню', !at ? 'Reminder removed' : who === 'me' ? 'Hidden' : 'Reminder set');
+  },
+  /** «Спрятать до…» или срок на всю группу (решение 306): каждому её пузырю, одной записью на экране. */
+  async remindMany(ids: string[], kind: 'remind' | 'due', at: string | null, who: 'me' | 'claude' = 'me', extra: { every?: string; note?: string; news?: boolean } = {}) {
+    // отказ посреди группы не оставляет экран со старыми данными: что успело — видно сразу
+    try {
+      for (const id of ids) await post(kind === 'due' ? { type: 'due', id, at } : { type: 'remind', id, at, who, ...extra });
+    } finally {
+      await load();
+    }
+    const n = ids.length;
+    return actions.did(kind === 'due' ? `Срок поставлен: ${n}` : who === 'me' ? `Группа спрятана: ${n}` : `Напомню: ${n}`, kind === 'due' ? `Deadline set: ${n}` : who === 'me' ? `Group hidden: ${n}` : `Reminder set: ${n}`);
   },
   /** Срок, к которому успеть (решение 248): at — ISO или null, чтобы убрать. */
   async due(id: string, at: string | null) {
@@ -529,7 +650,12 @@ export const actions = {
   /** Входящие — окно поверх: открыть или закрыть, вернув тот вид, откуда открыли. */
   /** Свернуть или развернуть группу (решение 271): пузыри прячутся, остаётся плашка «название · N». */
   fold(key: string) {
-    const folded = state.folded.includes(key) ? state.folded.filter((x) => x !== key) : [...state.folded, key];
+    actions.setFolded(key, !state.folded.includes(key));
+  },
+  /** Свернуть (true) или развернуть (false) группу — без переключения туда-обратно. */
+  setFolded(key: string, on: boolean) {
+    if (state.folded.includes(key) === on) return;
+    const folded = on ? [...state.folded, key] : state.folded.filter((x) => x !== key);
     set({ folded });
     try {
       localStorage.setItem('ekran:folded', JSON.stringify(folded));
@@ -541,10 +667,28 @@ export const actions = {
   toggleInbox() {
     set({ view: state.view === 'inbox' ? state.inboxFrom : 'inbox', open: null, spotlight: false, pics: false });
   },
+  toggleIdeas() {
+    const opening = state.view !== 'ideas';
+    set({ view: opening ? 'ideas' : state.inboxFrom, open: null, spotlight: false, pics: false });
+    if (opening) actions.seeIdeas();
+  },
+  /** Окно Идей открыто — новые идеи увидены, «+N» у лампочки гаснет. */
+  seeIdeas() {
+    const t = Date.now();
+    try {
+      localStorage.setItem('ekran:ideasSeen', String(t));
+    } catch {}
+    set({ ideasSeen: t });
+  },
   openPics() {
-    set({ pics: true, spotlight: false, menu: null, ...(state.view === 'inbox' ? { view: state.inboxFrom } : {}) });
+    set({ pics: true, spotlight: false, menu: null, ...(state.view === 'inbox' || state.view === 'ideas' ? { view: state.inboxFrom } : {}) });
   },
   /** «Разбить на части» (hold-split): пузырь закипает, Claude получает просьбу и разбивает задачу на шаги-пузыри. */
+  /** Остановить «Разбить на части»: пузырь перестаёт кипеть, Claude не разбивает (или получает «стоп», если уже взялся). */
+  async unsplit(id: string) {
+    await post({ type: 'unsplit', id });
+    await load();
+  },
   async split(id: string) {
     // сначала просьба, потом метка: ⌘Z отменяет последнее — метку, а она забирает с собой и просьбу
     await post({ type: 'comment', bubbleId: id, text: state.settings.content === 'en' ? 'Split this task into parts — separate step bubbles.' : 'Разбей эту задачу на части — отдельными пузырями-шагами.' });
@@ -598,8 +742,9 @@ export const actions = {
     await load();
     actions.did('Вынесено в новую группу', 'Moved to a new group');
   },
-  async topicMerge(from: string, to: string, pos?: Record<string, { x: number; y: number }>) {
+  async topicMerge(from: string, to: string, pos?: Record<string, { x: number; y: number }>, wasFolded = false) {
     await post({ type: 'topicMerge', from, to, pos, adopt: adopting() });
+    merges.push({ from, folded: wasFolded });
     await load();
     const title = state.data.graph?.topics?.find((x) => x.id === to)?.title ?? to;
     actions.did(`Группы соединены в «${title}»`, `Groups joined into “${title}”`);
@@ -746,7 +891,7 @@ function readHash() {
     patch.side = 'back';
     i++;
   }
-  if (parts[i] === 'inbox' || parts[i] === 'list' || parts[i] === 'ideas') {
+  if (parts[i] === 'inbox' || parts[i] === 'list' || parts[i] === 'board' || parts[i] === 'ideas') {
     patch.view = parts[i] as View;
     i++;
   }

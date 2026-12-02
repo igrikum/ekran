@@ -1,19 +1,24 @@
+import { AnimatePresence } from 'motion/react';
 import { Tip } from './ui/Tip';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { actions, get, load, reducedMotion, resolvedTheme, set, useStore, useT } from './store';
 import { changesSince, guideNext, guideQueue } from './lib';
 import { GraphView } from './graph/GraphView';
 import { Brand, Dock, InboxBack, SideSwitch, TimeBar, Tools, ViewSwitch } from './ui/chrome';
 import { AskBar } from './ui/AskBar';
+import { IdeasView } from './views/Ideas';
 import { PermBanner } from './ui/PermBanner';
 import { UpdateBanner } from './ui/UpdateBanner';
+import { OfflineBanner } from './ui/OfflineBanner';
 import { PomoBreak } from './ui/Pomodoro';
 import { ReportSheet } from './report/ReportSheet';
 import { Morning } from './views/Morning';
 import { Pics } from './views/Pics';
 import { Inbox } from './views/Inbox';
 import { ListView } from './views/ListView';
+import { BoardView } from './views/Board';
 import { SettingsSheet } from './ui/SettingsSheet';
+import { MyClaudeSheet } from './ui/MyClaude';
 import { ViewSheet } from './ui/ViewTool';
 import { RemindSheet } from './ui/RemindSheet';
 import { QuickMenu } from './ui/QuickMenu';
@@ -61,6 +66,8 @@ export function App() {
   const shade = useStore((s) => s.shade);
   const view = useStore((s) => s.view);
   const inboxFrom = useStore((s) => s.inboxFrom);
+  // вид под окном Входящих или Идей
+  const under = view === 'inbox' || view === 'ideas' ? inboxFrom : view;
   const theme = useStore(resolvedTheme);
   const reduced = useStore(reducedMotion);
   const lang = useStore((s) => s.settings.lang);
@@ -73,6 +80,16 @@ export function App() {
       // живой кусок Экрана внутри отчёта (решение 254): только граф, без панелей и сводки «Пока тебя не было»
       if (p.get('embed') === '1') {
         document.documentElement.dataset.embed = '1';
+        // окошко в отчёте с новым за флагом (?try=…) — весь Экран, с шапкой: новое чаще всего в ней
+        const tr = p.get('try');
+        if (tr) document.documentElement.dataset.try = tr;
+        if (p.get('my') === '1') set({ myOpen: true });
+        // кусок шапки в отчёте (решение 292): только окно «Мой Claude» или только панель «Claude сейчас», без графа и кнопок
+        const part = p.get('part');
+        if (part === 'my-claude' || part === 'brand') {
+          document.documentElement.dataset.part = part;
+          if (part === 'my-claude') set({ myOpen: true });
+        }
         return;
       }
       const forced = p.get('summary');
@@ -123,12 +140,14 @@ export function App() {
         else if (s.help) set({ help: false });
         else if (s.settingsOpen) set({ settingsOpen: false });
         else if (s.viewOpen) set({ viewOpen: false });
+        else if (s.myOpen) set({ myOpen: false });
         else if (s.pics) set({ pics: false });
         else if (s.morning !== 'off') set({ morning: 'off' });
         else if (s.open) actions.close();
         else if (s.timeOpen) set({ timeOpen: false, time: null });
         else if (s.view === 'inbox' && s.returnTo) actions.back();
         else if (s.view === 'inbox') actions.toggleInbox();
+        else if (s.view === 'ideas') actions.toggleIdeas();
         else if (s.view !== 'graph') set({ view: 'graph' });
         return;
       }
@@ -153,9 +172,13 @@ export function App() {
         'ш': () => actions.toggleInbox(),
         g: () => set({ view: 'graph' }),
         l: () => set({ view: s.view === 'list' ? 'graph' : 'list', open: null }),
-        k: () => set({ view: s.view === 'ideas' ? 'graph' : 'ideas', open: null }),
-        'л': () => set({ view: s.view === 'ideas' ? 'graph' : 'ideas', open: null }),
+        // K — страница идей (решение 295: лампочка в строке внизу)
+        k: () => actions.toggleIdeas(),
+        'л': () => actions.toggleIdeas(),
         'д': () => set({ view: s.view === 'list' ? 'graph' : 'list', open: null }),
+        // C — канбан, задачи колонками (в русской раскладке — С)
+        c: () => set({ view: s.view === 'board' ? 'graph' : 'board', open: null }),
+        'с': () => set({ view: s.view === 'board' ? 'graph' : 'board', open: null }),
         'п': () => set({ view: 'graph' }),
         u: () => actions.flipTo(s.side === 'front' ? 'back' : 'front'),
         'г': () => actions.flipTo(s.side === 'front' ? 'back' : 'front'),
@@ -243,8 +266,8 @@ export function App() {
 
       </div>
       <Tip />
-      {(view === 'list' || (view === 'inbox' && inboxFrom === 'list')) && <ListView />}
-      {(view === 'ideas' || (view === 'inbox' && inboxFrom === 'ideas')) && <ListView ideas />}
+      {under === 'list' && <ListView />}
+      {under === 'board' && <BoardView />}
       {/* живой кусок Экрана в отчёте: переключатель, как сливаются группы (решение 254) */}
       <div className="chrome">
         <div className="chrome-top">
@@ -257,7 +280,8 @@ export function App() {
         <AskBar />
         <PermBanner />
         <UpdateBanner />
-        {(view === 'graph' || (view === 'inbox' && inboxFrom === 'graph')) && (
+        <OfflineBanner />
+        {under === 'graph' && (
           <div className="chrome-bottom">
             <div className="chrome-left">
               <SideSwitch />
@@ -275,7 +299,11 @@ export function App() {
         </div>
       )}
       {/* Входящие — окно поверх того вида, откуда открыли (решение 236) */}
-      {view === 'inbox' && <Inbox />}
+      {/* окна из строки внизу — одинаковые (решение 297) */}
+      <AnimatePresence>
+        {view === 'inbox' && <Inbox key="inbox" />}
+        {view === 'ideas' && <IdeasView key="ideas" />}
+      </AnimatePresence>
       <ReportSheet />
       <Morning />
       <Pics />
@@ -283,6 +311,7 @@ export function App() {
       <RemindSheet />
       <SettingsSheet />
       <ViewSheet />
+      <MyClaudeSheet />
       <Help />
       <Toast />
       <PomoBreak />

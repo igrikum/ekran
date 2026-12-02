@@ -20,7 +20,9 @@
 .graph.has-hover .bubble:not(.hl) { opacity: 0.42; }
 .graph.dragging .bubble { transition: none; }
 
-.bubble-body { position: absolute; inset: 0; border-radius: 50%; transition: transform 0.5s var(--spring); will-change: transform; }
+/* will-change — только пока пузырь под мышью или открыт: слой на каждом из сотен пузырей ел память видеокарты (ревизия 02.12.2026) */
+.bubble-body { position: absolute; inset: 0; border-radius: 50%; transition: transform 0.5s var(--spring); }
+.bubble:hover .bubble-body, .bubble:focus-visible .bubble-body, .bubble.is-open .bubble-body { will-change: transform; }
 .bubble:hover .bubble-body, .bubble:focus-visible .bubble-body { transform: scale(1.055); }
 .bubble:active .bubble-body { transform: scale(0.965); transition-duration: 0.18s; }
 .bubble.is-open .bubble-body { transform: scale(1.08); }
@@ -306,15 +308,22 @@
 .cluster-label.is-leaving { opacity: 0.45; transition: opacity 0.2s ease; }
 :root[data-motion='reduced'] .bubble.will-join .bubble-body, :root[data-motion='reduced'] .cluster-label.is-drop .dot { animation: none; }
 
-/* напоминание на пузыре (решение 230): часики и время на ободке слева сверху; у Claude — цвет работы, у тебя — золото */
+/* напоминание на пузыре (решение 230, вид — 303): стеклянная пилюля у нижнего края, серый текст — как кнопки Экрана;
+   не налезает на название и значки сверху. Claude вернётся — часики цвета работы */
 .bubble-remind {
-  position: absolute; left: 14.6%; top: 14.6%; transform: translate(-50%, -50%); z-index: 2;
-  display: inline-flex; align-items: center; gap: 3px; height: 19px; padding: 0 7px 0 5px; border-radius: 10px;
-  font-size: 10.5px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; color: #fff;
-  background: var(--warn); box-shadow: 0 0 0 2px var(--bg-0), 0 3px 8px -3px color-mix(in oklab, var(--warn) 70%, transparent);
+  position: absolute; left: 50%; bottom: 2%; transform: translate(-50%, 50%); z-index: 2;
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 9px 0 7px; border-radius: 11px;
+  font-size: 10.5px; font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-2);
+  background: var(--glass-strong, var(--card)); -webkit-backdrop-filter: blur(14px) saturate(160%); backdrop-filter: blur(14px) saturate(160%);
+  box-shadow: 0 0 0 0.5px var(--glass-edge, var(--hairline)), 0 4px 12px -4px rgba(20, 24, 60, 0.25);
   transition: opacity 0.25s var(--ease);
 }
-.bubble-remind.is-claude { background: var(--work, var(--accent)); box-shadow: 0 0 0 2px var(--bg-0), 0 3px 8px -3px color-mix(in oklab, var(--work, var(--accent)) 70%, transparent); }
+.bubble-remind svg { color: var(--ink-3); }
+.bubble-remind.is-claude svg { color: var(--work, var(--accent)); }
+/* и срок, и напоминание — встают рядом у нижнего края, а не друг на друга */
+.bubble:has(.bubble-due) .bubble-remind { transform: translate(calc(-100% - 3px), 50%); }
+.bubble:has(.bubble-remind) .bubble-due { transform: translate(3px, 50%); }
+.bubble:has(.bubble-remind) .bubble-goalbar { bottom: auto; top: 2%; transform: translate(-50%, -50%); }
 .graph[data-level='0'] .bubble-remind { opacity: 0; }
 
 /* золотой пузырь: вопрос и кнопки ответа прямо в карточке при наведении (решение 231) */
@@ -470,3 +479,26 @@
 /* Чат ждёт разрешения над этой задачей (perm-notice): оранжевое кольцо, пока ты не ответишь в окне Claude */
 .bubble.perm-wait .bubble-body { box-shadow: 0 0 0 3px var(--bg-0), 0 0 0 6px #f0883a; animation: perm-pulse 1.2s ease-in-out infinite; }
 @keyframes perm-pulse { 0%, 100% { box-shadow: 0 0 0 3px var(--bg-0), 0 0 0 6px #f0883a; } 50% { box-shadow: 0 0 0 3px var(--bg-0), 0 0 0 10px color-mix(in oklab, #f0883a 35%, transparent); } }
+/* «Остановить деление» (пользователь, 01.12.2026): крестик в углу кипящего пузыря проступает при наведении */
+/* «Стоп» деления: крупная кнопка внизу пузыря, вне кипящего тела — не дёргается; под мышкой пузырь замирает */
+.bubble.is-boiling:hover .bubble-body, .bubble.is-boiling:hover .bubble-glass, .bubble.is-boiling:hover .bubble-boil, .bubble.is-boiling:hover .bubble-boil::before, .bubble.is-boiling:hover .bubble-boil::after { animation-play-state: paused; }
+.bubble-boil-stop { position: absolute; left: 50%; bottom: 2px; z-index: 6; height: 30px; padding: 0 13px 0 10px; border-radius: 999px; display: inline-flex; align-items: center; gap: 6px; font: 650 13.5px/1 inherit; color: #fff; background: var(--bad); box-shadow: 0 6px 16px -6px color-mix(in oklab, var(--bad) 80%, transparent), 0 0 0 2px var(--glass-strong); opacity: 0.92; transform: translateX(-50%); transition: opacity 0.16s, transform 0.22s var(--spring), filter 0.15s; cursor: pointer; white-space: nowrap; }
+.bubble:hover .bubble-boil-stop, .bubble-boil-stop:focus-visible { opacity: 1; transform: translateX(-50%) scale(1.06); }
+.bubble-boil-stop:hover { filter: brightness(1.08); transform: translateX(-50%) scale(1.12); }
+/* «Принять» (решение 290): пузырь вспыхивает зелёным, сжимается и уплывает вниз-влево — к кнопке Изнанки */
+.bubble.is-leaving { pointer-events: none; z-index: 30; }
+/* «Принять» (решение 290, переделано): пузырь уходит на месте — короткая вспышка, тонкое кольцо расходится, стекло растворяется. Без улёта и пауз */
+.bubble.is-leaving .bubble-body { animation: bubble-leave 0.46s cubic-bezier(.2, .7, .2, 1) forwards; }
+@keyframes bubble-leave {
+  0% { transform: scale(1); filter: brightness(1) blur(0); opacity: 1; box-shadow: 0 0 0 0 color-mix(in oklab, var(--ok) 55%, transparent); }
+  28% { transform: scale(1.07); filter: brightness(1.22) saturate(1.15) blur(0); opacity: 1; box-shadow: 0 0 0 6px color-mix(in oklab, var(--ok) 30%, transparent); }
+  100% { transform: scale(1.28); filter: brightness(1.4) blur(7px); opacity: 0; box-shadow: 0 0 0 26px transparent; }
+}
+@media (prefers-reduced-motion: reduce) { .bubble.is-leaving .bubble-body { animation: none; opacity: 0; transition: opacity .4s; } }
+/* Отдельный чат на пузыре (side-chat-look, переделано 01.12.2026: «плашка "chat" не нравится, раньше было понятно»):
+   тот же кружок, что у помощника (цвет, размер, дыхание), только свой знак — два окна разговора, без надписи. Нажал — открылся чат */
+.bubble-chat { position: absolute; left: 14.6%; bottom: 14.6%; transform: translate(-50%, 50%); z-index: 3; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; color: var(--on-color); background: var(--work, var(--accent)); box-shadow: 0 0 0 2px var(--bg-0), 0 4px 10px -3px color-mix(in oklab, var(--work, var(--accent)) 70%, transparent); animation: helpers-breathe 2.4s var(--ease) infinite; cursor: pointer; transition: transform 0.18s var(--spring); }
+.bubble-chat:hover { transform: translate(-50%, 50%) scale(1.12); }
+.graph[data-level='0'] .bubble-chat { opacity: 0; }
+:root[data-motion='reduced'] .bubble-chat { animation: none; }
+.bubble-chat + .bubble-helpers { bottom: calc(14.6% - 28px); }

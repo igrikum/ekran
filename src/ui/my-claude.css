@@ -1,0 +1,77 @@
+/* «Мой Claude» (пузырь my-claude-one): то же стекло, что у настроек, но открывается слева — из панели «Claude сейчас» */
+.my-panel { left: 14px; right: auto; width: min(380px, calc(100% - 28px)); transform-origin: 12% 0; padding-bottom: 12px; }
+.my-panel { animation-name: my-grow; }
+.my-panel.is-closing { animation-name: my-shrink; }
+@keyframes my-grow { from { clip-path: inset(0 calc(100% - var(--from-w, 240px)) calc(100% - 44px) 0 round 22px); } to { clip-path: inset(0 0 0 0 round 22px); } }
+@keyframes my-shrink { from { clip-path: inset(0 0 0 0 round 22px); } to { clip-path: inset(0 calc(100% - var(--from-w, 240px)) calc(100% - 44px) 0 round 22px); } }
+
+/* три части окна: заголовок значком и словом, справа — главная цифра части */
+.my-sec { display: flex; flex-direction: column; gap: 8px; padding: 12px 0 14px; }
+.my-sec + .my-sec { border-top: 0.5px solid var(--hairline); }
+.my-h { display: flex; align-items: center; gap: 7px; margin: 0 2px; font-size: 14px; font-weight: 680; letter-spacing: -0.01em; color: var(--ink); }
+.my-h svg { color: var(--ink-3); }
+.my-h em { margin-left: auto; font-style: normal; font-size: 13px; font-weight: 650; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.my-h em.is-save { color: var(--ok); }
+.my-note { margin: 0 2px; font-size: 12px; line-height: 1.4; color: var(--ink-3); }
+
+/* Сегодня: окна лимитов толстыми полосками */
+.my-wins { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px 9px; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 0.5px var(--hairline); }
+.my-win { display: grid; gap: 4px; }
+.my-win-top { display: flex; align-items: baseline; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.my-win-top b { font-size: 17px; font-weight: 740; letter-spacing: -0.02em; color: var(--ink); font-variant-numeric: tabular-nums; }
+.my-win small { font-size: 11px; color: var(--ink-3); min-height: 13px; }
+/* прогноз «при таком темпе хватит до …»: не хватает до сброса — красным, хватает — спокойно серым */
+.my-win small.my-fc { margin-top: -3px; min-height: 0; }
+.my-win small.my-fc.is-short { color: var(--bad); font-weight: 600; }
+.my-meter { height: 8px; border-radius: 4px; background: color-mix(in oklab, var(--ink) 8%, transparent); overflow: hidden; }
+.my-meter i { display: block; height: 100%; border-radius: 4px; transition: width 0.5s var(--ease); }
+.is-low .my-meter i, .is-low.my-meter i { background: var(--ok); }
+.is-mid .my-meter i, .is-mid.my-meter i { background: var(--accent); }
+.is-high .my-meter i, .is-high.my-meter i { background: var(--bad); }
+.my-win.is-high .my-win-top b { color: var(--bad); }
+
+/* сколько взял Экран: семь дней столбиками, доля Экрана — снизу столбика */
+.my-ek { display: flex; align-items: flex-end; gap: 14px; padding: 2px 4px 0; }
+.my-days { flex: none; display: flex; align-items: flex-end; gap: 4px; height: 52px; }
+.my-days > span { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; width: 13px; height: 100%; }
+.my-days i { position: relative; display: flex; flex-direction: column; justify-content: flex-end; width: 100%; max-height: calc(100% - 14px); border-radius: 3px; background: color-mix(in oklab, var(--ink) 13%, transparent); overflow: hidden; }
+.my-days i b { display: block; width: 100%; background: #e0794f; }
+.my-days small { font-size: 9.5px; line-height: 11px; color: var(--ink-3); }
+.my-days .is-today i { background: color-mix(in oklab, var(--ink) 22%, transparent); }
+.my-days .is-today small { color: var(--ink); font-weight: 650; }
+.my-ek-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 12px; line-height: 1.35; color: var(--ink-3); }
+.my-ek-text b { font-size: 14px; font-weight: 680; color: var(--ink); }
+
+/* До первого слова: полоса по слоям, под ней слои — нажал, раскрылся список */
+.my-bar { display: flex; gap: 2px; height: 12px; margin: 2px 0 2px; border-radius: 6px; overflow: hidden; }
+.my-bar i { flex-basis: 0; min-width: 3px; transition: flex-grow 0.35s var(--ease), opacity 0.2s; }
+.my-bar i.is-dim { opacity: 0.28; }
+.my-bar .my-bar-off { background: repeating-linear-gradient(135deg, color-mix(in oklab, var(--ok) 45%, transparent) 0 4px, transparent 4px 8px); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ok) 55%, transparent); border-radius: 0 6px 6px 0; }
+:root[data-motion='reduced'] .my-bar i, :root[data-motion='reduced'] .my-meter i { transition: none; }
+.my-layers { display: flex; flex-direction: column; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 0.5px var(--hairline); overflow: hidden; }
+.my-layer + .my-layer { border-top: 0.5px solid var(--hairline); }
+.my-layer-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 6px 12px; font-size: 13px; font-weight: 560; color: var(--ink); text-align: left; background: transparent; }
+.my-layer-head:hover { background: color-mix(in oklab, var(--ink) 4%, transparent); }
+.my-layer-head i { flex: none; width: 9px; height: 9px; border-radius: 3px; }
+.my-layer-head small { font-size: 11px; font-weight: 600; color: var(--ink-3); }
+.my-layer-head em { margin-left: auto; font-style: normal; font-size: 12.5px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.my-layer-head svg { flex: none; color: var(--ink-3); transition: transform 0.2s var(--ease); }
+.my-layer.is-open .my-layer-head svg { transform: rotate(180deg); }
+.my-items { margin: 0 6px 6px; border-radius: 10px; }
+
+/* строки: имя, когда пригодилось, сколько берёт, выключатель */
+.my-row { min-height: 42px; }
+.my-row .sr-label { font-size: 13px; }
+.my-row .sr-hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.my-old { color: var(--ink-2); font-weight: 560; }
+.my-tok { flex: none; min-width: 44px; font-style: normal; text-align: right; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.my-row.on .vp-switch { background: var(--ok); }
+.my-row.on .vp-switch::after { transform: translateX(11px); }
+.my-row.is-off .sr-label { color: var(--ink-3); text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--ink-3) 60%, transparent); }
+.my-row.is-off .my-tok { color: var(--ok); }
+.my-fixed { flex: none; width: 28px; }
+.my-row.is-fixed .sr-label { color: var(--ink-2); }
+.my-more .sr-label { color: var(--accent); font-weight: 600; }
+.my-more svg { color: var(--accent) !important; }
+.my-tried { margin: 0; padding: 6px 9px; border-radius: 10px; font-size: 12px; line-height: 1.35; color: var(--ink-2); background: color-mix(in oklab, var(--accent) 9%, transparent); }
+.my-panel .set-about { margin-top: 2px; }

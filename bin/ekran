@@ -1,0 +1,3 @@
+#!/bin/sh
+# Команда Экрана из плагина Claude Code: ekran <команда>. Подробно — docs/plugin.md.
+exec node "$(dirname "$0")/../screen/tools/plugin.mjs" "$@"

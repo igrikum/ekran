@@ -1,0 +1,7 @@
+[
+  {
+    "name": "watcher",
+    "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/ekran\" watch-loop",
+    "description": "Ekran watcher: tells Claude when you do something on the screen"
+  }
+]

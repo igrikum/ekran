@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import type { Block, Bubble, Comment, Report, Role, Status } from '../types';
+import type { Block, Bubble, Comment, Report, Status } from '../types';
 import { BubbleActions } from '../ui/BubbleActions';
 import { actions, get, reducedMotion, set, useStore, useT } from '../store';
-import { blockersOf, byTopic, chainOf, claudeTurn, fmtTime, fmtWhen, groupOf, isImageName, media, neighborsOf, newSwipe, pinchOnEnd, queueOf, questionsOf, remindWhen, stepsOf, swipeFeed, turnLineOf, upload } from '../lib';
+import { blockersOf, byTopic, commentsOf, chainOf, claudeTurn, fmtTime, fmtWhen, groupOf, isImageName, media, neighborsOf, newSwipe, pinchOnEnd, queueOf, questionsOf, remindWhen, stepsOf, swipeFeed, turnLineOf, upload } from '../lib';
 
 /** Холст, которым поле ввода меряет ширину текста: один на всю страницу. */
 const measure: { canvas?: HTMLCanvasElement } = {};
@@ -22,16 +22,6 @@ import '../views/pics.css';
 import './report.css';
 import { useDraft } from '../draft';
 
-const FORM_LABEL: Record<Report['form'], [string, string]> = {
-  visual: ['Показываю', 'Visual'],
-  process: ['Как шло', 'Process'],
-  choice: ['Выбор', 'Choice'],
-  research: ['Ресёрч', 'Research'],
-  fix: ['Было → стало', 'Fix'],
-  numbers: ['В цифрах', 'Numbers'],
-  answer: ['Ответ', 'Answer'],
-  summary: ['Итог', 'Summary'],
-};
 
 /** Жест листания один на все отчёты: после перехода к соседу хвост того же взмаха не должен листнуть ещё раз. */
 const sheetSwipe = newSwipe();
@@ -80,6 +70,65 @@ function SheetCrash({ title }: { title: string }) {
  * Стрелки по краям ряда и сами точки нажимаются. Ряд живёт отдельно от отчёта, поэтому при перелистывании
  * он не пересоздаётся, а длинная точка переезжает на соседнее место.
  */
+/* ───────────── док точек как на Mac (pager-mag) ─────────────
+   Всё считается от спокойного места точек (замер при входе мыши) — точки не толкают сами себя.
+   Вход мыши: увеличение нарастает за 0,26 с, а не рывком (пользователь, 01.12.2026: «панель внезапно становится большой, не плавно, как док»).
+   Точку под курсором держит на месте сдвиг панели --shift. Уход мыши — CSS-переход возвращает всё плавно. */
+const dock = new WeakMap<HTMLElement, { x: number; t0: number; raf: number }>();
+function dockApply(box: HTMLElement) {
+  const st = dock.get(box);
+  if (!st) return;
+  const kids = Array.from(box.children) as HTMLElement[];
+  const p = Math.min(1, (performance.now() - st.t0) / 260);
+  const ramp = p * p * (3 - 2 * p); // мягко разгоняется и мягко доходит — без рывка
+  for (const el of kids) {
+    const c = Number(el.dataset.rest) + Number(el.dataset.w) / 2;
+    const d = Math.abs(st.x - c);
+    const k = d >= 70 ? 0 : (1 + Math.cos((Math.PI * d) / 70)) / 2;
+    el.style.setProperty('--mag', (1 + 0.9 * k * ramp).toFixed(3));
+  }
+  let total = 0;
+  let left = 0;
+  for (const el of kids) {
+    const rl = Number(el.dataset.rest);
+    const rw = Number(el.dataset.w);
+    const extra = el.getBoundingClientRect().width - rw;
+    total += extra;
+    left += extra * Math.min(1, Math.max(0, (st.x - rl) / rw));
+  }
+  box.parentElement?.style.setProperty('--shift', `${(total / 2 - left).toFixed(2)}px`);
+  if (p < 1) st.raf = requestAnimationFrame(() => dockApply(box));
+  else st.raf = 0;
+}
+function dockMove(box: HTMLElement, x: number) {
+  let st = dock.get(box);
+  if (!st) {
+    box.parentElement?.style.setProperty('--shift', '0px');
+    const kids = Array.from(box.children) as HTMLElement[];
+    for (const el of kids) el.style.setProperty('--mag', '1');
+    for (const el of kids) {
+      const r = el.getBoundingClientRect();
+      el.dataset.rest = String(r.left);
+      el.dataset.w = String(r.width);
+    }
+    st = { x, t0: performance.now(), raf: 0 };
+    dock.set(box, st);
+  }
+  st.x = x;
+  if (!st.raf) dockApply(box);
+}
+function dockLeave(box: HTMLElement) {
+  const st = dock.get(box);
+  if (st?.raf) cancelAnimationFrame(st.raf);
+  dock.delete(box);
+  for (const el of Array.from(box.children) as HTMLElement[]) {
+    el.style.setProperty('--mag', '1');
+    delete el.dataset.rest;
+    delete el.dataset.w;
+  }
+  box.parentElement?.style.setProperty('--shift', '0px');
+}
+
 function Pager({ id }: { id: string }) {
   const t = useT();
   const graph = useStore((s) => s.data.graph);
@@ -90,8 +139,9 @@ function Pager({ id }: { id: string }) {
   const turn = useMemo(() => (graph ? claudeTurn(graph, reports, comments) : new Set<string>()), [graph, reports, comments]);
   const at = order.indexOf(id);
   if (!graph || at < 0 || order.length < 2) return null;
-  // на виду не больше семи точек: открытая и по три соседа. Крайняя мельче, если за ней есть ещё.
-  const R = 3;
+  // все пузыри разом, как иконки в доке (пользователь, 01.12.2026: «мы же можем все точки разом показать»); больше 25 — окно по 12 соседей, крайняя мельче
+  const R = order.length <= 25 ? order.length : 12;
+  const all = order.length <= 25;
   const to = Math.min(order.length, Math.max(0, at - R) + 2 * R + 1);
   const from = Math.max(0, to - (2 * R + 1));
   return (
@@ -99,7 +149,15 @@ function Pager({ id }: { id: string }) {
       <button className="pager-arrow" disabled={at === 0} onClick={() => actions.step(-1)} title={t('Предыдущий  ←', 'Previous  ←')} aria-label={t('К предыдущему пузырю', 'Previous bubble')}>
         <Icon name="left" size={13} stroke={2.4} />
       </button>
-      <div className="pager-dots">
+      {/* Увеличение под мышью, как док на Mac (пользователь, 01.12.2026): точка у курсора растёт, соседи — меньше */}
+      <div
+        className="pager-dots"
+        onPointerMove={(e) => {
+          if (e.pointerType !== 'mouse') return;
+          dockMove(e.currentTarget as HTMLElement, e.clientX);
+        }}
+        onPointerLeave={(e) => dockLeave(e.currentTarget as HTMLElement)}
+      >
         {order.slice(from, to).map((bid, k) => {
           const b = graph.bubbles.find((x) => x.id === bid);
           const i = from + k;
@@ -122,9 +180,12 @@ function Pager({ id }: { id: string }) {
       <button className="pager-arrow" disabled={at === order.length - 1} onClick={() => actions.step(1)} title={t('Следующий  →', 'Next  →')} aria-label={t('К следующему пузырю', 'Next bubble')}>
         <Icon name="right" size={13} stroke={2.4} />
       </button>
-      <span className="pager-count">
+      {/* все точки на виду — счётчик «7 / 13» не нужен */}
+      {!all && (
+        <span className="pager-count">
         {at + 1} / {order.length}
       </span>
+      )}
     </div>
   );
 }
@@ -143,8 +204,7 @@ function Sheet({ bubble }: { bubble: Bubble }) {
   const cat = groupOf(graph, bubble);
   const kind = byTopic(graph) ? graph.categories.find((c) => c.id === bubble.category) : undefined;
   const chain = useMemo(() => chainOf(graph, bubble.id), [graph, bubble.id]);
-  const blocks = useMemo(() => report?.blocks ?? [], [report]);
-  const mine = comments.filter((c) => c.bubbleId === bubble.id);
+  const mine = commentsOf(comments, bubble.id);
   const z = useMemo(() => zonesOf(report), [report]);
   const rounds = useMemo(() => roundsOf(bubble, report, comments, messages), [bubble, report, comments, messages]);
   // Лента: итог сверху, под ним карточки по заходам. Включается сама, когда в отчёт дописывали хотя бы раз.
@@ -201,7 +261,6 @@ function Sheet({ bubble }: { bubble: Bubble }) {
       root.removeEventListener('toggle', onToggle, true);
     };
   }, [bubble.id, report]);
-  const inMessage = messages.find((m) => m.fragments.some((f) => f.bubble === bubble.id));
   const links = graph.links
     .filter((l) => l.from === bubble.id || l.to === bubble.id)
     .map((l) => ({ kind: l.kind, out: l.from === bubble.id, from: l.from, to: l.to, guess: l.guess, disputed: l.disputed, other: graph.bubbles.find((b) => b.id === (l.from === bubble.id ? l.to : l.from)) }))
@@ -275,6 +334,13 @@ function Sheet({ bubble }: { bubble: Bubble }) {
     // часть может лежать в свёрнутой строке внутри свёрнутой карточки захода — раскрываем всё по пути
     for (let fold = el?.closest('details') ?? null; fold; fold = fold.parentElement?.closest('details') ?? null) if (!fold.open) fold.open = true;
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    // перевёл — покажи, куда: часть коротко подсвечивается (пользователь, 01.12.2026: «если переводишь — пусть подсветится»)
+    if (el) {
+      el.classList.remove('is-flash');
+      void (el as HTMLElement).offsetWidth;
+      el.classList.add('is-flash');
+      window.setTimeout(() => el.classList.remove('is-flash'), 2200);
+    }
   };
   // Пришли из «Всех картинок»: подвести отчёт к той самой картинке и коротко обвести её. Сначала ждём, пока лист раскроется;
   // картинки выше по отчёту грузятся лениво и сдвигают страницу — поэтому через полсекунды подводим ещё раз, уже без движения.
@@ -383,14 +449,13 @@ function Sheet({ bubble }: { bubble: Bubble }) {
     return () => root.removeEventListener('wheel', onWheel);
   }, [bubble.id]);
 
+  // сначала отчёт сворачивается в свой пузырь, потом пузырь уходит на Изнанку — видно, какой ушёл
   const accept = () => {
-    void actions.archive(bubble.id).then(() => actions.close());
+    const id = bubble.id;
+    actions.close();
+    window.setTimeout(() => void actions.archive(id), 140);
   };
   const talk = <Talk bubble={bubble} report={report} comments={mine} rounds={rounds} turn={turn} seenBefore={seenBefore} toBlock={toBlock} focus={focus} onFocus={pickRound} inline={!wide} target={target} setTarget={setTarget} accept={accept} caveat={z.unverified[0]} caveats={z.unverified.length} tryIt={z.tryIt} />;
-  // Последние слова пользователя по задаче: отчёт отвечает на них, а не на первую просьбу.
-  const lastSaid = rounds.length > 1 ? rounds[rounds.length - 1].said.at(-1)?.text : undefined;
-  const saidText = (lastSaid ?? bubble.quote ?? rounds[0]?.said[0]?.text ?? '').replace(/\s+/g, ' ').trim();
-  const topFresh = seenBefore > 0 && !!report && +new Date(report.updatedAt) > seenBefore;
   const markOf = (bid: string) => (allMarked ? undefined : marks.get(bid));
   const shell = (b: Block, i: number, bare = false) => (
     <BlockShell
@@ -536,7 +601,8 @@ function Sheet({ bubble }: { bubble: Bubble }) {
                       )}
                     </AnimatePresence>
                   </div>
-                  {turnLine && (
+                  {/* «ты ответил — ход за Claude» уже говорит значок статуса: вторую строку о том же не пишем */}
+                  {turnLine && turnLine.who !== 'claude' && (
                     <span className={`turn-line is-${turnLine.who}`} title={turnLine.text}>
                       {turnLine.text}
                     </span>
@@ -582,6 +648,8 @@ function Sheet({ bubble }: { bubble: Bubble }) {
 
               {/* Цель с шагами (решение 255): шаги видны прямо в цели — какой готов, какой в работе, какой ждёт тебя */}
               <GoalSteps id={bubble.id} />
+              {/* План задачи — наверху, а не внутри старого захода (решение 289): полоска шагов и текущий шаг, нажал — весь план */}
+              <PlanStrip report={report} bubbleId={bubble.id} comments={comments} />
 
               {/* Строка «что от тебя нужно» есть, только когда и правда что-то нужно или задача стоит в очереди. */}
               {!bubble.archived && (turn || bubble.status === 'waiting' || bubble.status === 'blocked' || bubble.status === 'new') && !(wide && openQs.length > 0) && <TurnStrip bubble={bubble} turn={turn} openQs={openQs} />}
@@ -887,8 +955,6 @@ function useWide() {
 /** Часть «Твой ход»: чей сейчас ход и что именно нужно. Кнопок здесь нет — ответить и принять можно справа, в одном месте. */
 function TurnStrip({ bubble, turn, openQs }: { bubble: Bubble; turn: boolean; openQs: { id: string; question: string; blockId: string }[] }) {
   const t = useT();
-  // сторож работает — чат узнаёт об ответе сам, через несколько секунд; не работает — только при следующем сообщении
-  const awake = useStore((s) => !!s.data.watch?.alive);
   const graph = useStore((s) => s.data.graph);
   let tone: 'you' | 'claude' | 'done' | 'idle' = 'idle';
   let title: string;
@@ -897,10 +963,8 @@ function TurnStrip({ bubble, turn, openQs }: { bubble: Bubble; turn: boolean; op
     title = bubble.archived.by === 'user' ? t('Принято', 'Accepted') : t('Снято', 'Dropped');
     text = bubble.archived.reason ?? t('Лежит на Изнанке. От тебя ничего не нужно.', 'It is on the Underside. Nothing is needed from you.');
   } else if (turn) {
-    tone = 'claude';
-    title = t('Ты ответил — ход за Claude', "You answered — it's Claude's move");
-    title = awake ? t('Ты ответил — я уже берусь', 'You answered — I am on it') : t('Ты ответил — ход за мной', "You answered — it's my move");
-    text = awake ? t('В чат писать не нужно.', 'No need to write in chat.') : t('Увижу при твоём следующем сообщении в чате.', "I'll see it with your next chat message.");
+    // ответил — об этом уже говорит значок статуса наверху; отдельная карточка «Ты ответил — я берусь» была лишней (01.12.2026)
+    return null;
   } else if (bubble.status === 'waiting' || bubble.status === 'blocked') {
     // Просить ответ без вопроса нельзя: человек не понимает, чего от него хотят.
     // Нет ни вопроса, ни слов «что нужно» — говорим, чего пузырь ждёт на деле: другую задачу или объяснения Claude.
@@ -924,7 +988,7 @@ function TurnStrip({ bubble, turn, openQs }: { bubble: Bubble; turn: boolean; op
     text = `${why ? `${why.replace(/[.\s]+$/, '')}. ` : ''}${t('Кнопка «Принять» — справа. Не то — напиши там же, что не так.', 'The Accept button is on the right. If it is off, say what is wrong there.')}`;
   } else if (bubble.status === 'idea') {
     title = t('Это идея — делать ещё не решили', "It's an idea — not decided yet");
-    text = t('Лежит в Копилке. Взять в работу или снять — справа.', 'It sits in the stash. Take it or drop it — on the right.');
+    text = t('Это идея. Взять в работу или снять — справа.', 'An idea. Take it or drop it — on the right.');
   } else if (bubble.status === 'working') {
     tone = 'claude';
     title = t('Задача ещё не закончена — я работаю', "Not finished yet — I'm working");
@@ -947,20 +1011,6 @@ function TurnStrip({ bubble, turn, openQs }: { bubble: Bubble; turn: boolean; op
         <span className="selectable">{text}</span>
       </div>
     </div>
-  );
-}
-
-/** Часть отчёта с ярлыком слева. Ярлыки — из постоянного словаря, порядок частей не меняется. */
-function Zone({ label, tone, fresh, blockId, children }: { label: string; tone?: 'warn' | 'quiet'; fresh?: boolean; blockId?: string; children: React.ReactNode }) {
-  const t = useT();
-  return (
-    <section className={`zone${tone ? ` zone-${tone}` : ''}${fresh ? ' zone-fresh' : ''}`} data-block={blockId}>
-      <div className="zone-label">
-        {label}
-        {fresh && <em>{t('изменилось', 'changed')}</em>}
-      </div>
-      <div className="zone-body">{children}</div>
-    </section>
   );
 }
 
@@ -1174,18 +1224,13 @@ function Talk({
           <Icon name="up" size={13} stroke={2} />
         </button>
       )}
-      {(open.length > 0 || done || idea || turn) && !tucked && (
+      {(open.length > 0 || done || idea) && !tucked && (
         <div className="move-wrap">
         <button className="move-close" onClick={() => setTucked(true)} title={t('Свернуть в значок', 'Tuck away')} aria-label={t('Свернуть', 'Tuck away')}>
           <Icon name="close" size={11} stroke={2.4} />
         </button>
         <div className={`move-card scroll${open.length ? ' ask' : done ? ' ok' : ''}`}>
           {open.length > 1 && <span className="move-count">{t(`Вопросов: ${open.length} — листай вниз`, `${open.length} questions — scroll down`)}</span>}
-          {turn && open.length === 0 && !idea && (
-            <p className="move-note">
-              {awake ? t('Ты ответил. Я уже вижу и берусь — в чат писать не нужно.', 'You answered. I already see it and I am on it — no need to write in chat.') : t('Ты ответил. Я продолжу при твоём следующем сообщении в чате.', 'You answered. I will carry on with your next chat message.')}
-            </p>
-          )}
           {open.map((q) => (
             <div key={q.id} className="move-q">
               <b className="selectable">
@@ -1256,7 +1301,7 @@ function Talk({
             <div className="move-q">
               <b>{t('Это идея. Берём в работу?', 'An idea. Take it?')}</b>
               <div className="move-options">
-                <button className="primary" onClick={() => void actions.status(bubble.id, 'new', 'Взято из Копилки')}>{t('Берём', 'Take it')}</button>
+                <button className="primary" onClick={() => void actions.status(bubble.id, 'new', 'Взято из идей')}>{t('Берём', 'Take it')}</button>
                 <button onClick={() => void actions.cancel(bubble.id, 'идея снята').then(() => actions.close())}>{t('Снять', 'Drop')}</button>
               </div>
             </div>
@@ -1659,6 +1704,7 @@ export function Composer({
       </button>
       {/* голос: распознанный текст встаёт в поле, отправляет человек сам */}
       <MicButton
+        keep={`talk:${bubbleId}`}
         field={() => ref.current}
         onText={(said) => {
           setText((v) => (v.trim() ? `${v.replace(/\s*$/, '')} ${said}` : said));
@@ -1683,7 +1729,13 @@ function AnswerCard({ a, mark, bubbleId, comments, lang, inFeed, onAbout }: { a:
   const [open, setOpen] = useState(!!mark || !!inFeed);
   return (
     <section className={`answer-card${mark ? ' is-mark' : ''}${inFeed ? ' in-feed' : ''}`} data-block={a.block.id}>
-      {/* В ленте твои слова уже стоят в шапке карточки захода — второй раз их не повторяем. */}
+      {/* В ленте шапка карточки захода показывает только слова, сказанные на экране; вопрос из чата там не стоит —
+          поэтому в ленте вопрос показываем коротко прямо над ответом (пользователь: «я уже не помню, о чём мы говорили»). */}
+      {inFeed && a.block.ask && (
+        <p className="answer-ask in-feed selectable">
+          <b>{ru ? 'Ты спросил:' : 'You asked:'}</b> «{a.block.ask}»
+        </p>
+      )}
       {!inFeed && (
         <>
           <div className="answer-head">
@@ -1697,6 +1749,7 @@ function AnswerCard({ a, mark, bubbleId, comments, lang, inFeed, onAbout }: { a:
       <div className={`answer-body${long && !open ? ' clamp' : ''}`}>
         <BlockView block={{ ...a.block, title: undefined } as Block} bubbleId={bubbleId} comments={comments} />
       </div>
+      <div className="answer-foot">
       {long && (
         <button className="answer-toggle" onClick={() => setOpen((v) => !v)}>
           {open ? (ru ? 'Свернуть' : 'Show less') : ru ? 'Читать дальше' : 'Read on'}
@@ -1712,6 +1765,7 @@ function AnswerCard({ a, mark, bubbleId, comments, lang, inFeed, onAbout }: { a:
         ) : (
           <p className="answer-about">{ru ? `Это о части «${about}»` : `About the part “${about}”`}</p>
         ))}
+      </div>
     </section>
   );
 }
@@ -1720,6 +1774,39 @@ function AnswerCard({ a, mark, bubbleId, comments, lang, inFeed, onAbout }: { a:
  * Итог по шагам в отчёте цели (решения 255, 257, 277): кольцо прогресса, состояние автопилота и карточка на каждый шаг —
  * номер, название, одна строка «что вышло» (главная фраза отчёта шага, живьём) и кто его делает. Нажал — открылся шаг.
  */
+function PlanStrip({ report, bubbleId, comments }: { report?: Report | null; bubbleId: string; comments: Comment[] }) {
+  const t = useT();
+  const [open, setOpen] = useDraft(`open:plan:${bubbleId}`, false);
+  const plan = [...(report?.blocks ?? [])].reverse().find((b) => b.type === 'timeline' && /^(План|Plan)$/.test(b.title ?? '')) as Extract<Block, { type: 'timeline' }> | undefined;
+  if (!plan || plan.items.length < 2) return null;
+  const items = plan.items;
+  const nowAt = items.findIndex((i) => i.state === 'now');
+  const done = items.filter((i) => (i.state ?? 'done') === 'done').length;
+  const cur = nowAt >= 0 ? nowAt : items.findIndex((i) => i.state === 'next');
+  const label = cur < 0 ? t('Все шаги плана сделаны', 'All plan steps are done') : t(`Шаг ${cur + 1} из ${items.length}: `, `Step ${cur + 1} of ${items.length}: `);
+  return (
+    <div className={`plan-strip${open ? ' is-open' : ''}`}>
+      <button className="plan-strip-head" onClick={() => setOpen(!open)} title={open ? t('Свернуть план', 'Collapse the plan') : t('Показать весь план', 'Show the whole plan')}>
+        <span className="plan-strip-bar" aria-label={t(`Сделано ${done} из ${items.length}`, `${done} of ${items.length} done`)}>
+          {items.map((it, k) => (
+            <i key={k} className={`is-${it.state ?? 'done'}`} />
+          ))}
+        </span>
+        <span className="plan-strip-now">
+          {label}
+          {cur >= 0 && <b>{items[cur].title}</b>}
+        </span>
+        <Icon name={open ? 'up' : 'down'} size={13} stroke={2.2} />
+      </button>
+      {open && (
+        <div className="plan-strip-body">
+          <BlockView block={{ ...plan, title: undefined } as Block} bubbleId={bubbleId} comments={comments} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function GoalSteps({ id }: { id: string }) {
   const t = useT();
   const all = useStore((s) => s.data.graph?.bubbles);
@@ -1727,6 +1814,8 @@ function GoalSteps({ id }: { id: string }) {
   const helpers = useStore((s) => s.data.helpers);
   const goal = (all ?? []).find((x) => x.id === id);
   const sorted = stepsOf(all ?? [], id);
+  // хук — до раннего выхода: появились или пропали шаги у открытого пузыря — число хуков не меняется, отчёт не падает
+  const [open, setOpen] = useDraft(`open:goal:${id}`, false);
   if (!sorted.length || !goal) return null;
   const done = sorted.filter((x) => x.status === 'done').length;
   const on = !!goal.autopilot?.on;
@@ -1742,7 +1831,6 @@ function GoalSteps({ id }: { id: string }) {
   const p = done / sorted.length;
   // свёрнуто по умолчанию (решение 280): строка прогресса и кружки шагов; развернул — короткие строки, что вышло
   // и помнит это для каждой цели (remember-open): зашёл снова — список такой же, как оставил
-  const [open, setOpen] = useDraft(`open:goal:${id}`, false);
   const helperOf = (sid: string) => helpers?.find((h) => h.bubble === sid);
   return (
     <section className={`goal-steps${open ? ' is-open' : ''}`}>
@@ -1855,7 +1943,7 @@ function StepNav({ bubble }: { bubble: Bubble }) {
 
 /** Что значит статус — одной строкой над действиями: статус ставит Claude, человек выбирает действие (решение 260). */
 const STATUS_HINT: Record<Status, { ru: string; en: string }> = {
-  idea: { ru: 'Лежит в Копилке: Claude её не возьмёт, пока не скажешь.', en: 'In the stash: Claude won’t take it until you say so.' },
+  idea: { ru: 'Идея: Claude её не возьмёт, пока не скажешь «берём». Не трогали две недели — тускнеет, месяц — уходит на Изнанку.', en: 'An idea: Claude won’t take it until you say “take it”. Untouched for two weeks it fades, after a month it goes to the Underside.' },
   new: { ru: 'Ждёт Claude: возьмётся по очереди.', en: 'Waiting for Claude: it will be taken in turn.' },
   working: { ru: 'Claude делает её сейчас.', en: 'Claude is working on it now.' },
   waiting: { ru: 'Ждёт твоего ответа на вопрос в отчёте.', en: 'Waiting for your answer in the report.' },

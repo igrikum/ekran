@@ -32,6 +32,7 @@ export function roleOf(b: Block): Role {
     case 'art':
     case 'tune':
     case 'play':
+    case 'piece':
     case 'compare':
     case 'video':
     case 'audio':
@@ -88,7 +89,8 @@ export function zonesOf(report: Report | undefined): Zones {
     } else z.kids.set(parent.id, [...(z.kids.get(parent.id) ?? []), b]);
   }
   z.answers.sort((a, b) => +new Date(b.block.addedAt ?? b.block.changedAt ?? 0) - +new Date(a.block.addedAt ?? a.block.changedAt ?? 0));
-  const blocks = report.blocks.filter((b) => !lifted.has(b.id) && !(b.under && z.kids.has(b.under)));
+  // план (timeline «План», от двух шагов) живёт полоской наверху (решение 289) — ни в теле, ни в ленте второй раз не показываем
+  const blocks = report.blocks.filter((b) => !lifted.has(b.id) && !(b.under && z.kids.has(b.under)) && !(b.type === 'timeline' && /^(План|Plan)$/.test(b.title ?? '') && b.items.length >= 2));
   const explicit = blocks.some((b) => b.role);
   const content = blocks.filter((b) => b.type !== 'needs' && !isChecks(b));
   // Старые отчёты (без ярлыков): в середину идёт то, что автор отметил главным (level: brief), остальное — в подробности.
@@ -119,6 +121,14 @@ export function moreTitle(b: Block, lang: 'ru' | 'en'): string {
   if (b.title) return b.title;
   // у вопроса названия нет — его называет сам вопрос, а не слово из программы
   if (b.type === 'needs') return b.items[0]?.question ?? (lang === 'ru' ? 'Вопрос' : 'Question');
+  // у пояснения без названия — его первая жирная фраза или первые слова, а не общее «Пояснение» / «Note»
+  // (пользователь, 01.12.2026: «This answers Note — а куда note? Это ответ для чего?»)
+  if (b.type === 'text' && b.md) {
+    const bold = /^\s*\*\*(.+?)\*\*/.exec(b.md)?.[1]?.replace(/[:.\s]+$/, '');
+    if (bold) return bold;
+    const words = b.md.replace(/[*_`#>]/g, '').trim().split(/\s+/).slice(0, 7).join(' ');
+    if (words) return words.length < b.md.length ? `${words}…` : words;
+  }
   const ru: Record<string, string> = { files: 'Что я поменял в файлах', timeline: 'Ход работы', sources: 'Источники', checklist: 'Список', text: 'Пояснение', table: 'Таблица', gallery: 'Картинки', art: 'Рисунок', diagram: 'Схема', diff: 'Правка в файле', stats: 'Цифры', chart: 'График', wasnow: 'Было и стало', compare: 'Сравнение', answer: 'Ответ', video: 'Видео', audio: 'Звук' };
   const en: Record<string, string> = { files: 'Files I changed', timeline: 'How it went', sources: 'Sources', checklist: 'List', text: 'Note', table: 'Table', gallery: 'Images', diagram: 'Diagram', diff: 'Edit', stats: 'Numbers', chart: 'Chart', wasnow: 'Was and now', compare: 'Comparison', answer: 'Answer', video: 'Video', audio: 'Audio' };
   return (lang === 'ru' ? ru : en)[b.type] ?? b.type;

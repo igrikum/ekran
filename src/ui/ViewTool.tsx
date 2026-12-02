@@ -23,7 +23,7 @@ export function ViewTool() {
   const open = useStore((s) => s.viewOpen);
   const active = useStore((s) => s.statuses.length > 0 || s.cats.length > 0 || s.showLater);
   return (
-    <button className={`tool${open ? ' on' : ''}`} data-view-toggle onClick={() => set((s) => ({ viewOpen: !s.viewOpen, settingsOpen: false }))} title={t('Вид: что показывать и как плотно', 'View: what to show and how dense')} aria-label={t('Вид', 'View')} aria-expanded={open}>
+    <button className={`tool${open ? ' on' : ''}`} data-view-toggle onClick={() => set((s) => ({ viewOpen: !s.viewOpen, settingsOpen: false, myOpen: false }))} title={t('Вид: что показывать и как плотно', 'View: what to show and how dense')} aria-label={t('Вид', 'View')} aria-expanded={open}>
       <Icon name="filter" />
       {active && <i className="viewtool-dot" />}
     </button>

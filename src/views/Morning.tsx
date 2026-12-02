@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { actions, get, set, useStore, useT } from '../store';
-import { NOTES, unseenNotes, WHATS_NEW_EVENT, WhatsNew, type WhatsNewEntry } from './WhatsNew';
+import { NOTES, WHATS_NEW_EVENT, WhatsNew, type WhatsNewEntry } from './WhatsNew';
 import { bubbleHue, changesSince, fmtWhen, plural, type Change, type ChangeKind } from '../lib';
 import { Icon } from '../ui/Icon';
 import { Persona, type Mood } from '../ui/Persona';

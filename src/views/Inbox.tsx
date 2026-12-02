@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { motion } from 'motion/react';
 import { actions, set, useStore, useT } from '../store';
 import { fmtWhen, groupOf, media, plural, resolveFragments } from '../lib';
 import type { Bubble, Message } from '../types';
 import { Icon } from '../ui/Icon';
+import { Win } from '../ui/Win';
 import { StatusGlyph } from '../ui/status';
 import './inbox.css';
 
@@ -11,32 +11,29 @@ import './inbox.css';
 export function Inbox() {
   const t = useT();
   const messages = useStore((s) => s.data.messages);
-  const shot = useStore((s) => s.shot);
   const hasBack = useStore((s) => !!s.returnTo);
+  const lang = useStore((s) => s.settings.lang);
   // Номер сообщения — по порядку получения, а показываем свежие сверху: за последним не нужно листать вниз.
   const sorted = useMemo(() => {
     const byTime = [...messages].sort((a, b) => +new Date(a.at) - +new Date(b.at) || a.id.localeCompare(b.id));
     return byTime.map((m, i) => ({ m, n: i + 1 })).reverse();
   }, [messages]);
   return (
-    // Окно поверх графа (решение 236): щелчок мимо, крестик или Esc — назад туда, откуда открыли
-    <motion.div className="inbox-scrim" initial={shot ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2 }} onClick={() => actions.toggleInbox()}>
-    <motion.div className={`inbox scroll${hasBack ? ' has-back' : ''}`} initial={shot ? false : { opacity: 0, y: 18, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ type: 'spring', stiffness: 300, damping: 30 }} onClick={(e) => e.stopPropagation()}>
-      <div className="inbox-col">
-        <header className="inbox-head">
-          <button className="sheet-close inbox-close" onClick={() => actions.toggleInbox()} aria-label={t('Закрыть', 'Close')} title={t('Закрыть  Esc', 'Close  Esc')}>
-            <Icon name="close" size={16} stroke={2} />
-          </button>
-          <h1>{t('Входящие', 'Inbox')}</h1>
-          <p>{t('Твои сообщения дословно, свежие сверху. Цветной кусок — какая задача из него получилась: цифра — номер задачи в этом сообщении, цвет — её группа. Наведи — подсветится пузырь справа, нажми — откроется отчёт. Процент — сколько сообщения уже разобрано.', 'Your messages verbatim, newest first. A coloured part shows which task came from it: the number is the task within this message, the colour is its group. Hover to highlight the bubble on the right, click to open its report. The percentage shows how much of the message is sorted.')}</p>
-        </header>
-        {sorted.length === 0 && <p className="inbox-none">{t('Сообщений пока нет.', 'No messages yet.')}</p>}
+    // Окно поверх графа — то же, что у Галереи и Идей (решение 297): шапка компактная, без длинного пояснения
+    <Win
+      label={t('Входящие', 'Inbox')}
+      title={t('Входящие', 'Inbox')}
+      count={sorted.length > 0 ? (lang === 'ru' ? `${sorted.length} ${plural(sorted.length, 'сообщение', 'сообщения', 'сообщений')}` : `${sorted.length} message${sorted.length === 1 ? '' : 's'}`) : undefined}
+      onClose={() => actions.toggleInbox()}
+      className={`win-inbox${hasBack ? ' has-back' : ''}`}
+    >
+      <div className="pics-body" tabIndex={-1}>
+        {sorted.length === 0 && <p className="pics-empty">{t('Сообщений пока нет.', 'No messages yet.')}</p>}
         {sorted.map(({ m, n }) => (
           <MessageCard key={m.id} m={m} n={n} />
         ))}
       </div>
-    </motion.div>
-    </motion.div>
+    </Win>
   );
 }
 

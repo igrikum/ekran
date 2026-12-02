@@ -46,3 +46,25 @@
 .lrow-steps i { flex: none; width: 18px; height: 18px; border-radius: 9px; display: grid; place-items: center; font-style: normal; font-size: 10px; font-weight: 750; background: color-mix(in oklab, var(--ink) 8%, transparent); }
 .lrow-steps .is-done i { color: #fff; background: var(--ok); }
 .lrow-steps .is-working i, .lrow-steps .is-waiting i { color: #fff; background: var(--work); }
+
+/* ───── list-views: всё, что на графе, — прямо в строке ───── */
+/* раздел сворачивается по нажатию на заголовок, как группа на графе */
+.lgroup-fold { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 0 -4px; padding: 2px 6px 2px 4px; border-radius: 10px; font: inherit; color: inherit; cursor: pointer; transition: background 0.2s; }
+.lgroup-fold:hover { background: var(--fill); }
+.lgroup-fold svg { color: var(--ink-3); }
+.lgroup.is-shut { margin-bottom: 14px; }
+.list-col .list-sort { max-width: 470px; }
+/* номер в очереди вместо значка статуса */
+.lrow-n { flex: none; width: 20px; height: 20px; margin: 0 -1px; border-radius: 10px; display: grid; place-items: center; font-style: normal; font-size: 11px; font-weight: 750; color: #fff; background: var(--info); }
+:root[data-theme='dark'] .lrow-n { color: #10121a; }
+.lrow.is-sortable { cursor: grab; position: relative; background: var(--sheet); }
+.lrow.is-sortable:active { cursor: grabbing; }
+.lrow-from { font-size: 12px !important; color: var(--ink-3) !important; }
+.lrow-text .tb-work { margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.lrow-text .tb-work.is-live::before { display: inline-block; margin-right: 7px; }
+/* вопрос и кнопки ответа — строкой под задачей, на всю ширину */
+.lrow:has(.lrow-act) { flex-wrap: wrap; }
+.lrow-act { order: 8; flex-basis: 100%; padding: 0 16px 12px 47px; margin-top: -8px; }
+.lrow.is-waits { background: color-mix(in oklab, var(--warn) 6%, transparent); }
+.lrow.is-waits:hover { background: color-mix(in oklab, var(--warn) 10%, transparent); }
+.lrow > .tb-done { margin-right: 2px; }

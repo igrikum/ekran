@@ -42,7 +42,7 @@ const checks = [
   ['граф по связям', '/?shot=1&size=links#/', (h) => count(h, 'bubble') >= Math.min(live.length, 1) || 'пузырей нет'],
   ['лента времени', '/?shot=1&time=1#/', (h) => (count(h, 'timerail') >= 1 && count(h, 'bubble') >= 1) || 'лента времени не открылась'],
   ['список', '/?shot=1#/list', (h) => /class="[^"]*\blist/.test(h) || 'список не нарисован'],
-  ['Копилка', '/?shot=1#/ideas', (h) => /Копилка|Stash/.test(h) || 'Копилка не нарисована'],
+  ['Идеи', '/?shot=1#/ideas', (h) => /ideas-wall|ideas-head/.test(h) || 'Страница идей не нарисована'],
   ['Входящие', '/?shot=1#/inbox', (h) => count(h, 'msg') >= Math.min(data.messages.length, 1) || `сообщений на странице ${count(h, 'msg')}`],
   ['Изнанка', '/?shot=1#/back', (h) => !back.length || count(h, 'bubble') >= 1 || 'на Изнанке пусто'],
   ['утренняя сводка', '/?shot=1&summary=1#/', (h) => h.length > 5000 || 'страница пустая'],

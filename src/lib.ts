@@ -22,6 +22,8 @@ export function groupsAsTopics(g: Graph): Group[] {
   const used = new Set(g.bubbles.map((b) => b.category));
   return g.categories.filter((c) => used.has(c.id)).map((c) => ({ id: c.id, title: c.title, hue: cleanHue(c.hue) }));
 }
+/** Задачи группы на лицевом графе — что прячет «Спрятать группу до…» (решение 306): без идей, Изнанки и виджетов. */
+export const groupMembers = (g: Graph, key: string) => g.bubbles.filter((b) => !b.archived && b.status !== 'idea' && !b.pinned && groupId(g, b) === key);
 export const groupId = (g: Graph, b: Bubble) => (byTopic(g) ? (b.topic && g.topics!.some((t) => t.id === b.topic) ? b.topic : '') : b.category);
 /** Оттенки статусов (решение 284): синий — в работе и в очереди, оранжевый — ждёт человека, зелёный — готово, красный — заблокировано. Жёлтого нет. */
 export const STATUS_HUE: Partial<Record<Status, number>> = { working: 258, waiting: 52, blocked: 22, done: 152 };
@@ -61,7 +63,6 @@ export function chainOf(g: Graph, id: string): { up: Bubble[]; next: Bubble[] } 
     .sort((a, b) => +new Date(a.createdAt) - +new Date(b.createdAt));
   return { up, next };
 }
-export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /** Детерминированный хэш строки → [0, 1). Нужен, чтобы раскладка не прыгала между перезагрузками. */
 export function hash01(s: string, salt = 0): number {
@@ -121,7 +122,7 @@ export function plural(n: number, one: string, few: string, many: string) {
 
 /** Статус пузыря на момент времени t — для ползунка времени. */
 /**
- * Был ли пузырь на этой стороне графа в момент t. Лицевая сторона: уже появился, ещё не ушёл на Изнанку и не лежал в Копилке.
+ * Был ли пузырь на этой стороне графа в момент t. Лицевая сторона: уже появился, ещё не ушёл на Изнанку и не был идеей.
  * Изнанка: уже был убран. Так лента времени показывает прошлое по-настоящему — вместе с тем, что потом приняли и убрали.
  */
 export function shownAt(b: Bubble, t: number, side: 'front' | 'back'): boolean {
@@ -145,8 +146,6 @@ export function statusAt(b: Bubble, t: number): Status {
   }
   return seen ? s : (b.history ?? []).some((e) => e.type === 'status') ? s : b.status;
 }
-
-export const isArchivedAt = (b: Bubble, t: number | null) => !!b.archived && (t == null || +new Date(b.archived.at) <= t);
 
 export type ChangeKind = 'waiting' | 'done' | 'new' | 'updated';
 export interface Change {
@@ -177,7 +176,7 @@ export function changesSince(
     // открыл пузырь — значит, видел всё, что было в нём до этого момента
     const t0 = Math.max(base, acks[b.id] ? +new Date(acks[b.id]) : 0);
     const events = (b.history ?? []).filter((e) => +new Date(e.at) > t0 && e.by !== 'user');
-    const replies = comments.filter((c) => c.bubbleId === b.id && c.author === 'claude' && +new Date(c.at) > t0);
+    const replies = commentsOf(comments, b.id).filter((c) => c.author === 'claude' && +new Date(c.at) > t0);
     if (!events.length && !replies.length) {
       // нового нет, но пользователь сам попросил вернуться к этому пузырю
       if (unread[b.id] && !b.archived) out.push({ bubble: b, kind: 'updated', what: L('Отмечено непрочитанным', 'Marked unread'), at: unread[b.id], created: false });
@@ -257,7 +256,26 @@ export function resolveFragments(m: Message): { spans: Span[]; missing: Fragment
   return { spans, missing, covered: coveredMeaningful / meaningful };
 }
 
-export const unreadFor = (comments: Comment[], id: string) => comments.filter((c) => c.bubbleId === id && c.author === 'user' && !c.read).length;
+/* Комментарии по пузырям (ревизия 02.12.2026): раньше каждый расчёт перебирал все комментарии на каждый пузырь —
+   при 500 пузырях и 1500 комментариях это ~700 тыс. сравнений на кадр. Теперь они группируются один раз на массив:
+   новый массив приходит, только когда комментарии изменились. */
+const byBubble = new WeakMap<Comment[], Map<string, Comment[]>>();
+const NONE: Comment[] = [];
+export function commentsOf(comments: Comment[], id: string): Comment[] {
+  let m = byBubble.get(comments);
+  if (!m) {
+    m = new Map();
+    for (const c of comments) {
+      const list = m.get(c.bubbleId);
+      if (list) list.push(c);
+      else m.set(c.bubbleId, [c]);
+    }
+    byBubble.set(comments, m);
+  }
+  return m.get(id) ?? NONE;
+}
+/** На какие вопросы отчёта пузыря пользователь уже ответил (номера вопросов). */
+export const answeredOf = (comments: Comment[], id: string) => new Set(commentsOf(comments, id).filter((c) => c.author === 'user' && c.answerTo).map((c) => c.answerTo));
 
 /** Сервер отказал по делу («сначала шаги цели», «статус уже сменился»): страница покажет это плашкой, а не промолчит. */
 export class Refused extends Error {
@@ -320,7 +338,7 @@ export function claudeTurn(graph: Graph, reports: Record<string, Report>, commen
   for (const b of graph.bubbles) {
     if (b.archived || b.status === 'working') continue;
     // написал своими словами, а не кнопкой: ход перешёл к Claude, даже если вопросы ещё открыты
-    if (comments.some((c) => c.bubbleId === b.id && c.author === 'user' && !c.read && !c.answerTo)) {
+    if (commentsOf(comments, b.id).some((c) => c.author === 'user' && !c.read && !c.answerTo)) {
       out.add(b.id);
       continue;
     }
@@ -328,7 +346,7 @@ export function claudeTurn(graph: Graph, reports: Record<string, Report>, commen
     if (b.status !== 'waiting' || b.reminded) continue;
     const qs = questionsOf(reports[b.id]);
     if (!qs.length) continue;
-    const answered = new Set(comments.filter((c) => c.bubbleId === b.id && c.author === 'user' && c.answerTo).map((c) => c.answerTo));
+    const answered = answeredOf(comments, b.id);
     if (qs.every((q) => answered.has(q.id))) out.add(b.id);
   }
   return out;
@@ -364,7 +382,7 @@ export function guideQueue(graph: Graph, reports: Record<string, Report>, commen
 /**
  * Соседи открытого пузыря — для перехода «к следующему» смахиванием или стрелкой.
  * Порядок тот же, что в списке: сначала то, что ждёт пользователя, потом готовое, потом то, что в работе.
- * У пузыря с Изнанки соседи — Изнанка (по дате ухода), у идеи — Копилка.
+ * У пузыря с Изнанки соседи — Изнанка (по дате ухода), у идеи — другие идеи.
  */
 export function neighborsOf(graph: Graph, reports: Record<string, Report>, comments: Comment[], currentId: string): string[] {
   const cur = graph.bubbles.find((b) => b.id === currentId);
@@ -570,6 +588,14 @@ export function pinchOnEnd(dy: number, close: () => void) {
 export const showVersion = (n: number) => `0.${n}`;
 
 /** Короткое время напоминания: «15:00» сегодня, «завтра 10:00», «чт 10:00», дальше недели — «3 дек. 10:00». */
+/** Подпись сработавшего напоминания: вернулся раньше срока (find-snooze) — что нового; иначе заметка напоминания. */
+export function firedText(r: { note?: string; early?: string } | undefined, lang: 'ru' | 'en'): string {
+  const ru = lang === 'ru';
+  const what: Record<string, [string, string]> = { report: ['Claude дописал отчёт', 'Claude updated the report'], reply: ['Claude ответил в разговоре', 'Claude replied in the thread'], status: ['Claude сменил статус', 'Claude changed the status'] };
+  if (r?.early) return `${ru ? 'Вернулся раньше' : 'Back early'}: ${(what[r.early] ?? what.report)[ru ? 0 : 1]}${r.note ? ` · ${r.note}` : ''}`;
+  return r?.note || (ru ? 'Напоминание' : 'Reminder');
+}
+
 export function remindWhen(at: string, lang: 'ru' | 'en'): string {
   const d = new Date(at);
   const n = new Date();
@@ -618,7 +644,9 @@ export function parseRemindWords(input: string, base = new Date()): Date | null 
     if (r) t = (t.slice(0, r.index) + ' ' + t.slice(r.index + r[0].length)).replace(/\s+/g, ' ').trim();
     return r;
   };
-  const WD: Record<string, number> = { вс: 0, воскресенье: 0, sun: 0, sunday: 0, пн: 1, понедельник: 1, mon: 1, monday: 1, вт: 2, вторник: 2, tue: 2, tuesday: 2, ср: 3, среда: 3, среду: 3, wed: 3, wednesday: 3, чт: 4, четверг: 4, thu: 4, thursday: 4, пт: 5, пятница: 5, пятницу: 5, fri: 5, friday: 5, сб: 6, суббота: 6, субботу: 6, sat: 6, saturday: 6 };
+  const WD: Record<string, number> = { вс: 0, воскресенье: 0, sun: 0, sunday: 0, пн: 1, понедельник: 1, mon: 1, monday: 1, вт: 2, вторник: 2, tue: 2, tuesday: 2, ср: 3, среда: 3, среду: 3, wed: 3, wednesday: 3, чт: 4, четверг: 4, thu: 4, thursday: 4, пт: 5, пятница: 5, пятницу: 5, fri: 5, friday: 5, сб: 6, суббота: 6, субботу: 6, sat: 6, saturday: 6,
+    // «спрячь до пятницы» (find-snooze)
+    понедельника: 1, вторника: 2, среды: 3, четверга: 4, пятницы: 5, субботы: 6, воскресенья: 0 };
   let found = false;
   let shift = 0;
   let wd: number | null = null;
@@ -626,13 +654,13 @@ export function parseRemindWords(input: string, base = new Date()): Date | null 
   let hh: number | null = null;
   let mm = 0;
   if (take(`${S}(?:на следующей неделе|next week)${E}`)) (found = true), (wd = 1);
-  let r = take(`${S}(сегодня|завтра|послезавтра|today|tomorrow|tonight)${E}`);
+  let r = take(`${S}(?:(?:до|until)\\s+)?(сегодня|завтра|послезавтра|today|tomorrow|tonight)${E}`);
   if (r) {
     found = true;
     shift = r[1] === 'завтра' || r[1] === 'tomorrow' ? 1 : r[1] === 'послезавтра' ? 2 : 0;
     if (r[1] === 'tonight') part = 19;
   }
-  r = take(`${S}(?:(?:в|во|on)\\s+)?(?:следующ\\S*\\s+|next\\s+)?(${Object.keys(WD).join('|')})${E}`);
+  r = take(`${S}(?:(?:в|во|on|до|until)\\s+)?(?:следующ\\S*\\s+|next\\s+)?(${Object.keys(WD).join('|')})${E}`);
   if (r) (found = true), (wd = WD[r[1]]);
   r = take(`${S}(утром|днем|вечером|ночью|morning|afternoon|evening)${E}`);
   if (r) (found = true), (part = /^(утр|morn)/.test(r[1]) ? 9 : /^(дн|after)/.test(r[1]) ? 13 : /^ноч/.test(r[1]) ? 23 : 19);
@@ -660,7 +688,7 @@ export function parseRemindWords(input: string, base = new Date()): Date | null 
 
 /** Сказанное голосом «напомни завтра в 10 позвонить клиенту» → время и о чём. Время ищется в начале или в конце фразы. */
 export function splitRemindSpeech(said: string, base = new Date()): { when: Date | null; note: string } {
-  const clean = said.trim().replace(/[.,!?;]+$/g, '').replace(/^(напомни(?:ть)? мне|напомни(?:ть)?|remind me)\s*/i, '').trim();
+  const clean = said.trim().replace(/[.,!?;]+$/g, '').replace(/^(напомни(?:ть)? мне|напомни(?:ть)?|remind me|спрячь|спрятать|hide|snooze)\s*/i, '').trim();
   const words = clean.split(/\s+/).filter(Boolean);
   const tidy = (w: string[]) => w.join(' ').replace(/^(—|-|что|чтобы|про|о|об)\s+/i, '').trim();
   for (let n = Math.min(words.length, 7); n >= 1; n--) {
@@ -674,7 +702,7 @@ export function splitRemindSpeech(said: string, base = new Date()): { when: Date
 
 type StepLike = { id: string; goal?: string; step?: number; status: string; archived?: unknown };
 /**
- * Шаги цели по порядку (решение 257). Считаются все, кроме отменённых и отложенных в Копилку: готовый шаг, который
+ * Шаги цели по порядку (решение 257). Считаются все, кроме отменённых и отложенных в идеи: готовый шаг, который
  * приняли отдельно, остаётся в счёте — «3 из 8» не превращается в «1 из 6», номера не сдвигаются.
  */
 export function stepsOf<T extends StepLike>(bubbles: T[], goal: string): T[] {
@@ -706,6 +734,12 @@ export function agoShort(t: number, lang: Lang = 'ru', now = Date.now()) {
   return fmtWhen(t, lang);
 }
 
+/** Цвет идей на их странице — фиолетовый, как на рисунке пузыря ideas-rethink (жёлтого нет). */
+export const IDEA_HUE = 295;
+/** Сколько дней идея лежит нетронутой: 14 — тускнеет на странице идей, 30 — сама уходит на Изнанку «устарела» (screen.mjs). */
+export const IDEA_FADE_DAYS = 14;
+export const ideaStale = (b: { status: string; archived?: unknown; updatedAt: string }, now = Date.now()) =>
+  b.status === 'idea' && !b.archived && now - +new Date(b.updatedAt) > IDEA_FADE_DAYS * 864e5;
 /**
  * Отложена до срока (решение 243): напоминание «мне» ещё не сработало. Такой пузырь не стоит на графе и не встаёт
  * в очередь Claude — он ждёт в «Позже». Сработало (reminded) — снова на графе, золотой.
@@ -728,3 +762,6 @@ export function dueRank(b: { due?: string; status?: string }): number {
   if (!b.due || b.status === 'done') return 99;
   return dueInfo(b.due).days;
 }
+
+/** Новое за флагом (правило 39): `?try=имя` в адресе (можно несколько через запятую) включает его только в этой вкладке. */
+export const tryOn = (name: string) => (new URLSearchParams(location.search).get('try') ?? '').split(',').includes(name);

@@ -1,0 +1,133 @@
+import { get, actions, set, useStore, useT } from '../store';
+import { answeredOf, firedText, turnLineOf, type TurnLine } from '../lib';
+import type { Bubble, Comment, Report } from '../types';
+import { Icon } from '../ui/Icon';
+import { Inline } from '../report/blocks';
+
+/*
+ * Общие кусочки строки «Списка» и карточки «Канбана» (list-views): что можно сделать с задачей на графе —
+ * ответить на вопрос, принять, вернуть доделать, закрыть напоминание, — то же прямо в строке.
+ * Действия — те же, что в подсказке у пузыря и в отчёте.
+ */
+
+export interface OpenQ {
+  id: string;
+  question: string;
+  options?: string[];
+  blockId: string;
+}
+
+/** Вопросы отчёта, на которые пользователь ещё не ответил. */
+export function openQsOf(b: Bubble, reports: Record<string, Report>, comments: Comment[]): OpenQ[] {
+  const answered = answeredOf(comments, b.id);
+  return (reports[b.id]?.blocks ?? []).flatMap((bl) => (bl.type === 'needs' ? bl.items.filter((q) => !answered.has(q.id)).map((q) => ({ ...q, blockId: bl.id })) : []));
+}
+
+/** Вариант, записанный ссылкой на пузырь, — его название. */
+export const optLabel = (o: string) => /^\[([^\]]+)\]/.exec(o.trim())?.[1] ?? o;
+
+/** В окошке отчёта и в снимке ничего не пишем: только показываем, что было бы. */
+export const dry = () => get().shot || document.documentElement.dataset.embed === '1';
+export const say = (text: string) => set((s) => ({ toast: { text, undo: false, n: (s.toast?.n ?? 0) + 1 } }));
+
+/** Правая кнопка по строке или карточке — то же меню, что у пузыря на графе. */
+export const menuAt = (id: string) => (e: React.MouseEvent) => {
+  e.preventDefault();
+  set({ menu: { id, x: e.clientX, y: e.clientY } });
+};
+
+/** Строка «что делается» у задачи в работе: та же, что под пузырём на графе. */
+export function useWorkLine(b: Bubble): TurnLine | null {
+  const lang = useStore((s) => s.settings.lang);
+  const graph = useStore((s) => s.data.graph);
+  // строка «что делается» меняется на каждый шаг Claude: подписаны на неё только строки задач в работе, остальные не перерисовываются
+  const working = b.status === 'working';
+  const now = useStore((s) => (working ? s.data.now : undefined));
+  const helpers = useStore((s) => (working ? s.data.helpers : undefined));
+  if (!graph || !working) return null;
+  return turnLineOf(graph, b, { turn: false, lang, now, helpers: helpers?.filter((h) => h.bubble === b.id).length ?? 0, brief: true });
+}
+
+/** Вопрос и кнопки ответа. Ответ — тем же действием, что кнопка в отчёте. */
+export function AskInline({ b, q, more }: { b: Bubble; q: OpenQ; more?: number }) {
+  const t = useT();
+  const answer = (o: string) => {
+    if (dry()) return say(t(`Только показ: ответ «${o}» ушёл бы Claude`, `Preview only: the answer “${o}” would go to Claude`));
+    void actions.comment(b.id, o, { blockId: q.blockId, answerTo: q.id });
+  };
+  return (
+    <div className="tb-ask">
+      <p>
+        <Inline text={q.question} />
+      </p>
+      <div className="tb-opts">
+        {q.options?.length ? (
+          q.options.map((o) => (
+            <button key={o} onClick={() => answer(optLabel(o))}>
+              {optLabel(o)}
+            </button>
+          ))
+        ) : (
+          <button onClick={() => actions.openBubble(b.id)}>{t('Ответить', 'Answer')}</button>
+        )}
+      </div>
+      {!!more && <em className="tb-more">{t(`и ещё ${more} в отчёте`, `and ${more} more in the report`)}</em>}
+    </div>
+  );
+}
+
+/** Сработавшее напоминание: «Готово», «Через час», «Завтра утром» — как в подсказке у пузыря. */
+export function FiredInline({ b }: { b: Bubble }) {
+  const t = useT();
+  const lang = useStore((s) => s.settings.lang);
+  const fired = b.reminded;
+  const opts: [string, (() => Date) | null][] = [
+    [t('Готово', 'Done'), null],
+    [t('Через час', 'In an hour'), () => new Date(Date.now() + 3600e3)],
+    [
+      t('Завтра утром', 'Tomorrow morning'),
+      () => {
+        const d = new Date();
+        d.setDate(d.getDate() + 1);
+        d.setHours(9, 0, 0, 0);
+        return d;
+      },
+    ],
+  ];
+  return (
+    <div className="tb-ask is-remind">
+      <p>
+        <Icon name="clock" size={13} /> {firedText(fired, lang)}
+      </p>
+      <div className="tb-opts">
+        {opts.map(([label, f]) => (
+          <button key={label} onClick={() => (dry() ? say(t('Только показ', 'Preview only')) : void actions.remindDone(b.id, f ? f().toISOString() : undefined))}>
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** «Принять» и «Доделать» у готовой задачи. */
+export function DoneButtons({ b, small }: { b: Bubble; small?: boolean }) {
+  const t = useT();
+  const graph = useStore((s) => s.data.graph);
+  // шаг живой цели принимают вместе с целью (как в подсказке у пузыря)
+  const step = !!b.goal && !!graph?.bubbles.some((x) => x.id === b.goal && !x.archived);
+  const guard = (fn: () => unknown) => () => (dry() ? say(t('Только показ: в окошке задачи не меняются', 'Preview only: tasks do not change in this window')) : void fn());
+  return (
+    <span className={`tb-done${small ? ' is-small' : ''}`}>
+      <button className="tb-back" onClick={guard(() => actions.sendBack(b.id, '', 'списка'))} title={t('Не готово — Claude сам поймёт, что не так, и доделает', 'Not done — Claude works out what is wrong and continues')}>
+        {t('Доделать', 'Send back')}
+      </button>
+      {!step && (
+        <button className="tb-accept" onClick={guard(() => actions.archive(b.id))} title={t('Принять: пузырь уйдёт на Изнанку', 'Accept: moves to the Underside')}>
+          <Icon name="check" size={small ? 12 : 14} stroke={2.5} />
+          {t('Принять', 'Accept')}
+        </button>
+      )}
+    </span>
+  );
+}

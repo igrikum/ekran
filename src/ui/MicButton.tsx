@@ -1,3 +1,4 @@
+import { appendDraft } from '../draft';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
@@ -122,7 +123,28 @@ function pick(pref: 'auto' | Method, i: VoiceInfo | null, lang: 'ru' | 'en' | nu
   return u.whisper ? 'whisper' : u.dictation ? 'dictation' : u.browser ? 'browser' : null;
 }
 
-export function MicButton({ onText, field, noTip }: { onText: (text: string) => void; field?: () => HTMLTextAreaElement | HTMLInputElement | null; /** без всплывающей подписи: рядом уже есть своя подсказка (меню «Напомнить») */ noTip?: boolean }) {
+/** Короткий звук начала и конца записи (пользователь, 01.12.2026: «я не услышал звук — он выключился или нет?»). */
+function beep(up: boolean) {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctx();
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(up ? 660 : 880, ctx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(up ? 880 : 600, ctx.currentTime + 0.12);
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.05, ctx.currentTime + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.18);
+    o.connect(g).connect(ctx.destination);
+    o.start();
+    o.stop(ctx.currentTime + 0.2);
+  } catch {
+    /* звука нет — останется значок */
+  }
+}
+
+export function MicButton({ onText, field, noTip, keep }: { onText: (text: string) => void; field?: () => HTMLTextAreaElement | HTMLInputElement | null; /** без всплывающей подписи: рядом уже есть своя подсказка (меню «Напомнить») */ noTip?: boolean; /** черновик поля: если поле закрыли во время записи, запись доходит до конца и текст ложится туда */ keep?: string }) {
   const t = useT();
   const lang = useStore((s) => s.settings.lang);
   const pref = useStore((s) => s.settings.voice);
@@ -178,8 +200,23 @@ export function MicButton({ onText, field, noTip }: { onText: (text: string) => 
       window.removeEventListener('keydown', esc, true);
     };
   }, [phase]);
-  // поле закрыли во время записи — запись отменяется
-  useEffect(() => () => live.current?.cancel(), []);
+  // Поле закрыли во время записи (ушёл из пузыря, нажал мимо): у поля с черновиком запись не пропадает — она доходит
+  // до конца, расшифровывается и ложится в черновик этого поля; вернулся — текст там. Без черновика — отменяется, как раньше.
+  const keepRef = useRef(keep);
+  keepRef.current = keep;
+  const gone = useRef(false);
+  useEffect(
+    () => () => {
+      if (!live.current) return;
+      if (keepRef.current && live.current.how !== 'dictation') {
+        gone.current = true;
+        say(lang === 'ru' ? 'Дописываю сказанное — текст будет в поле этого пузыря' : 'Finishing the recording — the text will be in this bubble\'s box');
+        live.current.stop();
+      } else live.current.cancel();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   const fail = (msg: string, fix?: string) => {
     live.current = null;
@@ -188,12 +225,22 @@ export function MicButton({ onText, field, noTip }: { onText: (text: string) => 
   };
   const got = (text: string) => {
     live.current = null;
+    beep(false);
+    if (gone.current && keepRef.current) {
+      // поле уже закрыто: текст — в его черновик
+      if (text.trim()) {
+        appendDraft(keepRef.current, text.trim());
+        say(lang === 'ru' ? 'Записал сказанное — текст в поле пузыря' : 'Saved what you said — the text is in the bubble\'s box');
+      } else say(lang === 'ru' ? 'Слов не расслышал' : 'No words heard');
+      return;
+    }
     setPhase('idle');
     if (text.trim()) textCb.current(text.trim());
     else say(lang === 'ru' ? 'Слов не расслышал' : 'No words heard');
   };
   const begin = (how: 'page' | 'server' | 'browser' | 'dictation', stop: () => void, cancel: () => void) => {
     live.current = { how, started: Date.now(), stop, cancel };
+    if (how !== 'dictation') beep(true);
     setSecs(0);
     setPhase('rec');
   };

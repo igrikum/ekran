@@ -100,3 +100,12 @@
 /* Галерея — окно из строки внизу, как Входящие (решение 262): затемнение и окно под верхней панелью и строкой внизу */
 .pics-scrim { position: fixed; inset: 0; z-index: 4; background: color-mix(in oklab, var(--bg-0) 42%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
 .pics-wrap { position: fixed; inset: 0; z-index: 4; display: grid; place-items: center; padding: 64px 16px 76px; pointer-events: none; }
+
+/* ───────────── общее окно (решение 297): Галерея, Входящие и Идеи — одна рамка ───────────── */
+.pics-head .win-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.pics-head .win-tools + .sheet-close { margin-left: 0; }
+.win-btn { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 14px; border-radius: 16px; font-size: 13.5px; font-weight: 600; color: var(--ink); background: var(--fill); box-shadow: inset 0 0 0 0.5px var(--hairline); transition: background 0.15s; }
+.win-btn:hover { background: var(--fill-2); }
+/* сообщения во Входящих — карточками того же вида, что карточки идей */
+.win-inbox .msg { margin-bottom: 14px; padding: 18px 20px 20px; border-radius: 20px; background: color-mix(in oklab, var(--card) 88%, transparent); border: 1px solid var(--hairline); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.5) inset, 0 10px 28px -18px rgba(20, 22, 40, 0.28); }
+.win-ideas .ideas-wall { columns: 3 250px; }

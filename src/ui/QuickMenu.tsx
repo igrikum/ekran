@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { actions, set, useStore, useT } from '../store';
-import { byTopic, changesSince, dueInfo, goalProgress, remindWhen, splitRemindSpeech } from '../lib';
+import { byTopic, changesSince, dueInfo, goalProgress, groupMembers, groupsOf, remindWhen, splitRemindSpeech } from '../lib';
 import { MicButton } from './MicButton';
 import { Icon } from './Icon';
 import { BubbleActions } from './BubbleActions';
@@ -10,7 +11,7 @@ import './overlays.css';
 /** Быстрые действия по долгому нажатию или правому клику на пузыре. */
 export function QuickMenu() {
   const menu = useStore((s) => s.menu);
-  return <AnimatePresence>{menu && <Menu key={menu.id} {...menu} />}</AnimatePresence>;
+  return <AnimatePresence>{menu && (menu.group ? <GroupMenu key={`g:${menu.id}`} {...menu} /> : <Menu key={menu.id} {...menu} />)}</AnimatePresence>;
 }
 
 function Menu({ id, x, y }: { id: string; x: number; y: number }) {
@@ -27,15 +28,35 @@ function Menu({ id, x, y }: { id: string; x: number; y: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x, y });
   const close = () => set({ menu: null });
+  // Подсказка к пункту (menu-hints): курсор задержался на пункте — сбоку от меню карточка, что он делает
+  const [tip, setTip] = useState<{ text: string; top: number; left: number } | null>(null);
+  const tipTimer = useRef(0);
+  const onOver = (e: React.PointerEvent) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-hint]');
+    window.clearTimeout(tipTimer.current);
+    if (!el) return setTip(null);
+    const text = el.dataset.hint!;
+    if (tip?.text === text) return;
+    tipTimer.current = window.setTimeout(() => {
+      const m = ref.current!.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      const w = 260;
+      const left = m.right + 8 + w <= window.innerWidth - 8 ? m.right + 8 : m.left - 8 - w;
+      setTip({ text, top: Math.min(r.top, window.innerHeight - 130), left });
+    }, tip ? 120 : 450);
+  };
+  useEffect(() => () => window.clearTimeout(tipTimer.current), []);
   // Меню встаёт сбоку от пузыря и не закрывает его: справа, если там хватает места, иначе слева; по высоте — от верха пузыря.
   useLayoutEffect(() => {
     // размер без масштаба появления: getBoundingClientRect посреди анимации дал бы 80% ширины
     const r = { width: ref.current!.offsetWidth, height: ref.current!.offsetHeight };
-    const el = document.querySelector<HTMLElement>(`.bubble[data-id="${CSS.escape(id)}"]`);
+    // в «Списке» и «Канбане» меню встаёт у строки или карточки (data-qa), на графе — у пузыря
+    const el = document.querySelector<HTMLElement>(`[data-qa="${CSS.escape(id)}"]`) ?? document.querySelector<HTMLElement>(`.bubble[data-id="${CSS.escape(id)}"]`);
     const br = el?.getBoundingClientRect();
     let nx = x;
     let ny = y;
-    if (br && br.width) {
+    // широкая строка списка — меню у курсора, а не сбоку от неё
+    if (br && br.width && br.width < 420) {
       const gap = 12;
       nx = br.right + gap + r.width <= window.innerWidth - 10 ? br.right + gap : br.left - gap - r.width;
       ny = br.top;
@@ -68,33 +89,41 @@ function Menu({ id, x, y }: { id: string; x: number; y: number }) {
       exit={{ opacity: 0, scale: 0.92, transition: { duration: 0.1 } }}
       transition={{ type: 'spring', stiffness: 520, damping: 30 }}
       role="menu"
+      onPointerOver={onOver}
+      onPointerLeave={() => {
+        window.clearTimeout(tipTimer.current);
+        setTip(null);
+      }}
     >
+      {/* вне меню: меню появляется с масштабом, внутри него fixed-карточка съезжала бы */}
+      {tip && createPortal(<div className="qmenu-tip glass" style={{ position: 'fixed', top: tip.top, left: tip.left }} role="tooltip">{tip.text}</div>, document.body)}
       <div className="qmenu-title">{b.title}</div>
       {/* действия вместо статусов (решение 260): что можно сделать с задачей сейчас — одинаково здесь и в отчёте */}
       {!b.archived && <BubbleActions bubble={b} onDone={close} where="меню" />}
       {!b.archived && (
         <>
-          <button role="menuitem" onClick={run(() => actions.pin(b.id, !b.pinned))}>
+          {/* Пузырь делится — «Стоп» первым и красным: самое нужное сейчас */}
+          {b.splitAsk && b.status !== 'done' && (
+            <button role="menuitem" data-hint={t('Передумал делить: задача останется одним пузырём, Claude её не разбивает.', "Changed your mind: the task stays one bubble, Claude won't split it.")} className="qmenu-stop" onClick={run(() => actions.unsplit(b.id))}>
+              <Icon name="close" size={16} />
+              {t('Стоп: не делить на части', 'Stop: don’t split it')}
+            </button>
+          )}
+          <button role="menuitem" data-hint={t('Пузырь встаёт слева виджетом: название, главная фраза и главное из отчёта всегда на виду. Нужно для того, что держишь под рукой.', 'The bubble becomes a widget on the left: its title, the key line and the main part of the report stay in sight. For things you keep at hand.')} onClick={run(() => actions.pin(b.id, !b.pinned))}>
             <Icon name="pin" size={16} />
             {b.pinned ? t('Открепить: вернуть на граф', 'Unpin: back to the graph') : t('Закрепить слева', 'Pin to the side')}
           </button>
-          {/* Разбить на части (hold-split): то же открывается удержанием пузыря — меню по удержанию уже есть */}
-          {!b.goal && !prog && b.status !== 'done' && !b.splitAsk && (
-            <button role="menuitem" onClick={run(() => actions.split(b.id))}>
-              <Icon name="split" size={16} />
-              {t('Разбить на части', 'Split into parts')}
-            </button>
-          )}
-          <button role="menuitem" onClick={run(() => (isUnread ? actions.ack(b.id) : actions.unread(b.id)))}>
+          {/* «Разбить на части» убран из меню по слову пользователя (01.12.2026: «Убрать совсем»); большие задачи Claude делит сам — screen goal */}
+          <button role="menuitem" data-hint={t('Синяя точка на пузыре значит «есть новое». Убери её или верни, чтобы не забыть заглянуть.', 'The blue dot on a bubble means "something new". Clear it, or bring it back so you remember to look.')} onClick={run(() => (isUnread ? actions.ack(b.id) : actions.unread(b.id)))}>
             <i className={`qmenu-dot${isUnread ? ' off' : ''}`} />
             {isUnread ? t('Отметить прочитанным', 'Mark as read') : t('Отметить непрочитанным', 'Mark as unread')}
           </button>
           {/* Напомнить (решение 230): открывает окно напоминания у этого пузыря */}
           <div className="qmenu-row">
-            <button role="menuitem" onClick={() => set({ menu: null, remindAt: { id: b.id, x: pos.x, y: pos.y } })}>
+            <button role="menuitem" data-hint={t('Пузырь уйдёт с графа и вернётся в выбранный день — или раньше, если Claude допишет отчёт, ответит или сменит статус. Там же — срок: задача останется на графе и будет считать дни.', 'The bubble leaves the graph and comes back on the chosen day, or sooner if Claude updates the report, replies or changes the status. A deadline is there too: the task stays on the graph and counts the days.')} onClick={() => set({ menu: null, remindAt: { id: b.id, x: pos.x, y: pos.y } })}>
               <Icon name="clock" size={16} />
-              <span className="qmenu-label">{b.remind ? `${t('Напомню', 'Reminder')}: ${remindWhen(b.remind.at, lang)}` : b.due ? `${t('Срок', 'Due')}: ${dueInfo(b.due, lang).text}` : t('Напомнить или срок…', 'Remind or deadline…')}</span>
-              <span className="qmenu-hint">{t('Скажи, когда напомнить', 'Say when to remind you')}</span>
+              <span className="qmenu-label">{b.remind ? `${b.remind.who === 'me' ? t('Спрятан до', 'Hidden until') : t('Напомню', 'Reminder')}: ${remindWhen(b.remind.at, lang)}` : b.due ? `${t('Срок', 'Due')}: ${dueInfo(b.due, lang).text}` : t('Спрятать до…', 'Hide until…')}</span>
+              <span className="qmenu-hint">{t('или раньше, если будет новое', 'or sooner if there is news')}</span>
             </button>
             {/* сказать голосом, когда и о чём: «завтра в 10 позвонить клиенту» — напоминание ставится сразу, внизу «Отменить» */}
             <span className="qmenu-mic">
@@ -104,8 +133,8 @@ function Menu({ id, x, y }: { id: string; x: number; y: number }) {
                   const { when, note } = splitRemindSpeech(said);
                   if (when && +when > Date.now()) {
                     close();
-                    void actions.remind(b.id, when.toISOString(), 'me', note ? { note } : {}).then(() =>
-                      actions.did(`Напомню ${remindWhen(when.toISOString(), 'ru')}${note ? ` — ${note}` : ''}`, `Reminder ${remindWhen(when.toISOString(), 'en')}${note ? ` — ${note}` : ''}`),
+                    void actions.remind(b.id, when.toISOString(), 'me', { ...(note ? { note } : {}), news: true }).then(() =>
+                      actions.did(`Спрятано до: ${remindWhen(when.toISOString(), 'ru')}, или раньше, если будет новое${note ? ` — ${note}` : ''}`, `Hidden until ${remindWhen(when.toISOString(), 'en')}, or sooner if there is news${note ? ` — ${note}` : ''}`),
                     );
                   } else set({ menu: null, remindAt: { id: b.id, x: pos.x, y: pos.y, said } });
                 }}
@@ -114,14 +143,14 @@ function Menu({ id, x, y }: { id: string; x: number; y: number }) {
           </div>
           {/* Цель с шагами (решение 239): автопилот — запустить или поставить на паузу */}
           {prog && prog.done < prog.total && (
-            <button role="menuitem" onClick={run(() => actions.autopilot(b.id, !prog.on))}>
+            <button role="menuitem" data-hint={t('Автопилот: Claude сам проходит шаги цели один за другим и зовёт тебя только на развилке.', 'Autopilot: Claude goes through the steps of the goal one by one and calls you only at a fork.')} onClick={run(() => actions.autopilot(b.id, !prog.on))}>
               <Icon name={prog.on ? 'pause' : 'play'} size={16} />
               {prog.on ? t(`Пауза автопилота, ${prog.done} из ${prog.total}`, `Pause autopilot, ${prog.done} of ${prog.total}`) : t(`Запустить автопилот, ${prog.done} из ${prog.total}`, `Start autopilot, ${prog.done} of ${prog.total}`)}
             </button>
           )}
           {/* пузырь один в своей группе — выносить некуда, пункта нет. Тем ещё нет — группы станут темами в миг выноса (решение 209) */}
           {graph.bubbles.some((o) => o.id !== b.id && (byTopic(graph) ? o.topic === b.topic : o.category === b.category && graph.categories.some((c) => c.id === b.category)) && !o.archived && o.status !== 'idea' && !o.pinned) && (
-            <button role="menuitem" onClick={run(() => actions.topicNew(b.id))}>
+            <button role="menuitem" data-hint={t('Задача получит свою группу — свой остров на графе.', 'The task gets a group of its own: its own island on the graph.')} onClick={run(() => actions.topicNew(b.id))}>
               <Icon name="plus" size={16} />
               {t('Вынести в отдельную группу', 'Move to a group of its own')}
             </button>
@@ -129,7 +158,7 @@ function Menu({ id, x, y }: { id: string; x: number; y: number }) {
         </>
       )}
       {b.archived && b.pinned && (
-        <button role="menuitem" onClick={run(() => actions.pin(b.id, false))}>
+        <button role="menuitem" data-hint={t('Убрать виджет слева: пузырь вернётся на граф.', 'Remove the widget on the left: the bubble goes back to the graph.')} onClick={run(() => actions.pin(b.id, false))}>
           <Icon name="pin" size={16} />
           {t('Открепить', 'Unpin')}
         </button>
@@ -137,11 +166,68 @@ function Menu({ id, x, y }: { id: string; x: number; y: number }) {
       {b.archived && (
         <>
           <hr />
-          <button role="menuitem" onClick={run(() => actions.restore(b.id))}>
+          <button role="menuitem" data-hint={t('Достать задачу с Изнанки обратно на граф.', 'Take the task off the Underside back to the graph.')} onClick={run(() => actions.restore(b.id))}>
             <Icon name="restore" size={16} />
             {t('Вернуть с Изнанки', 'Bring back')}
           </button>
         </>
+      )}
+    </motion.div>
+  );
+}
+
+/**
+ * Меню группы (решение 306): правая кнопка по названию группы или по свёрнутой капле. Раньше правая кнопка по капле
+ * попадала в спрятанный под ней пузырь — то открывала его меню, то ничего. Теперь у группы своё меню, всегда одно и то же.
+ */
+function GroupMenu({ id, x, y }: { id: string; x: number; y: number }) {
+  const t = useT();
+  const graph = useStore((s) => s.data.graph)!;
+  const folded = useStore((s) => s.folded.includes(id));
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ x, y });
+  const close = () => set({ menu: null });
+  const title = groupsOf(graph).find((g) => g.id === id)?.title ?? id;
+  const n = groupMembers(graph, id).length;
+  useLayoutEffect(() => {
+    const r = { width: ref.current!.offsetWidth, height: ref.current!.offsetHeight };
+    setPos({ x: Math.max(10, Math.min(x, window.innerWidth - r.width - 10)), y: Math.max(10, Math.min(y, window.innerHeight - r.height - 10)) });
+  }, [x, y]);
+  useEffect(() => {
+    const off = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement).closest('.qmenu')) close();
+    };
+    const timer = window.setTimeout(() => window.addEventListener('pointerdown', off), 0);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointerdown', off);
+    };
+  }, []);
+  return (
+    <motion.div
+      ref={ref}
+      className="qmenu glass"
+      style={{ left: pos.x, top: pos.y }}
+      initial={{ opacity: 0, scale: 0.8 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.92, transition: { duration: 0.1 } }}
+      transition={{ type: 'spring', stiffness: 520, damping: 30 }}
+      role="menu"
+    >
+      <div className="qmenu-title">
+        {title}
+        <span className="qmenu-n">{n}</span>
+      </div>
+      <button role="menuitem" onClick={() => (close(), actions.fold(id))}>
+        <Icon name={folded ? 'right' : 'down'} size={16} />
+        {folded ? t('Развернуть группу', 'Unfold the group') : t('Свернуть группу', 'Fold the group')}
+      </button>
+      {n > 0 && (
+        <button role="menuitem" onClick={() => set({ menu: null, remindAt: { id, x: pos.x, y: pos.y, group: true } })}>
+          <Icon name="clock" size={16} />
+          <span className="qmenu-label">{t('Спрятать группу до…', 'Hide the group until…')}</span>
+          <span className="qmenu-hint">{t(`все ${n}, или раньше, если будет новое`, `all ${n}, or sooner if there is news`)}</span>
+        </button>
       )}
     </motion.div>
   );

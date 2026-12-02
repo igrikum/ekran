@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { flushSync } from 'react-dom';
 import { actions, get, reducedMotion, resolvedTheme, set, useStore, useT } from '../store';
 import { type Block, type Bubble, type MediaRef, type Status } from '../types';
-import { byTopic, changesSince, clamp, claudeTurn, fmtDay, fmtTime, groupOf, hash01, media, plural, shownAt } from '../lib';
+import { byTopic, clamp, claudeTurn, fmtDay, fmtTime, groupOf, hash01, media, plural, shownAt } from '../lib';
+import { agoText, levelOf, mainWindow, untilText, windowName } from './MyClaude';
 import { Boundary } from './Boundary';
 import { Icon } from './Icon';
 import { WishTool } from './Wish';
@@ -11,7 +12,6 @@ import { ViewTool } from './ViewTool';
 import { PomoTool } from './Pomodoro';
 import { Persona, type Mood } from './Persona';
 import { StatusGlyph, STATUS_META } from './status';
-import { zoomSignal } from '../graph/GraphView';
 import { Lightbox } from '../report/blocks';
 import { isVideoSrc } from '../report/CompareBoard';
 import '../views/morning.css';
@@ -31,14 +31,23 @@ export function useMood(): Mood {
   }, [graph, reports, comments]);
 }
 
+/**
+ * Панель слева вверху — «Claude сейчас» (my-claude-one, бывший brand-rethink): что Claude делает прямо сейчас,
+ * сколько отдельных чатов работает и полоска лимитов. Нажатие открывает «Мой Claude» — окно вырастает из панели.
+ * Сводки по нажатию больше нет: «что нового» — клавиша N и ⌘K.
+ */
 export function Brand() {
   const t = useT();
   const graph = useStore((s) => s.data.graph);
   const side = useStore((s) => s.side);
   const shot = useStore((s) => s.shot);
   const lang = useStore((s) => s.settings.lang);
+  const open = useStore((s) => s.myOpen);
+  const plan = useStore((s) => s.data.plan);
+  const helpers = useStore((s) => s.data.helpers);
   const mood = useMood();
   const project = graph?.project?.name;
+  const ru = lang !== 'en';
   // Второй экран (другой проект) должен отличаться и во вкладке браузера.
   useEffect(() => {
     if (project) document.title = project === 'Экран Claude' ? project : `${project} — ${lang === 'en' ? 'Ekran' : 'Экран Claude'}`;
@@ -47,50 +56,57 @@ export function Brand() {
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
-  const live = graph?.bubbles.filter((b) => !b.archived && b.status !== 'idea') ?? [];
   const archived = graph?.bubbles.filter((b) => b.archived).length ?? 0;
-  const reports = useStore((s) => s.data.reports);
-  const comments = useStore((s) => s.data.comments);
-  const turn = useMemo(() => (graph ? claudeTurn(graph, reports, comments) : new Set<string>()), [graph, reports, comments]);
-  const waiting = live.filter((b) => (b.status === 'waiting' || b.status === 'blocked') && !turn.has(b.id)).length;
-  // «в работе» — только то, что Claude действительно делает; отвеченное им ещё не взято и считается отдельно
-  const working = live.filter((b) => b.status === 'working').length;
-  const answered = turn.size;
-  // Есть ли новое с прошлого захода — точкой у Блика; нажатие на плашку и открывает «что нового».
-  // Цифрой больше не считаем: «31 изменение» ничего не говорило и налезало на название.
-  const since = useStore((s) => s.since);
-  const acks = useStore((s) => s.acks);
-  const unread = useStore((s) => s.unread);
-  const fresh = useMemo(() => (graph ? changesSince(graph, comments, since, 'ru', acks, unread).length : 0), [graph, comments, since, acks, unread]);
-  // Пока Claude работает, строка говорит, что он делает прямо сейчас. Но то, что ждёт тебя, — первым: это главное для человека.
   const nowText = useStore((s) => s.data.now?.main?.text);
-  const yours = waiting ? (lang === 'ru' ? `${waiting} ${plural(waiting, 'ждёт', 'ждут', 'ждут')} тебя` : `${waiting} waiting for you`) : '';
-  let line: string;
-  if (side === 'back') line = lang === 'ru' ? `архив, ${archived} ${plural(archived, 'задача', 'задачи', 'задач')}` : `archive, ${archived}`;
-  else {
-    const parts: string[] = [];
-    if (yours) parts.push(yours);
-    if (working) parts.push(lang === 'ru' ? `${working} в работе` : `${working} in progress`);
-    if (answered) parts.push(lang === 'ru' ? `${answered} ${plural(answered, 'ждёт', 'ждут', 'ждут')} Claude` : `${answered} waiting for Claude`);
-    line = parts.length ? parts.join(', ') : t('всё спокойно', 'all quiet');
-  }
-  const dot = fresh > 0 && side !== 'back';
+  // отдельные чаты, которые сейчас работают (у каждого свой значок на пузыре)
+  const chats = new Set((helpers ?? []).filter((h) => h.chat).map((h) => h.id)).size;
+  const win = mainWindow(plan);
+  const live = side !== 'back' && !!nowText;
+  const head =
+    side === 'back'
+      ? t('Изнанка', 'Underside')
+      : nowText ?? (mood === 'working' ? t('Claude работает', 'Claude is working') : mood === 'waiting' ? t('Claude ждёт тебя', 'Claude is waiting for you') : mood === 'problem' ? t('Есть заблокированное', 'Something is blocked') : t('Claude свободен', 'Claude is free'));
+  const sub =
+    side === 'back'
+      ? ru ? `архив, ${archived} ${plural(archived, 'задача', 'задачи', 'задач')}` : `archive, ${archived}`
+      : chats
+        ? ru ? `ещё ${chats} ${plural(chats, 'чат работает', 'чата работают', 'чатов работают')}` : `${chats} more ${chats === 1 ? 'chat' : 'chats'} working`
+        : '';
+  const tip = [
+    live ? nowText : '',
+    project && project !== 'Экран Claude' ? project : '',
+    chats ? sub : '',
+    win ? `${windowName(win.id, ru)}: ${Math.round(win.pct)}%${untilText(win.resetsAt, ru) ? `, ${untilText(win.resetsAt, ru)}` : ''}${plan ? ` (${agoText(plan.at, ru)})` : ''}` : '',
+    t('Мой Claude: лимиты и из чего он состоит', 'My Claude: limits and what it is made of'),
+  ].filter(Boolean).join('\n');
   return (
-    <button className="brand glass" onClick={() => set({ morning: 'summary' })} title={dot ? t('Есть новое — что нового', "Something new — what's new") : t('Что нового', "What's new")}>
+    <button className={`brand glass${open ? ' on' : ''}`} data-my-toggle aria-expanded={open} onClick={() => set((s) => ({ myOpen: !s.myOpen, settingsOpen: false, viewOpen: false }))} title={tip}>
       <span className="brand-face">
         <Persona mood={side === 'back' ? 'idle' : mood} size={32} still={shot} />
-        {dot && <i className="brand-dot" aria-label={t('есть новое', 'something new')} />}
       </span>
       <span className="brand-text">
-        <span className="brand-name">{side === 'back' ? t('Изнанка', 'Underside') : project && project !== 'Экран Claude' ? project : t('Экран Claude', 'Claude Screen')}</span>
-        {nowText && side !== 'back' ? (
-          <span className="brand-line is-now" title={nowText}>
-            {yours && <b className="brand-yours">{yours}</b>}
-            <i />
-            <span>{nowText}</span>
+        <span className={`brand-name${live ? ' is-now' : ''}`}>
+          {live && <i />}
+          <span>{head}</span>
+        </span>
+        {(sub || win) && (
+          <span className="brand-line">
+            {sub && side === 'back' && <span className="brand-chats">{sub}</span>}
+            {sub && side !== 'back' && (
+              <span className="brand-chats is-icon" aria-label={sub} title={sub}>
+                <Icon name="talk" size={12} stroke={1.8} />
+                {chats}
+              </span>
+            )}
+            {win && side !== 'back' && (
+              <span className={`brand-limit ${levelOf(win.pct)}`} aria-label={`${windowName(win.id, ru)}: ${Math.round(win.pct)}%`}>
+                <span className="my-meter">
+                  <i style={{ width: `${Math.min(100, Math.max(0, win.pct))}%` }} />
+                </span>
+                <b>{Math.round(win.pct)}%</b>
+              </span>
+            )}
           </span>
-        ) : (
-          <span className={`brand-line${yours ? ' has-yours' : ''}`}>{line}</span>
         )}
       </span>
     </button>
@@ -100,22 +116,12 @@ export function Brand() {
 export function ViewSwitch() {
   const t = useT();
   // Входящие — окно поверх (решение 236): вкладки показывают тот вид, что под окном, и не меняются
-  const view = useStore((s) => (s.view === 'inbox' ? s.inboxFrom : s.view));
+  const view = useStore((s) => (s.view === 'inbox' || s.view === 'ideas' ? s.inboxFrom : s.view));
   const inInbox = useStore((s) => s.view === 'inbox');
   const side = useStore((s) => s.side);
   const group = useStore((s) => s.archiveGroup);
   const topics = useStore((s) => (s.data.graph ? byTopic(s.data.graph) : false));
-  const ideas = useStore((s) => s.data.graph?.bubbles.filter((b) => b.status === 'idea' && !b.archived).length ?? 0);
-  // точка у Копилки (stash-flow): в Копилку что-то легло с тех пор, как ты в неё заглядывал — видно, куда пузырь делся
-  const newest = useStore((s) => s.data.graph?.bubbles.filter((b) => b.status === 'idea' && !b.archived).reduce((m, b) => Math.max(m, +new Date(b.updatedAt)), 0) ?? 0);
-  const [seen, setSeen] = useState(() => Number(localStorage.getItem('ekran:stashSeen') ?? 0));
-  useEffect(() => {
-    if (view !== 'ideas') return;
-    const t = Date.now();
-    localStorage.setItem('ekran:stashSeen', String(t));
-    setSeen(t);
-  }, [view, newest]);
-  const stashNew = view !== 'ideas' && newest > seen;
+  // идей в шапке нет: у них своё окно из строки внизу (решения 295, 297), клавиша K
   if (side === 'back') {
     return (
       <div className="seg glass" role="tablist">
@@ -132,7 +138,7 @@ export function ViewSwitch() {
   }
   // Вкладки — значками; слово видно только у открытой, у остальных — быстрая подпись при наведении.
   // «Входящие» отсюда ушли: они значком с цифрой в строке внизу, а сама страница осталась (I, #/inbox).
-  const tab = (v: 'graph' | 'list' | 'ideas' | 'inbox', icon: string, word: string, tip: string, extra?: ReactNode) => {
+  const tab = (v: 'graph' | 'list' | 'board' | 'ideas' | 'inbox', icon: string, word: string, tip: string, extra?: ReactNode) => {
     const on = view === v;
     return (
       <button
@@ -153,7 +159,7 @@ export function ViewSwitch() {
     <div className="seg glass seg-views" role="tablist">
       {tab('graph', 'graph', t('Граф', 'Graph'), t('Граф  G', 'Graph  G'))}
       {tab('list', 'list', t('Список', 'List'), t('Список  L', 'List  L'))}
-      {tab('ideas', 'bulb', t('Копилка', 'Stash'), t(`Копилка: идеи, по которым ещё не решили${ideas ? ` (${ideas})` : ''}  K`, `Stash: ideas not decided yet${ideas ? ` (${ideas})` : ''}  K`), ideas > 0 ? <em className={`seg-count${stashNew ? ' is-new' : ''}`}>{ideas}</em> : null)}
+      {tab('board', 'board', t('Канбан', 'Kanban'), t('Канбан: задачи колонками  C', 'Kanban: tasks in columns  C'))}
       {/* Галерея переехала в строку внизу, к Входящим (решение 249): наверху — только места, целые страницы */}
     </div>
   );
@@ -163,21 +169,23 @@ export function Tools() {
   const t = useT();
   const settingsOpen = useStore((s) => s.settingsOpen);
   const viewOpen = useStore((s) => s.viewOpen);
+  const myOpen = useStore((s) => s.myOpen);
   const dark = useStore((s) => resolvedTheme(s) === 'dark');
   const [wish, setWish] = useState(false);
   const [pomo, setPomo] = useState(false);
-  // Справа вверху — пожелание, тема, помидор и настройки. Пожелание и помидор раскрываются в поле на месте группы,
+  // Справа вверху — «Вид», тема, помидор и настройки. Пожелание и помидор раскрываются в поле на месте группы,
   // настройки вырастают из неё в панель. Поиск и фильтры живут в строке внизу.
   return (
-    <div className={`tools glass${wish ? ' is-wish' : ''}${pomo ? ' is-pomo' : ''}${settingsOpen || viewOpen ? ' is-set' : ''}`}>
+    <div className={`tools glass${wish ? ' is-wish' : ''}${pomo ? ' is-pomo' : ''}${settingsOpen || viewOpen || myOpen ? ' is-set' : ''}`}>
       {/* «Вид» на месте пожелания (решение 244); пожелание открывается из настроек и раскрывается здесь же */}
       <ViewTool />
       <WishTool onOpen={setWish} bare />
+      {/* тема вернулась на своё место (my-claude-one): «Мой Claude» открывается панелью «Claude сейчас» слева вверху */}
       <button className="tool" onClick={() => switchTheme(dark ? 'light' : 'dark')} title={dark ? t('Светлая тема', 'Light theme') : t('Тёмная тема', 'Dark theme')} aria-label={dark ? t('Светлая тема', 'Light theme') : t('Тёмная тема', 'Dark theme')}>
         <Icon name={dark ? 'sun' : 'moon'} />
       </button>
       <PomoTool onOpen={setPomo} />
-      <button className={`tool${settingsOpen ? ' on' : ''}`} data-settings-toggle onClick={() => set((s) => ({ settingsOpen: !s.settingsOpen, viewOpen: false }))} title={t('Настройки  ,', 'Settings  ,')}>
+      <button className={`tool${settingsOpen ? ' on' : ''}`} data-settings-toggle onClick={() => set((s) => ({ settingsOpen: !s.settingsOpen, viewOpen: false, myOpen: false }))} title={t('Настройки  ,', 'Settings  ,')}>
         <Icon name="gear" />
       </button>
     </div>
@@ -403,7 +411,6 @@ function DockColumn({ children }: { children: ReactNode }) {
 }
 
 export function Dock() {
-  const t = useT();
   const graph = useStore((s) => s.data.graph);
   const reports = useStore((s) => s.data.reports);
   const comments = useStore((s) => s.data.comments);
@@ -441,6 +448,7 @@ export function Dock() {
         return (
           <Boundary key={b.id} resetKey={reports[b.id]?.updatedAt} fallback={() => null}>
           <Shelf
+            id={b.id}
             at={b.pinAt}
             onMove={(at) => void actions.pinMove(b.id, at)}
             title={b.title}
@@ -506,13 +514,35 @@ function shelfOf(blocks: { type: string }[] | undefined): MediaRef[] {
 }
 
 
+/** Свёрнутые виджеты (решение 307) — помнятся на этом компьютере. */
+const SHELF_FOLD = 'ekran:shelfFold';
+function readShelfFold() {
+  try {
+    const v = JSON.parse(localStorage.getItem(SHELF_FOLD) ?? '[]');
+    return new Set<string>(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+  } catch {
+    return new Set<string>();
+  }
+}
+
 /**
  * Виджет на экране с пузырями: закреплённые картинки плавают (нажал — картинка во весь экран); у пузыря без картинок — его главная фраза.
  * Видны все картинки: виджет растёт до четырёх рядов, дальше они листаются внутри него. Название открывает пузырь.
  */
-function Shelf({ title, pics, main, line, status, hue, away, at, onMove, onOpen, onUnpin, onMenu }: { title: string; pics: MediaRef[]; main?: ShelfMain | null; line?: string; status?: Status; hue: number; away: boolean; at?: { x: number; y: number }; onMove: (at: { x: number; y: number } | null) => void; onOpen: () => void; onUnpin: () => void; onMenu: (x: number, y: number) => void }) {
+function Shelf({ id, title, pics, main, line, status, hue, away, at, onMove, onOpen, onUnpin, onMenu }: { id: string; title: string; pics: MediaRef[]; main?: ShelfMain | null; line?: string; status?: Status; hue: number; away: boolean; at?: { x: number; y: number }; onMove: (at: { x: number; y: number } | null) => void; onOpen: () => void; onUnpin: () => void; onMenu: (x: number, y: number) => void }) {
   const t = useT();
   const [zoom, setZoom] = useState<number | null>(null);
+  // Свёрнутый виджет (решение 307): остаётся одна шапка — булавка, название, статус. Помнится между заходами.
+  const [shut, setShut] = useState(() => readShelfFold().has(id));
+  const toggle = () => {
+    const all = readShelfFold();
+    if (shut) all.delete(id);
+    else all.add(id);
+    try {
+      localStorage.setItem(SHELF_FOLD, JSON.stringify([...all]));
+    } catch {}
+    setShut(!shut);
+  };
   // Перетаскивание за шапку. Пока тащат, виджет стоит под курсором сам по себе (fixed), поэтому колонка его не обрезает.
   // Отпустили у левого края — виджет возвращается в колонку; в другом месте — запоминает его долями экрана.
   const box = useRef<HTMLDivElement>(null);
@@ -561,7 +591,7 @@ function Shelf({ title, pics, main, line, status, hue, away, at, onMove, onOpen,
   return (
     <div
       ref={box}
-      className={`shelf glass hue${at ? ' is-free' : ''}${drag ? ' is-drag' : ''}`}
+      className={`shelf glass hue${at ? ' is-free' : ''}${drag ? ' is-drag' : ''}${shut ? ' is-shut' : ''}`}
       style={{ ['--h' as string]: hue, ...(drag ? { position: 'fixed', left: drag.left, top: drag.top, width: drag.width } : at ? { ['--fx' as string]: at.x, ['--fy' as string]: at.y } : {}) }}
       // после перетаскивания отпускание мыши не должно «нажать» название или булавку
       onClickCapture={(e) => {
@@ -588,15 +618,18 @@ function Shelf({ title, pics, main, line, status, hue, away, at, onMove, onOpen,
             </span>
           )}
         </button>
+        <button className="shelf-fold" onClick={toggle} aria-expanded={!shut} aria-label={shut ? t('Развернуть', 'Expand') : t('Свернуть', 'Collapse')} title={shut ? t('Развернуть виджет', 'Expand the widget') : t('Свернуть до шапки', 'Collapse to the header')}>
+          <Icon name={shut ? 'down' : 'up'} size={13} stroke={2.2} />
+        </button>
       </div>
       {/* Под шапкой у всех одно и то же: главная фраза отчёта. Картинки, список или цифры идут ниже — если они в отчёте есть. */}
-      {line && (
+      {!shut && line && (
         <button className={`shelf-line${pics.length || main ? ' is-short' : ''}`} onClick={onOpen}>
           {line}
         </button>
       )}
-      {main && <ShelfMainView main={main} onOpen={onOpen} />}
-      {pics.length > 0 && (
+      {!shut && main && <ShelfMainView main={main} onOpen={onOpen} />}
+      {!shut && pics.length > 0 && (
         <div className={`shelf-pics${pics.length > 12 ? ' is-long' : ''}`}>
           {pics.map((it, i) => (
             <button

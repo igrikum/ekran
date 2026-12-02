@@ -20,6 +20,8 @@ Ekran is a page that opens next to the chat. You talk to Claude as usual. Every 
 
 You do not fill anything in. Claude keeps the screen itself.
 
+The same requests can be seen as a map of circles, as a list or as a board with columns. Pick the view you like at the top of the page.
+
 ## Why you would want it
 
 - You ask for five things in one message, and two of them get lost.
@@ -43,7 +45,9 @@ A short report instead of a long chat answer. If it is not what you wanted, pres
 
 ## Install
 
-You need Claude Code (the Code tab in the Claude desktop app, or the terminal) and [Node.js 20+](https://nodejs.org).
+You need Claude Code (the Code tab in the Claude desktop app, or the terminal) and [Node.js 20+](https://nodejs.org). There are two ways.
+
+**Its own folder.** Download Ekran:
 
 ```bash
 git clone https://github.com/igrikum/ekran.git
@@ -57,13 +61,38 @@ Start the screen
 
 Claude installs everything and opens the screen next to the chat. Three small tasks show you around in two minutes.
 
+**A Claude Code plugin.** Run two commands in the terminal:
+
+```bash
+claude plugin marketplace add igrikum/ekran
+claude plugin install ekran@ekran
+```
+
+Then open any project in Claude Code and type `/ekran:start`. Ekran turns on only in the projects where you start it. Your tasks are kept in that project, in the `.ekran` folder.
+
+## Where it works
+
+- **macOS**: everything works.
+- **Linux**: should work, but nobody has checked it yet.
+- **Windows**: only partly. The program builds, unpacks and passes its self-check. The plugin does not work yet, and neither do voice input and notifications.
+
 ## Questions
 
-**Does anything leave my computer?** No. Ekran is a local page plus plain files in your project folder. No account, no server.
+**Does anything leave my computer?** Ekran sends your tasks, reports and messages nowhere. They are plain files in your project folder. There is no account and no server of ours. Ekran itself goes online only in these cases:
+
+- Once a day it asks GitHub for the number of the newest version. Nothing else is sent. To turn it off: Settings, **Tell me about new versions**.
+- If you installed the plugin, it updates itself from GitHub once a day. To turn it off, set `EKRAN_NO_UPDATE=1`.
+- Voice input recognises speech on your computer. The speech model (about 570 MB) is downloaded from Hugging Face only when you press **Download**. On a Mac Ekran can also use the system dictation, and as a last resort the browser's own recognition. Those follow Apple's and your browser's rules.
+
+Notes about the program for the developer are never sent by themselves: Ekran puts them in a file, and you decide whether to pass it on. To stop them: Settings, **Help the developer**.
+
+Claude itself works as always: everything Claude reads, including Ekran's hints, goes to Anthropic like in any Claude Code chat.
+
+**Does Ekran use up my Claude limits?** Yes, a part of them. Claude reads Ekran's hints at the start of a chat and on each message, and runs Ekran's commands. In our own use that is usually 15–25% of the limits. The **My Claude** window (the panel in the top left corner) shows how much Ekran took today and over the week. Claude can also count it with `screen limits`.
 
 **Do I have to learn commands?** No. You talk to Claude. Claude keeps the screen.
 
-**How does Claude know to do all this?** Ekran adds a few Claude Code hooks. One saves each message of yours and reminds Claude to put every request on the screen. Another checks the screen at the end of each turn: Claude cannot finish while a request has no circle or your question has no answer.
+**How does Claude know to do all this?** Ekran adds a few Claude Code hooks. One saves each message of yours and reminds Claude to put every request on the screen. Another checks the screen at the end of each turn and stops Claude if a request has no circle or your question has no answer. A third tells Claude right away when you press something on the screen.
 
 **What language does it speak?** English and Russian. At the first start Ekran takes the language you write in: the screen, the three starter tasks and the rules for Claude. You can switch the screen language in the settings.
 

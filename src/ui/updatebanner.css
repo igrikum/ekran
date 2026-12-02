@@ -11,3 +11,11 @@
 .updban-x:hover { color: var(--ink); background: var(--fill-2); }
 @keyframes updban-in { from { opacity: 0; transform: translate(-50%, -14px); } to { opacity: 1; transform: translate(-50%, 0); } }
 @media (prefers-reduced-motion: reduce) { .updban { animation: none; } }
+/* Нет связи с сервером Экрана (ревизия 02.12.2026): на том же месте, что плашки выше, и важнее их — встаёт поверх */
+.offban { position: fixed; left: 50%; top: 64px; z-index: 71; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 16px 0 14px; border-radius: 19px; font-size: 13px; color: var(--ink); white-space: nowrap;
+  box-shadow: inset 0 0 0 0.5px var(--hairline), 0 10px 26px -14px rgba(30, 34, 80, 0.45); animation: updban-in 0.45s cubic-bezier(.3,1.3,.5,1) both; }
+.offban b { font-weight: 650; }
+.offban em { font-style: normal; color: var(--ink-3); }
+.offban-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); animation: offban-blink 1.4s ease-in-out infinite alternate; }
+@keyframes offban-blink { from { opacity: 0.35; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .offban, .offban-dot { animation: none; } }

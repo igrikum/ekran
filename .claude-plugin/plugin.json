@@ -1,0 +1,10 @@
+{
+  "name": "ekran",
+  "displayName": "Ekran",
+  "description": "A second screen for Claude Code: every request becomes a bubble on a graph with its own report. Hooks, the watcher and the `ekran` command come with the plugin; turn it on in a project with /ekran:start.",
+  "author": { "name": "Ekran" },
+  "homepage": "https://github.com/igrikum/ekran",
+  "repository": "https://github.com/igrikum/ekran",
+  "license": "AGPL-3.0-only",
+  "keywords": ["screen", "tasks", "graph", "reports", "dashboard"]
+}

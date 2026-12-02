@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { actions, set, useStore, useT } from '../store';
-import { splitRemindSpeech } from '../lib';
+import { groupMembers, groupsOf, splitRemindSpeech } from '../lib';
 import { MicButton } from './MicButton';
 import { useDraft } from '../draft';
 import { ClockPicker, PillMenu } from './ClockPicker';
@@ -25,10 +25,15 @@ const hm = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 
-function Sheet({ id, x, y, note: saidNote, said: saidText }: { id: string; x: number; y: number; note?: string; said?: string }) {
+function Sheet({ id, x, y, note: saidNote, said: saidText, group }: { id: string; x: number; y: number; note?: string; said?: string; group?: boolean }) {
   const t = useT();
   const lang = useStore((s) => s.settings.lang);
-  const b = useStore((s) => s.data.graph?.bubbles.find((v) => v.id === id));
+  const graph = useStore((s) => s.data.graph);
+  // группа (решение 306): окно то же, время ставится каждой её задаче; «прежнего» напоминания у группы нет
+  const members = useMemo(() => (group && graph ? groupMembers(graph, id) : []), [group, graph, id]);
+  const own = useStore((s) => (group ? undefined : s.data.graph?.bubbles.find((v) => v.id === id)));
+  const gTitle = group && graph ? (groupsOf(graph).find((x) => x.id === id)?.title ?? id) : '';
+  const b = group ? ({ id, title: lang === 'ru' ? `Группа «${gTitle}»: ${members.length}` : `Group “${gTitle}”: ${members.length}`, remind: undefined, due: undefined } as { id: string; title: string; remind?: NonNullable<typeof own>['remind']; due?: string }) : own;
   const ref = useRef<HTMLDivElement>(null);
   const words = useRef<HTMLInputElement>(null);
   const loc = lang === 'ru' ? 'ru-RU' : 'en-GB';
@@ -48,6 +53,8 @@ function Sheet({ id, x, y, note: saidNote, said: saidText }: { id: string; x: nu
   const [time, setTime] = useState(() => hm(init));
   const [who, setWho] = useState<'me' | 'claude'>(b?.remind?.who ?? 'me');
   const [every, setEvery] = useState<Every>((b?.remind?.every as Every) ?? 'none');
+  // «Спрятать до…» как snooze в Linear (find-snooze): по умолчанию пузырь вернётся и раньше, если по нему появится новое от Claude
+  const [news, setNews] = useState(() => (b?.remind ? !!b.remind.news : true));
   // заметка — черновиком (решение 242): щёлкнул мимо окна, открыл снова — написанное на месте
   const [noteDraft, setNote, clearNote] = useDraft<string | null>(`remind-note:${id}`, null);
   const note = noteDraft ?? (saidNote || (saidText ? splitRemindSpeech(saidText).note : '') || b?.remind?.note || '');
@@ -72,7 +79,7 @@ function Sheet({ id, x, y, note: saidNote, said: saidText }: { id: string; x: nu
   // окно встаёт сбоку от пузыря, как меню; не влезает — сдвигается внутрь окна
   useLayoutEffect(() => {
     const r = { width: ref.current!.offsetWidth, height: ref.current!.offsetHeight };
-    const el = document.querySelector<HTMLElement>(`.bubble[data-id="${CSS.escape(id)}"]`);
+    const el = group ? document.querySelector<HTMLElement>(`.cluster-label[data-key="${CSS.escape(id)}"]`) : document.querySelector<HTMLElement>(`.bubble[data-id="${CSS.escape(id)}"]`);
     const br = el?.getBoundingClientRect();
     let nx = x;
     let ny = y - 40;
@@ -143,9 +150,14 @@ function Sheet({ id, x, y, note: saidNote, said: saidText }: { id: string; x: nu
     if (past || busy) return;
     setBusy(true);
     try {
-      if (mode === 'due') await actions.due(b.id, when.toISOString());
+      if (group) {
+        const ids = members.map((m) => m.id);
+        if (mode === 'due') await actions.remindMany(ids, 'due', when.toISOString());
+        else await actions.remindMany(ids, 'remind', when.toISOString(), who, { ...(every !== 'none' ? { every } : {}), ...(note.trim() ? { note: note.trim() } : {}), ...(who === 'me' && news ? { news: true } : {}) });
+        clearNote();
+      } else if (mode === 'due') await actions.due(b.id, when.toISOString());
       else {
-        await actions.remind(b.id, when.toISOString(), who, { ...(every !== 'none' ? { every } : {}), ...(note.trim() ? { note: note.trim() } : {}) });
+        await actions.remind(b.id, when.toISOString(), who, { ...(every !== 'none' ? { every } : {}), ...(note.trim() ? { note: note.trim() } : {}), ...(who === 'me' && news ? { news: true } : {}) });
         clearNote();
       }
       close();
@@ -182,9 +194,9 @@ function Sheet({ id, x, y, note: saidNote, said: saidText }: { id: string; x: nu
         </button>
       </header>
       <div className="vp-seg rs-mode" role="radiogroup" aria-label={t('Что ставим', 'What to set')}>
-        <button role="radio" aria-checked={mode === 'remind'} className={mode === 'remind' ? 'on' : ''} onClick={() => setMode('remind')} title={t('До срока задача уходит в «Позже»', 'The task waits in Later until then')}>
+        <button role="radio" aria-checked={mode === 'remind'} className={mode === 'remind' ? 'on' : ''} onClick={() => setMode('remind')} title={t('До этого дня задача уходит с графа в «Позже»', 'The task leaves the graph for Later until then')}>
           <Icon name="clock" size={15} stroke={1.9} />
-          {t('Напомнить', 'Remind')}
+          {t('Спрятать до', 'Hide until')}
         </button>
         <button role="radio" aria-checked={mode === 'due'} className={mode === 'due' ? 'on' : ''} onClick={() => setMode('due')} title={t('Задача остаётся на графе, видно, сколько осталось', 'The task stays on the graph, showing how much time is left')}>
           <Icon name="flag" size={15} stroke={1.9} />
@@ -241,6 +253,21 @@ function Sheet({ id, x, y, note: saidNote, said: saidText }: { id: string; x: nu
         </PillMenu>
         </>)}
       </div>
+      {/* вернуть раньше, если по пузырю новое: отчёт, ответ, статус от Claude. Своё не в счёт — ты это и так видел */}
+      {mode === 'remind' && who === 'me' && (
+        <button
+          type="button"
+          className={`rs-news${news ? ' on' : ''}`}
+          role="switch"
+          aria-checked={news}
+          onClick={() => setNews((v) => !v)}
+          title={t('Пузырь вернётся раньше срока, если Claude допишет отчёт, ответит или сменит статус', 'The bubble comes back early if Claude updates the report, replies or changes the status')}
+        >
+          <Icon name="spark" size={13} stroke={2} />
+          <span>{t('Вернуть раньше, если будет новое', 'Bring back sooner if there is news')}</span>
+          <i aria-hidden />
+        </button>
+      )}
       {clockOpen && (
         <ClockPicker
           value={time}
@@ -285,7 +312,7 @@ function Sheet({ id, x, y, note: saidNote, said: saidText }: { id: string; x: nu
           </button>
         )}
         <button className="rs-go" disabled={past || busy} onClick={() => void save()}>
-          {mode === 'due' ? (b.due ? t('Сохранить', 'Save') : t('Поставить срок', 'Set deadline')) : b.remind ? t('Сохранить', 'Save') : t('Напомнить', 'Remind')}
+          {mode === 'due' ? (b.due ? t('Сохранить', 'Save') : t('Поставить срок', 'Set deadline')) : b.remind ? t('Сохранить', 'Save') : who === 'me' ? t('Спрятать', 'Hide') : t('Напомнить', 'Remind')}
         </button>
       </footer>
     </motion.div>

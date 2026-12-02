@@ -204,7 +204,6 @@ export class Engine {
   private coasting = false;
   private gestureTimer = 0;
   private level: 0 | 1 | 2 = 1;
-  private sQ = -1;
   /** Слой пузырей и что в него уже записано (сдвиг и масштаб всего слоя). */
   private layer: HTMLElement | null = null;
   private layerTf = '';
@@ -427,10 +426,13 @@ export class Engine {
       // капля свёрнутой группы — такое же тело, как пузырь: чужие пузыри в неё упираются и толкают её
       .force('drop', () => {
         if (!this.folded.size) return;
+        const wait = this.joinTarget();
         for (const { c, r } of this.foldDrops()) {
           if (this.held?.key === c.key) continue;
           for (const n of live) {
             if (n.cluster === c.key || n.a < 0.5) continue;
+            // капля, к которой несут группу, ждёт её: пузыри несомой группы в неё заходят, а не отталкивают
+            if (c.key === wait && n.cluster === this.held?.key) continue;
             const dx = n.x - c.x;
             const dy = n.y - c.y;
             const d = Math.hypot(dx, dy) || 0.01;
@@ -778,6 +780,17 @@ export class Engine {
     return r ? { x: c.x, y: c.y, r } : { x: c.cx, y: c.cy, r: c.cr };
   }
 
+  /**
+   * Тело несомой группы там, куда её ведёт рука. Группа догоняет руку не сразу, а «сольются ли» считается на движение
+   * мыши: по нынешнему месту остановившаяся рука так и оставалась с прежним, недошедшим зазором.
+   */
+  heldBody(c: C) {
+    const o = this.body(c);
+    const h = this.held;
+    if (!h || h.key !== c.key) return o;
+    return this.foldR(c) ? { x: h.tx, y: h.ty, r: o.r } : { x: h.tx + h.dx, y: h.ty + h.dy, r: o.r };
+  }
+
   /** Радиус капли по числу задач в группе: как пузырь, чуть крупнее с каждой задачей. */
   private dropR(n: number) {
     return Math.min(112, 44 + 8 * Math.sqrt(n));
@@ -839,9 +852,11 @@ export class Engine {
     const mine: { x: number; y: number; r: number }[] = hr && hc ? [{ x: hc.x, y: hc.y, r: hr }] : this.nodes.filter((n) => n.cluster === h.key && n.a >= 0.5);
     if (!mine.length) return false;
     let any = false;
-    // свёрнутая группа на пути тоже отходит в сторону, как пузырь
+    // свёрнутая группа на пути тоже отходит в сторону, как пузырь. Кроме той, к которой тянется слизь: она — цель и ждёт,
+    // иначе две капли не заходят друг в друга и не сливаются никогда (пользователь, 01.12.2026: «была слизь, а не соединилось»)
+    const wait = this.joinTarget();
     for (const { c, r } of this.foldDrops()) {
-      if (c.key === h.key) continue;
+      if (c.key === h.key || c.key === wait) continue;
       for (const m of mine) {
         const dx = c.x - m.x;
         const dy = c.y - m.y;
@@ -872,6 +887,11 @@ export class Engine {
     // силы должны жить, пока держат: иначе отодвинутые шарики так и останутся стоять, где их толкнули
     if (any && this.sim) this.sim.alpha(Math.max(this.sim.alpha(), 0.06));
     return any;
+  }
+
+  /** Группа, к которой сейчас тянется слизь от несомой группы, — цель: она стоит и ждёт, а не отъезжает. */
+  private joinTarget() {
+    return this.held ? (this.goo.get('join')?.to ?? null) : null;
   }
 
   /** Группа едет за рукой целиком, вместе со своими пузырями. dx, dy — сдвиг указателя на экране. */
@@ -1366,8 +1386,22 @@ export class Engine {
       this.sim?.alpha(Math.max(this.sim.alpha(), 0.6));
       this.request();
     };
+    // в свёрнутую группу пузыри не раскладываются, а втекают в её каплю: гаснут и стекаются в её центр (капля растёт)
+    const intoDrop = this.folded.has(into);
+    const sink = (n: N) => {
+      n.cluster = into;
+      if (!intoDrop) return;
+      // свой набор, а не правка общего: этот набор — тот же объект, что у интерфейса
+      this.hiddenIds = new Set(this.hiddenIds).add(n.id);
+      if (n.at > 0) {
+        n.at = 0;
+        n.fade = true;
+        n.delay = 0;
+      }
+    };
     if (this.reduced || !ns.length) {
-      for (const n of ns) n.cluster = into;
+      for (const n of ns) sink(n);
+      if (intoDrop) this.sizeClusters();
       settle();
       return;
     }
@@ -1385,10 +1419,11 @@ export class Engine {
     ns.forEach((n, i) =>
       setTimeout(() => {
         if (!this.byId.has(n.id) || n.cluster !== from) return;
-        const m = this.nearestIn(into, n);
-        n.cluster = into;
+        const m = intoDrop ? null : this.nearestIn(into, n);
+        sink(n);
         const key = `flow:${n.id}`;
         if (m) this.goo.set(key, { from: into, node: n.id, anchor: m.id, grow: 1 });
+        if (intoDrop) this.sizeClusters();
         settle();
         // улёгся — шейка тает; сразу не убираем, иначе мигнёт
         setTimeout(() => {
@@ -1687,7 +1722,6 @@ export class Engine {
     const root = this.o.root;
 
     const sQ = Math.round(s * 50) / 50;
-    this.sQ = sQ;
     const level = levelOf(k);
     if (level !== this.level || !this.started) {
       this.level = level;

@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import type { Block, Bubble, Comment, Knob, MediaRef } from '../types';
 import { CompareBoard, isVideoSrc } from './CompareBoard';
 import { actions, useStore, useT } from '../store';
-import { clamp, fmtTime, hash01, media } from '../lib';
+import { fmtTime, hash01, media } from '../lib';
 import { Icon } from '../ui/Icon';
 import { Viewer } from '../ui/Viewer';
 import { Persona, type Mood } from '../ui/Persona';
@@ -161,20 +161,41 @@ export function liveNote(b: Bubble, lang: 'ru' | 'en') {
   if (b.status === 'waiting' || b.status === 'blocked') return b.needs ?? STATUS_META[b.status][lang].toLowerCase();
   if (b.status === 'done') return ru ? 'готово, ждёт твоего «Принять»' : 'done, waiting for your Accept';
   if (b.status === 'working') return ru ? 'в работе' : 'in progress';
-  if (b.status === 'idea') return ru ? 'идея, лежит в Копилке' : 'an idea, in the stash';
+  if (b.status === 'idea') return ru ? 'идея, лежит в идеях' : 'an idea, in the ideas';
   return ru ? 'ещё не начато' : 'not started';
+}
+
+/** Абзац делится на куски: подряд идущие пункты «- …» — список, «1. …» (от двух подряд) — нумерованный, остальное — текст. Заголовок над списком без пустой строки больше не склеивает список в одну строку. */
+function textRuns(p: string): { kind: 'p' | 'ul' | 'ol'; lines: string[] }[] {
+  const kindOf = (l: string) => (/^[-•]\s/.test(l) ? 'ul' : /^\d+[.)]\s/.test(l) ? 'ol' : 'p');
+  const runs: { kind: 'p' | 'ul' | 'ol'; lines: string[] }[] = [];
+  for (const l of p.split('\n')) {
+    if (!l.trim()) continue;
+    const k = kindOf(l);
+    const last = runs[runs.length - 1];
+    if (last && last.kind === k) last.lines.push(l);
+    else runs.push({ kind: k, lines: [l] });
+  }
+  // одна строка «2026. …» — ещё не список
+  for (const r of runs) if (r.kind === 'ol' && r.lines.length < 2) r.kind = 'p';
+  return runs.reduce<typeof runs>((acc, r) => {
+    const last = acc[acc.length - 1];
+    if (last && last.kind === 'p' && r.kind === 'p') last.lines.push(...r.lines);
+    else acc.push(r);
+    return acc;
+  }, []);
 }
 
 function Text({ md }: { md: string }) {
   const paras = md.split(/\n{2,}/);
   return (
     <div className="b-text selectable">
-      {paras.map((p, i) => {
-        const lines = p.split('\n');
-        if (lines.every((l) => /^[-•]\s/.test(l)))
+      {paras.flatMap((p, i) => textRuns(p).map((r, k) => {
+        const key = `${i}-${k}`;
+        if (r.kind === 'ul')
           return (
-            <ul key={i}>
-              {lines.map((l, j) => (
+            <ul key={key}>
+              {r.lines.map((l, j) => (
                 <li key={j}>
                   <Inline text={l.replace(/^[-•]\s/, '')} />
                 </li>
@@ -182,22 +203,28 @@ function Text({ md }: { md: string }) {
             </ul>
           );
         // шаги по порядку: «1. …», «2. …» — каждый с новой строки, а не одной строкой
-        if (lines.length > 1 && lines.every((l) => /^\d+[.)]\s/.test(l)))
+        if (r.kind === 'ol')
           return (
-            <ol key={i}>
-              {lines.map((l, j) => (
+            <ol key={key}>
+              {r.lines.map((l, j) => (
                 <li key={j}>
                   <Inline text={l.replace(/^\d+[.)]\s/, '')} />
                 </li>
               ))}
             </ol>
           );
+        // строки, разделённые одним Enter, так и идут с новой строки — не сливаются в сплошной текст
         return (
-          <p key={i}>
-            <Inline text={p} />
+          <p key={key}>
+            {r.lines.map((l, j) => (
+              <Fragment key={j}>
+                {j > 0 && <br />}
+                <Inline text={l} />
+              </Fragment>
+            ))}
           </p>
         );
-      })}
+      }))}
     </div>
   );
 }
@@ -902,11 +929,28 @@ function Live({ b }: { b: Extract<Block, { type: 'live' }> }) {
   );
 }
 
+/** Кусок Экрана (решение 292, пользователь 01.12.2026: «есть дизайн пузырька — возьми его как есть, а не примерно; и не засовывай окно с экраном»):
+ *  в ответе стоят только названные пузыри — тем же кодом, что на графе, без панелей, кнопок и остальных пузырей. Только смотреть: данные не пишет. */
+function Piece({ b }: { b: Extract<Block, { type: 'piece' }> }) {
+  const t = useT();
+  return (
+    <figure className="piece">
+      <iframe className="piece-frame" title={b.caption || t('Кусок Экрана', 'A piece of Ekran')} src={b.part ? `/?shot=1&embed=1&part=${encodeURIComponent(b.part)}#/` : `/?shot=1&embed=1&only=${(b.bubbles ?? []).map(encodeURIComponent).join(',')}#/`} style={{ height: b.height ?? (b.part === 'my-claude' ? 640 : b.part === 'brand' ? 76 : 260) }} tabIndex={-1} />
+      {b.caption && <figcaption className="play-cap">{b.caption}</figcaption>}
+    </figure>
+  );
+}
+
 function Play({ b, bubbleId }: { b: Extract<Block, { type: 'play' }>; bubbleId: string }) {
   const t = useT();
   const [sent, setSent] = useState<string | null>(null);
   return (
     <figure className="play">
+      {/* «app:…» — не рисунок, а сам Экран в окошке (пользователь, 01.12.2026: «покажи буквально в моём интерфейсе, а не примерный
+          макет»): новая функция стоит за флагом ?try=…, окошко открывает настоящий экран с этим флагом в режиме снимка (данные не пишет) */}
+      {b.src.startsWith('app:') ? (
+        <iframe className="play-app" title={b.caption || t('Экран', 'Ekran')} src={`/?shot=1&embed=1&${b.src.slice(4).replace(/^[?&]/, '')}`} style={{ height: b.height ?? 520 }} />
+      ) : (
       <PlayFrame
         url={media(b.src)}
         title={b.caption || t('Мини-программа', 'Mini-app')}
@@ -917,6 +961,7 @@ function Play({ b, bubbleId }: { b: Extract<Block, { type: 'play' }>; bubbleId: 
           setSent(text);
         }}
       />
+      )}
       {(b.caption || sent) && (
         <figcaption className="play-cap">
           {sent ? <span className="play-sent">{t('Отправлено Claude', 'Sent to Claude')}</span> : null}
@@ -1098,6 +1143,8 @@ export function BlockView({ block, bubbleId, comments }: { block: Block; bubbleI
       return <Tune b={block} bubbleId={bubbleId} />;
     case 'play':
       return <Play b={block} bubbleId={bubbleId} />;
+    case 'piece':
+      return <Piece b={block} />;
     case 'live':
       return <Live b={block} />;
     case 'persona':

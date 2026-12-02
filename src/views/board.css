@@ -1,0 +1,56 @@
+/* Канбан — третий вид (#/board). Четыре колонки всегда в один ряд, лентой: не помещаются — лента листается вбок,
+   каждая колонка листается вниз сама. Страница сама не листается: лента занимает окно до низа (--kb-h считает Board). */
+.inbox.board-page { overflow: hidden; }
+.list-col.is-board { max-width: 1280px; padding-bottom: 0; }
+.kb { --fade: 36px; display: flex; gap: 12px; height: var(--kb-h, 70vh); margin: 2px -8px 0; padding: 4px 8px 12px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+.kb::-webkit-scrollbar { display: none; }
+/* у краёв — мягкое затухание: дальше есть ещё */
+.kb.fade-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), transparent); mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), transparent); }
+.kb.fade-l { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade)); mask-image: linear-gradient(to right, transparent, #000 var(--fade)); }
+.kb.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent); mask-image: linear-gradient(to right, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent); }
+.kb.is-panning { cursor: grabbing; }
+.kb.is-panning * { user-select: none; }
+.kb-col { --gc: var(--ink-3); flex: 1 0 252px; min-width: 252px; display: flex; flex-direction: column; min-height: 0; padding: 12px 8px 0; border-radius: 22px; background: color-mix(in oklab, var(--gc) 5%, var(--sheet)); border: 0.5px solid var(--glass-edge); box-shadow: var(--glass-shadow); transition: box-shadow 0.2s, background 0.2s; }
+.kb-col.is-ok { background: color-mix(in oklab, var(--gc) 13%, var(--sheet)); box-shadow: 0 0 0 2px color-mix(in oklab, var(--gc) 65%, transparent), var(--glass-shadow); }
+.kb-col.is-no { background: color-mix(in oklab, var(--ink) 5%, var(--sheet)); }
+.kb-col > header { display: flex; align-items: baseline; gap: 8px; padding: 0 6px; }
+.kb-col h2 { margin: 0; display: inline-flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 690; letter-spacing: -0.015em; color: color-mix(in oklab, var(--gc) 62%, var(--ink)); }
+.kb-col h2 em { font-style: normal; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; display: inline-grid; place-items: center; font-size: 11.5px; font-weight: 700; color: #fff; background: var(--gc); }
+:root[data-theme='dark'] .kb-col h2 em { color: #10121a; }
+.kb-col > header .link { margin-left: auto; font-size: 12.5px; }
+.kb-hint { display: block; padding: 2px 6px 0; font-size: 12px; color: var(--ink-3); }
+.kb-drop { margin: 8px 2px 0; padding: 8px 10px; border-radius: 14px; font-size: 12.5px; font-weight: 620; line-height: 1.3; text-align: center; }
+.kb-col.is-ok .kb-drop { color: color-mix(in oklab, var(--gc) 65%, var(--ink)); border: 1.5px dashed color-mix(in oklab, var(--gc) 60%, transparent); }
+.kb-col.is-no .kb-drop { color: var(--ink-2); border: 1.5px dashed var(--hairline); }
+.kb-cards { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; margin: 4px -4px 0; padding: 6px 4px 72px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.kb-cards > * { flex: none; }
+.kb-empty { margin: 0; padding: 18px 8px; text-align: center; font-size: 12.5px; color: var(--ink-3); border: 1.5px dashed var(--hairline); border-radius: 14px; }
+
+.kb-card { position: relative; padding: 11px 12px 9px; border-radius: 16px; background: var(--card); box-shadow: 0 1px 2px rgba(20, 24, 50, 0.08), inset 0 0 0 0.5px var(--hairline); cursor: grab; user-select: none; -webkit-user-select: none; transition: box-shadow 0.2s; }
+.kb-card:hover { box-shadow: 0 8px 18px -10px rgba(20, 24, 50, 0.3), inset 0 0 0 0.5px var(--hairline); }
+.kb-card:active { cursor: grabbing; }
+/* в полёте карточка — стекло: соседние карточки под ней размыты, а не просвечивают текстом */
+.kb-card.is-drag { -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6); background: color-mix(in oklab, var(--card) 82%, transparent); }
+.kb-card.is-waiting.is-drag { background: color-mix(in oklab, color-mix(in oklab, var(--warn) 14%, var(--card)) 85%, transparent); }
+/* карточка в полёте — копия поверх всего; сама карточка ждёт на месте бледной */
+.kb-ghost { position: fixed; z-index: 60; pointer-events: none; }
+.kb-ghost .kb-card { box-shadow: 0 22px 44px -16px rgba(20, 24, 50, 0.45), inset 0 0 0 0.5px var(--hairline); cursor: grabbing; }
+.kb-card.is-lifted { opacity: 0.35; }
+.kb-sleep { color: var(--ink-3); }
+.kb-card.is-waiting { background: color-mix(in oklab, var(--warn) 14%, var(--card)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--warn) 50%, transparent); }
+.kb-card header { display: flex; align-items: flex-start; gap: 8px; }
+.kb-card header b { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; font-weight: 640; line-height: 1.3; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.kb-n { flex: none; width: 20px; height: 20px; margin-top: 0.5px; border-radius: 10px; display: grid; place-items: center; font-style: normal; font-size: 11px; font-weight: 750; color: #fff; background: var(--info); }
+:root[data-theme='dark'] .kb-n { color: #10121a; }
+.kb-card p { margin: 5px 0 0; font-size: 12.5px; line-height: 1.38; color: var(--ink-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.kb-turn { display: block; margin-top: 5px; font-size: 12px; font-weight: 620; color: color-mix(in oklab, var(--work) 75%, var(--ink)); }
+.kb-card footer { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 11.5px; color: var(--ink-3); }
+.kb-cat { min-width: 0; display: inline-flex; align-items: center; gap: 5px; font-weight: 590; color: var(--c-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kb-cat .dot { flex: none; width: 6px; height: 6px; }
+.kb-when { margin-left: auto; flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* место, куда встанет карточка в очереди: черта между карточками, без сдвига соседей */
+.kb-card.gap-before::before, .kb-card.gap-after::after { content: ''; position: absolute; left: 6px; right: 6px; height: 3px; border-radius: 2px; background: var(--info); box-shadow: 0 0 10px color-mix(in oklab, var(--info) 60%, transparent); pointer-events: none; }
+.kb-card.gap-before::before { top: -6px; }
+.kb-card.gap-after::after { bottom: -6px; }
+.kb-card .tb-done button:first-child { padding: 0 7px; }
+
