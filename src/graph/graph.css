@@ -502,3 +502,10 @@
 .graph[data-level='0'] .bubble-chat { opacity: 0; }
 :root[data-motion='reduced'] .bubble-chat { animation: none; }
 .bubble-chat + .bubble-helpers { bottom: calc(14.6% - 28px); }
+
+/* название свёрнутой группы лежит НАД её каплей (ревизия слоёв 02.12.2026: «над группой должна быть эта плашка»):
+   капля — ::after на дне, подложка названия — ::before над ней, текст и кнопки — сверху */
+.cluster-label.is-folded { isolation: isolate; }
+.cluster-label.is-folded::after { z-index: 0; }
+.cluster-label.is-folded::before { content: ''; position: absolute; inset: 0; z-index: 1; border-radius: inherit; background: inherit; box-shadow: inherit; pointer-events: none; }
+.cluster-label.is-folded > * { position: relative; z-index: 2; }

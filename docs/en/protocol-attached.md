@@ -62,6 +62,7 @@ The summary may say: "a new version is on the shelf". **Do not update by yoursel
 - **You look at a report yourself — open `…/?shot=1#/b/<id>`** (`report` prints the address): such a view does not count as the user reading it. Do not leave this view in the user's tab.
 - **The watcher** is kept by the end-of-turn hook: when the user does something on the screen, it wakes you; answer on the screen, one or two lines in the chat. No hook (an old attachment) — keep `COMMAND watch` in the background yourself (Bash with `run_in_background: true`); the summary will remind you. Turn it off at the user's word: `COMMAND wake off`.
 - **Several tasks:** the order — `COMMAND queue <id> …` (a number on the bubble); one waits for another — `COMMAND link <it> <the one it waits for> depends`; blocks nobody — `COMMAND set <id> --parallel` and to a helper. A question — a `needs` block and status `waiting --needs "…"`; one question lives in one bubble.
+- **A big task gets its own side chat** (a video, 3D, research, texts — anything longer than half an hour that does not touch shared files): do not take it in this chat. Put the question "Start a side chat for this task?" in the bubble ("Start it" / "Later"); on "Start it" or the user's direct word in the chat — start it yourself (the first line of the brief: `COMMAND chat <bubble>`), then `COMMAND chat link <bubble> <chat number>`. If the app does not allow starting from the button — ask the user to say it in one phrase in the chat.
 
 ### What to show with what
 

@@ -65,6 +65,8 @@ export function App() {
   const flip = useStore((s) => s.flip);
   const shade = useStore((s) => s.shade);
   const view = useStore((s) => s.view);
+  // открыто окно из строки внизу (Входящие, Идеи, Медиа) — виджеты слева уходят под него (ревизия слоёв 02.12.2026)
+  const winOpen = useStore((s) => s.view === 'inbox' || s.view === 'ideas' || s.pics);
   const inboxFrom = useStore((s) => s.inboxFrom);
   // вид под окном Входящих или Идей
   const under = view === 'inbox' || view === 'ideas' ? inboxFrom : view;
@@ -256,7 +258,7 @@ export function App() {
   }
 
   return (
-    <div className="app">
+    <div className={`app${winOpen ? ' has-win' : ''}`}>
       <div className="stage" data-flip={flip}>
         <div className="stage-inner">
           <GraphView key={side} side={side} />

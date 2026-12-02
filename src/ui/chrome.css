@@ -231,3 +231,7 @@
 .shelf:hover .shelf-fold, .shelf-fold:focus-visible, .shelf.is-shut .shelf-fold { opacity: 1; }
 .shelf-fold:hover { color: var(--ink); background: color-mix(in oklab, var(--c-ink) 10%, transparent); }
 .shelf.is-shut { padding-bottom: 4px; }
+
+/* окно из строки внизу открыто — виджеты не лежат поверх него: они в слое верхней панели, поэтому на время окна гаснут */
+.app.has-win .dock, .app.has-win .dock-free { opacity: 0; visibility: hidden; transition: opacity 0.18s ease, visibility 0s linear 0.18s; }
+.app:not(.has-win) .dock, .app:not(.has-win) .dock-free { transition: opacity 0.18s ease; }
