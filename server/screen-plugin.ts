@@ -1820,6 +1820,19 @@ export function screenData(): Plugin {
     if (!r) return { abs: null, inside: true };
     return within(r) ? { abs: r, inside: true } : { abs: null, inside: false };
   };
+  /**
+   * Файл вне папки проекта (соседний проект, «../…/файл.mp4»): его можно только показать в Finder — не открыть программой
+   * и не отдать странице. Только внутри домашней папки человека (журнал проекта, 04.12.2026: путь был серым, без щелчка).
+   */
+  const resolveOutside = (raw: unknown): string | null => {
+    let p = String(raw ?? '').trim().replace(/^`|`$/g, '');
+    if (!p || p.length > 1000 || p.includes('\0') || /^[a-z]+:\/\//i.test(p)) return null;
+    p = p.replace(/:\d+(?::\d+)?$/, '');
+    if (p.startsWith('~/')) p = path.join(os.homedir(), p.slice(2));
+    const r = real(path.isAbsolute(p) ? path.normalize(p) : path.resolve(projectRoot(), p));
+    const home = real(os.homedir());
+    return r && home && r.startsWith(home + path.sep) ? r : null;
+  };
   /** Проверка без запуска: SCREEN_OPEN_DRY=1 — только сказать, что открыли бы (для самопроверки и проверки на копии). */
   const openFile = (abs: string, reveal: boolean) =>
     new Promise<{ ran: string[] }>((resolve, reject) => {
@@ -1927,7 +1940,8 @@ export function screenData(): Plugin {
         const paths: unknown[] = (await readBody(req))?.paths;
         if (!Array.isArray(paths) || paths.length > 400) throw new Error('пути — списком, не больше 400');
         const isFile = (p: unknown) => {
-          const abs = resolveFile(p).abs;
+          const f = resolveFile(p);
+          const abs = f.abs ?? (f.inside ? null : resolveOutside(p));
           try {
             return !!abs && fs.statSync(abs).isFile();
           } catch {
@@ -1939,7 +1953,12 @@ export function screenData(): Plugin {
       if (url === '/api/file/open' && req.method === 'POST') {
         const b = await readBody(req);
         const f = resolveFile(b?.path);
-        if (!f.inside) return send(res, 403, { ok: false, error: 'отказано: файл вне папки проекта' });
+        if (!f.inside) {
+          // вне проекта — только показать в Finder, никогда не открыть
+          const out = resolveOutside(b?.path);
+          if (!out) return send(res, 403, { ok: false, error: 'отказано: файл вне папки проекта' });
+          return send(res, 200, { ok: true, result: { exists: true, ...(b?.how === 'open' ? { revealed: true } : {}), ...(await openFile(out, true)) } });
+        }
         if (!f.abs) return send(res, 200, { ok: true, result: { exists: false } });
         // Открыть программой можно не всё (обзор 30.11: страница могла загрузить файл с командой и запустить его).
         // В папке медиа лежит то, что загружено с экрана: там открываются только картинки, видео, звук и текст.

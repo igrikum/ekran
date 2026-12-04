@@ -5,7 +5,7 @@ import { asleep, bubbleHue, dueInfo, blockersOf, changesSince, claudeTurn, fmtDa
 import type { Bubble, Graph } from '../types';
 import { Icon } from '../ui/Icon';
 import { StatusGlyph } from '../ui/status';
-import { AskInline, DoneButtons, FiredInline, dry, menuAt, openQsOf, say, useWorkLine } from './taskBits';
+import { AskInline, DoneButtons, FiredInline, PinMark, dry, menuAt, openQsOf, say, useWorkLine } from './taskBits';
 import './inbox.css';
 import './list.css';
 import './taskbits.css';
@@ -290,6 +290,7 @@ function Row(p: {
         <span className="lrow-text">
           <b>
             {b.title}
+            {b.pinned && <PinMark id={b.id} />}
             {p.fresh.has(b.id) && <i className="lrow-fresh" title={t('Изменилось с тех пор, как ты открывал этот пузырь', 'Changed since you last opened it')} />}
           </b>
           {front && work ? <span className={`tb-work${work.live ? ' is-live' : ''}`}>{work.text}</span> : !qs.length && !fired && <span>{sub}</span>}

@@ -8,8 +8,11 @@ import './my-claude.css';
 /*
  * «Мой Claude» (пузырь my-claude-one) — одно место про лимиты и про то, из чего состоит Claude. Три части:
  *   Сегодня — сколько лимитов ушло (точные проценты от самого Claude) и сколько из них взял Экран, за 7 дней;
- *   До первого слова — что Claude читает в начале каждого разговора, по слоям;
+ *   Окно разговора — ровно как в панели Claude (get_usage): занято из скольких, части теми же именами и цифрами,
+ *     свободное место и где начнётся сжатие; ниже, свёрнуто, — что из начала разговора приходится на Экран и подключения;
  *   Что выключить — то, что читается в каждом разговоре, а не пригодилось за месяц.
+ * Цифры приносит Claude (Экран сам get_usage вызвать не может): у каждой части — «обновлено N мин назад»,
+ * старше получаса — бледнеют.
  * Открывается панелью «Claude сейчас» слева вверху и вырастает из неё. Данные — с этого компьютера, только чтение.
  * Выключатель ничего не меняет сам: кладёт просьбу Claude во «Входящие».
  */
@@ -31,7 +34,8 @@ type Part = {
   kind: 'skill' | 'mcp' | 'rules' | 'memory' | 'hook' | 'base';
 };
 type Layer = 'base' | 'skills' | 'mcp' | 'rules' | 'memory' | 'screen';
-type Data = { ok: true; measuredAt: string | null; total: number; parts: Part[]; sessions: number; exact?: { at: string } | null; why?: string };
+type Ctx = { at: string; used: number; window: number; pct: number | null; compactAt: number | null; categories: { name: string; tokens: number; percent?: number }[] };
+type Data = { ok: true; measuredAt: string | null; total: number; parts: Part[]; sessions: number; exact?: { at: string } | null; plan?: ClaudePlan | null; context?: Ctx | null; why?: string };
 type Limits = { at: string; files: number; today: { steps: number; pct: number }; week: { steps: number; pct: number; days: number }; byDay?: { day: string; tokens: number; pct: number }[] };
 
 const LAYERS: { id: Layer; ru: string; en: string; color: string }[] = [
@@ -69,6 +73,30 @@ const APP: Record<string, [string, string]> = {
 
 const DAY = 86_400_000;
 const STALE = 30 * DAY;
+/** Цифры от Claude старше получаса — бледнеют: обновятся, когда Claude принесёт свежие (screen/tools/claude-usage.mjs, FADE_MIN). */
+const FADE = 30 * 60_000;
+
+/** Части окна разговора — цвета в стиле Экрана, без жёлтого; имена — ровно как у Claude. */
+const CAT_COLOR: Record<string, string> = {
+  messages: '#4f9bd9',
+  'system tools': '#8f93a6',
+  'mcp tools': '#3fa98f',
+  'system prompt': '#7b7fd6',
+  skills: '#a77fd9',
+  'memory files': '#c46fae',
+  'custom agents': '#5fb8c9',
+  'mcp server instructions': '#2e8f7a',
+};
+const CAT_MORE = ['#6fa3e0', '#9b8fd9', '#4fb3a0', '#b57fc4'];
+const catColor = (name: string, i: number) => CAT_COLOR[name.trim().toLowerCase()] ?? CAT_MORE[i % CAT_MORE.length];
+
+/** Токены так же, как пишет Claude: 690.5K, 1M, 950. */
+export function kTok(n: number) {
+  const trim = (v: number) => v.toFixed(1).replace(/\.0$/, '');
+  if (n >= 1_000_000) return `${trim(n / 1_000_000)}M`;
+  if (n >= 1000) return `${trim(n / 1000)}K`;
+  return String(Math.round(n));
+}
 
 /* ───── Лимиты: общее для окна и панели «Claude сейчас» ───── */
 
@@ -131,7 +159,7 @@ export function MyClaudeSheet() {
   const t = useT();
   const ru = useStore((s) => s.settings.lang) !== 'en';
   const open = useStore((s) => s.myOpen);
-  const plan = useStore((s) => s.data.plan);
+  const storePlan = useStore((s) => s.data.plan);
   const reduced = useStore(reducedMotion);
   const panel = useRef<HTMLElement>(null);
   const close = () => set({ myOpen: false });
@@ -143,6 +171,8 @@ export function MyClaudeSheet() {
   const [moreOff, setMoreOff] = useState(false);
   // пробное окошко в отчёте (режим снимка) не пишет и не показывает плашек — говорим здесь же, что просьба не ушла
   const [tried, setTried] = useState(false);
+  const [moreCtx, setMoreCtx] = useState(false);
+  const [, setTick] = useState(0);
 
   // открыли — свежие цифры (сервер помнит состав минуту, а счёт Экрана — десять)
   useEffect(() => {
@@ -150,10 +180,17 @@ export function MyClaudeSheet() {
     let stale = false;
     let timer = 0;
     setErr(false);
-    fetch('/api/my-claude')
-      .then((r) => r.json())
-      .then((j: Data) => !stale && (j?.ok ? setData(j) : setErr(true)))
-      .catch(() => !stale && setErr(true));
+    const mine = () =>
+      fetch('/api/my-claude')
+        .then((r) => r.json())
+        .then((j: Data) => !stale && (j?.ok ? setData(j) : setErr(true)))
+        .catch(() => !stale && setErr(true));
+    void mine();
+    // пока окно открыто — раз в полминуты: «N мин назад» идёт, свежие цифры от Claude появляются сами
+    const every = window.setInterval(() => {
+      setTick((n) => n + 1);
+      void mine();
+    }, 30_000);
     const load = (tries: number) =>
       fetch('/api/limits')
         .then((x) => x.json())
@@ -167,6 +204,7 @@ export function MyClaudeSheet() {
     return () => {
       stale = true;
       clearTimeout(timer);
+      clearInterval(every);
     };
   }, [open]);
 
@@ -216,11 +254,24 @@ export function MyClaudeSheet() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parts, asked]);
   const now = Date.now();
+  // лимиты — самые свежие из двух: что знает вся страница и что окно только что спросило у сервера
+  const plan = data?.plan && (!storePlan || Date.parse(data.plan.at) > Date.parse(storePlan.at)) ? data.plan : storePlan;
+  const ctx = data?.context ?? null;
 
   if (!shown) return null;
 
   const tok = (n: number) => (n >= 1000 ? (ru ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1).replace('.', ',')} тыс.` : `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k`) : String(n));
   const pctText = (v: number) => (ru ? String(Math.round(v * 10) / 10).replace('.', ',') : String(Math.round(v * 10) / 10));
+  const faded = (at: string | null | undefined) => !!at && now - Date.parse(at) > FADE;
+  /** «обновлено N мин назад» мелко и серым; старше получаса — «данные устарели». */
+  const fresh = (at: string) =>
+    faded(at) ? (
+      <p className="my-fresh is-stale" title={t(`обновлено ${agoText(at, true, now)}`, `updated ${agoText(at, false, now)}`)}>
+        {t('Данные устарели — обновятся при следующем сообщении', 'Out of date — they update with your next message')}
+      </p>
+    ) : (
+      <p className="my-fresh">{t(`обновлено ${agoText(at, true, now)}`, `updated ${agoText(at, false, now)}`)}</p>
+    );
   function ago(iso: string) {
     const d = Math.floor((now - Date.parse(iso)) / DAY);
     if (d <= 0) return t('сегодня', 'today');
@@ -356,6 +407,14 @@ export function MyClaudeSheet() {
   const total = parts.filter((p) => !off(p)).reduce((n, p) => n + p.tokens, 0);
   const perMsg = parts.reduce((n, p) => n + (p.perMessage ?? 0), 0);
 
+  /* Окно разговора: части ровно как у Claude, в его порядке; проценты — его же, а у старых записей без них — от размера окна */
+  const ctxPct = ctx ? (ctx.pct ?? Math.round((ctx.used / ctx.window) * 100)) : 0;
+  const cats: { name: string; tokens: number; percent: number; color?: string; other?: boolean }[] = (ctx?.categories ?? []).map((c, i) => ({ name: c.name, tokens: c.tokens, percent: c.percent ?? Math.round((c.tokens / (ctx?.window || 1)) * 100), color: catColor(c.name, i) }));
+  const rest = ctx ? ctx.used - cats.reduce((n, c) => n + c.tokens, 0) : 0;
+  if (ctx && rest >= 500) cats.push({ name: 'Other', tokens: rest, percent: Math.round((rest / ctx.window) * 100), other: true });
+  const free = ctx ? Math.max(0, ctx.window - ctx.used) : 0;
+  const toCompact = ctx?.compactAt ? Math.round((ctx.window * ctx.compactAt) / 100) - ctx.used : 0;
+
   /* Что выключить */
   const candidates = parts.filter((p) => isStale(p)).sort((a, b) => b.tokens - a.tokens);
   const canSave = candidates.filter((p) => !off(p)).reduce((n, p) => n + p.tokens, 0);
@@ -378,22 +437,31 @@ export function MyClaudeSheet() {
           <span>{t('Сегодня', 'Today')}</span>
           {plan?.name ? <em>{plan.name}</em> : null}
         </div>
-        {wins.length ? (
-          <div className="my-wins">
-            {wins.map((w) => (
-              <div key={w.id} className={`my-win ${levelOf(w.pct)}`}>
-                <div className="my-win-top">
-                  <span>{windowName(w.id, ru)}</span>
-                  <b>{Math.round(w.pct)}%</b>
+        {wins.length && plan ? (
+          <>
+            <div className={`my-wins${faded(plan.at) ? ' is-stale' : ''}`}>
+              {wins.map((w) => (
+                <div key={w.id} className={`my-win ${levelOf(w.pct)}`}>
+                  <div className="my-win-top">
+                    <span>{windowName(w.id, ru)}</span>
+                    <b>{Math.round(w.pct)}%</b>
+                  </div>
+                  <div className="my-meter" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(w.pct)} aria-label={windowName(w.id, ru)}>
+                    <i style={{ width: `${Math.min(100, Math.max(0, w.pct))}%` }} />
+                  </div>
+                  <div className="my-win-sub">
+                    <small>{untilText(w.resetsAt, ru, now)}</small>
+                    {w.ends ? (
+                      <small className={`my-fc${w.ends.enough ? '' : ' is-short'}`} title={w.ends.by === 'recent' ? t('По темпу последних часов', 'By the pace of the last hours') : t('По среднему с начала окна', 'By the average since the window began')}>
+                        {forecastText(w.ends, ru, now)}
+                      </small>
+                    ) : null}
+                  </div>
                 </div>
-                <div className="my-meter" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(w.pct)} aria-label={windowName(w.id, ru)}>
-                  <i style={{ width: `${Math.min(100, Math.max(0, w.pct))}%` }} />
-                </div>
-                <small>{untilText(w.resetsAt, ru, now)}</small>
-                {w.ends ? <small className={`my-fc${w.ends.enough ? '' : ' is-short'}`} title={w.ends.by === 'recent' ? t('По темпу последних часов', 'By the pace of the last hours') : t('По среднему с начала окна', 'By the average since the window began')}>{forecastText(w.ends, ru, now)}</small> : null}
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+            {fresh(plan.at)}
+          </>
         ) : (
           <p className="my-note">{t('Точные проценты лимитов принесёт Claude в начале следующего разговора.', 'Claude will bring the exact limit percentages at the start of the next chat.')}</p>
         )}
@@ -418,49 +486,111 @@ export function MyClaudeSheet() {
         ) : null}
       </div>
 
-      {/* ── До первого слова ── */}
+      {/* ── Окно разговора: ровно как в панели Claude ── */}
       <div className="my-sec">
         <div className="my-h">
           <Icon name="layers" size={15} />
-          <span>{t('До первого слова', 'Before your first word')}</span>
-          {data ? <em>{(data.exact ? '' : '≈') + tok(total)}</em> : null}
+          <span>{t('Окно разговора', 'Context window')}</span>
+          {ctx ? <em className={faded(ctx.at) ? 'is-stale' : undefined}>{ctxPct}%</em> : null}
         </div>
-        {err && <p className="my-note">{t('Не получилось прочитать настройки Claude на этом компьютере.', 'Could not read Claude’s settings on this computer.')}</p>}
-        {!data && !err && <p className="my-note">{t('Читаю журналы Claude…', 'Reading Claude’s logs…')}</p>}
-        {data && (
+        {ctx ? (
           <>
-            <p className="my-note">
-              {t('Столько токенов Claude читает в начале каждого разговора, ещё до твоего первого слова.', 'This many tokens Claude reads at the start of every chat, before your first word.')}
-              {perMsg > 0 && t(` И ещё ≈${tok(perMsg)} на каждое сообщение.`, ` Plus ≈${tok(perMsg)} per message.`)}
-            </p>
-            <div className="my-bar" role="img" aria-label={t('Из чего состоит начало разговора', 'What the start of a chat is made of')}>
-              {LAYERS.map((l) => {
-                const v = byLayer.get(l.id) ?? 0;
-                return v > 0 ? <i key={l.id} className={layerOpen && layerOpen !== l.id ? 'is-dim' : undefined} style={{ flexGrow: v, background: l.color }} title={`${ru ? l.ru : l.en}: ${tok(v)}`} /> : null;
-              })}
-              {saved > 0 && <i className="my-bar-off" style={{ flexGrow: saved }} title={t(`попросил выключить: ${tok(saved)}`, `asked to turn off: ${tok(saved)}`)} />}
-            </div>
-            <div className="my-layers">
-              {LAYERS.map((l) => {
-                const list = parts.filter((p) => p.layer === l.id).sort((a, b) => b.tokens + (b.perMessage ?? 0) - (a.tokens + (a.perMessage ?? 0)));
-                const v = byLayer.get(l.id) ?? 0;
-                if (!list.length) return null;
-                const isOpen = layerOpen === l.id;
-                return (
-                  <div key={l.id} className={`my-layer${isOpen ? ' is-open' : ''}`}>
-                    <button className="my-layer-head" aria-expanded={isOpen} onClick={() => setLayerOpen(isOpen ? null : l.id)}>
-                      <i style={{ background: l.color }} />
-                      <span>{ru ? l.ru : l.en}</span>
-                      {list.length > 1 && <small>{list.length}</small>}
-                      <em>{tok(v)}</em>
-                      <Icon name="down" size={13} stroke={2} />
-                    </button>
-                    {isOpen && <div className="sgrp-card my-items">{list.map(row)}</div>}
+            <div className={`my-ctx${faded(ctx.at) ? ' is-stale' : ''}`}>
+              <div className="my-ctx-top">
+                <span>{t(`занято ${ctxPct}%`, `${ctxPct}% used`)}</span>
+                <b>
+                  {kTok(ctx.used)} / {kTok(ctx.window)}
+                </b>
+              </div>
+              <div className="my-ctx-bar" role="img" aria-label={t('Из чего состоит окно разговора', 'What the context window is made of')}>
+                {cats.map((c) => (
+                  <i key={c.name} className={c.other ? 'is-other' : undefined} style={{ width: `${(c.tokens / ctx.window) * 100}%`, background: c.other ? undefined : c.color }} title={`${c.name}: ${kTok(c.tokens)}`} />
+                ))}
+                {ctx.compactAt ? <b className="my-ctx-cut" style={{ left: `${ctx.compactAt}%` }} title={t(`Сжатие на ${ctx.compactAt}%`, `Auto-compacts at ${ctx.compactAt}%`)} /> : null}
+              </div>
+              <div className="my-ctx-list">
+                {cats.map((c) => (
+                  <div key={c.name} className={`my-ctx-row${c.other ? ' is-other' : ''}`} title={c.other ? t('Claude называет только самые большие части; это остаток до «занято»', 'Claude lists only the largest parts; this is the rest of what is used') : undefined}>
+                    <i style={{ background: c.other ? undefined : c.color }} />
+                    <span>{c.name}</span>
+                    <em>{kTok(c.tokens)}</em>
+                    <small>{c.percent}%</small>
                   </div>
-                );
-              })}
+                ))}
+                <div className="my-ctx-row is-free">
+                  <i />
+                  <span>Free space</span>
+                  <em>{kTok(free)}</em>
+                  <small>{Math.round((free / ctx.window) * 100)}%</small>
+                </div>
+              </div>
+              {ctx.compactAt ? (
+                <p className="my-ctx-note">
+                  {toCompact > 0
+                    ? t(`Сжатие начнётся на ${ctx.compactAt}%: осталось ${kTok(toCompact)}`, `Auto-compacts at ${ctx.compactAt}%: ${kTok(toCompact)} left`)
+                    : t(`Сжатие начнётся на ${ctx.compactAt}%: уже вот-вот`, `Auto-compacts at ${ctx.compactAt}%: any moment now`)}
+                </p>
+              ) : null}
             </div>
+            {fresh(ctx.at)}
           </>
+        ) : (
+          <p className="my-note">{t('Окно разговора принесёт Claude со следующим сообщением.', 'Claude will bring the context window with your next message.')}</p>
+        )}
+
+        {/* что из начала разговора — Экран, подключения, навыки (оценка по журналу); свёрнуто */}
+        {err && <p className="my-note">{t('Не получилось прочитать настройки Claude на этом компьютере.', 'Could not read Claude’s settings on this computer.')}</p>}
+        {data && (
+          <div className={`my-layer my-start${moreCtx ? ' is-open' : ''}`}>
+            <button className="my-layer-head" aria-expanded={moreCtx} onClick={() => setMoreCtx(!moreCtx)}>
+              <i style={{ background: '#e0794f' }} />
+              <span>{t('Что из этого — Экран', 'How much of it is Ekran')}</span>
+              <em>{tok(byLayer.get('screen') ?? 0)}</em>
+              <Icon name="down" size={13} stroke={2} />
+            </button>
+            {moreCtx && (
+              <div className="my-start-body">
+                <p className="my-note">
+                  {t(`До твоего первого слова Claude читает ${(data.exact ? '' : '≈') + tok(total)} токенов в каждом разговоре.`, `Before your first word Claude reads ${(data.exact ? '' : '≈') + tok(total)} tokens in every chat.`)}
+                  {perMsg > 0 && t(` И ещё ≈${tok(perMsg)} на каждое сообщение.`, ` Plus ≈${tok(perMsg)} per message.`)}
+                </p>
+                <div className="my-bar" role="img" aria-label={t('Из чего состоит начало разговора', 'What the start of a chat is made of')}>
+                  {LAYERS.map((l) => {
+                    const v = byLayer.get(l.id) ?? 0;
+                    return v > 0 ? <i key={l.id} className={layerOpen && layerOpen !== l.id ? 'is-dim' : undefined} style={{ flexGrow: v, background: l.color }} title={`${ru ? l.ru : l.en}: ${tok(v)}`} /> : null;
+                  })}
+                  {saved > 0 && <i className="my-bar-off" style={{ flexGrow: saved }} title={t(`попросил выключить: ${tok(saved)}`, `asked to turn off: ${tok(saved)}`)} />}
+                </div>
+                <div className="my-layers">
+                  {LAYERS.map((l) => {
+                    const list = parts.filter((p) => p.layer === l.id).sort((a, b) => b.tokens + (b.perMessage ?? 0) - (a.tokens + (a.perMessage ?? 0)));
+                    const v = byLayer.get(l.id) ?? 0;
+                    if (!list.length) return null;
+                    const isOpen = layerOpen === l.id;
+                    return (
+                      <div key={l.id} className={`my-layer${isOpen ? ' is-open' : ''}`}>
+                        <button className="my-layer-head" aria-expanded={isOpen} onClick={() => setLayerOpen(isOpen ? null : l.id)}>
+                          <i style={{ background: l.color }} />
+                          <span>{ru ? l.ru : l.en}</span>
+                          {list.length > 1 && <small>{list.length}</small>}
+                          <em>{tok(v)}</em>
+                          <Icon name="down" size={13} stroke={2} />
+                        </button>
+                        {isOpen && <div className="sgrp-card my-items">{list.map(row)}</div>}
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="my-fresh">
+                  {data.exact
+                    ? t('Итог по слоям — от приложения Claude, внутри слоя — оценка по длине описания.', 'Layer totals come from the Claude app; items inside a layer are estimated from their length.')
+                    : data.measuredAt
+                      ? t(`Итог — по первому ходу разговора от ${new Date(data.measuredAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}, части — оценка по длине описания.`, `Total from the first turn of the chat of ${new Date(data.measuredAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}; parts are estimated from their length.`)
+                      : null}
+                </p>
+              </div>
+            )}
+          </div>
         )}
       </div>
 
@@ -493,13 +623,7 @@ export function MyClaudeSheet() {
       )}
 
       <footer className="set-about">
-        {plan ? <span>{t(`Проценты лимитов — от ${plan.source === 'cli' ? 'Claude Code в терминале' : 'приложения Claude'}, ${agoText(plan.at, true, now)}.`, `Limit percentages from ${plan.source === 'cli' ? 'Claude Code in the terminal' : 'the Claude app'}, ${agoText(plan.at, false, now)}.`)}</span> : null}
-        {data?.exact ? (
-          <span>{t(`Итог по слоям — точный, от приложения Claude, ${agoText(data.exact.at, true, now)}. Внутри слоя — оценка по длине описания.`, `Layer totals are exact, from the Claude app, ${agoText(data.exact.at, false, now)}. Items inside a layer are estimated from their length.`)}</span>
-        ) : data?.measuredAt ? (
-          <span>{t(`Итог — по первому ходу разговора от ${new Date(data.measuredAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}. Части — оценка по длине описания.`, `Total from the first turn of the chat of ${new Date(data.measuredAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}. Parts are estimated from their length.`)}</span>
-        ) : null}
-        <span>{t('Всё читается на этом компьютере, наружу ничего не уходит.', 'Everything is read on this computer; nothing leaves it.')}</span>
+        <span>{t('Цифры лимитов и окна разговора — от самого Claude. Всё читается на этом компьютере, наружу ничего не уходит.', 'Limit and context figures come from Claude itself. Everything is read on this computer; nothing leaves it.')}</span>
       </footer>
     </section>
   );

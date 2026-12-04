@@ -14,7 +14,7 @@ export function QuickMenu() {
   return <AnimatePresence>{menu && (menu.group ? <GroupMenu key={`g:${menu.id}`} {...menu} /> : <Menu key={menu.id} {...menu} />)}</AnimatePresence>;
 }
 
-function Menu({ id, x, y }: { id: string; x: number; y: number }) {
+function Menu({ id, x, y, at }: { id: string; x: number; y: number; at?: boolean }) {
   const t = useT();
   const lang = useStore((s) => s.settings.lang);
   const graph = useStore((s) => s.data.graph)!;
@@ -53,19 +53,20 @@ function Menu({ id, x, y }: { id: string; x: number; y: number }) {
     // в «Списке» и «Канбане» меню встаёт у строки или карточки (data-qa), на графе — у пузыря
     const el = document.querySelector<HTMLElement>(`[data-qa="${CSS.escape(id)}"]`) ?? document.querySelector<HTMLElement>(`.bubble[data-id="${CSS.escape(id)}"]`);
     const br = el?.getBoundingClientRect();
-    let nx = x;
+    let nx = at ? x - r.width : x;
     let ny = y;
+    // открыто кнопкой «⋯» в отчёте (решение 308): меню встаёт под ней, правым краем к ней; иначе — сбоку от пузыря
     // широкая строка списка — меню у курсора, а не сбоку от неё
-    if (br && br.width && br.width < 420) {
+    if (!at && br && br.width && br.width < 420) {
       const gap = 12;
       nx = br.right + gap + r.width <= window.innerWidth - 10 ? br.right + gap : br.left - gap - r.width;
       ny = br.top;
     }
     setPos({ x: Math.max(10, Math.min(nx, window.innerWidth - r.width - 10)), y: Math.max(10, Math.min(ny, window.innerHeight - r.height - 10)) });
-  }, [x, y, id]);
+  }, [x, y, id, at]);
   useEffect(() => {
     const off = (e: PointerEvent) => {
-      if (!(e.target as HTMLElement).closest('.qmenu')) close();
+      if (!(e.target as HTMLElement).closest('.qmenu, [data-menu-anchor]')) close();
     };
     const timer = window.setTimeout(() => window.addEventListener('pointerdown', off), 0);
     return () => {
@@ -157,6 +158,17 @@ function Menu({ id, x, y }: { id: string; x: number; y: number }) {
           )}
         </>
       )}
+      {/* одно меню везде (решение 308): то же, что было в «⋯» отчёта — фокус дня и ссылка */}
+      {!b.archived && (
+        <button role="menuitem" data-hint={t('Задача в фокусе подсвечена кольцом на графе: главное на сегодня.', 'The task in focus is ringed on the graph: the main thing for today.')} onClick={run(() => actions.focus(graph.focus?.id === b.id ? null : b.id))}>
+          <Icon name="target" size={16} />
+          {graph.focus?.id === b.id ? t('Снять фокус дня', 'Clear focus') : t('Сделать фокусом дня', 'Make focus of the day')}
+        </button>
+      )}
+      <button role="menuitem" data-hint={t('Ссылка прямо на этот пузырь: вставь её в чат или заметку.', 'A link straight to this bubble: paste it into the chat or a note.')} onClick={run(() => navigator.clipboard?.writeText(`${location.origin}/#/${b.archived ? 'back/' : ''}b/${b.id}`))}>
+        <Icon name="link" size={16} />
+        {t('Скопировать ссылку', 'Copy link')}
+      </button>
       {b.archived && b.pinned && (
         <button role="menuitem" data-hint={t('Убрать виджет слева: пузырь вернётся на граф.', 'Remove the widget on the left: the bubble goes back to the graph.')} onClick={run(() => actions.pin(b.id, false))}>
           <Icon name="pin" size={16} />

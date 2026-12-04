@@ -591,6 +591,7 @@ function Shelf({ id, title, pics, main, line, status, hue, away, at, onMove, onO
   return (
     <div
       ref={box}
+      data-id={id}
       className={`shelf glass hue${at ? ' is-free' : ''}${drag ? ' is-drag' : ''}${shut ? ' is-shut' : ''}`}
       style={{ ['--h' as string]: hue, ...(drag ? { position: 'fixed', left: drag.left, top: drag.top, width: drag.width } : at ? { ['--fx' as string]: at.x, ['--fy' as string]: at.y } : {}) }}
       // после перетаскивания отпускание мыши не должно «нажать» название или булавку

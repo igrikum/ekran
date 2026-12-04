@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import type { Block, Bubble, Comment, Report, Status } from '../types';
 import { BubbleActions } from '../ui/BubbleActions';
 import { actions, get, reducedMotion, set, useStore, useT } from '../store';
-import { blockersOf, byTopic, commentsOf, chainOf, claudeTurn, fmtTime, fmtWhen, groupOf, isImageName, media, neighborsOf, newSwipe, pinchOnEnd, queueOf, questionsOf, remindWhen, stepsOf, swipeFeed, turnLineOf, upload } from '../lib';
+import { type TurnLine, blockersOf, byTopic, commentsOf, chainOf, claudeTurn, fmtTime, fmtWhen, groupOf, isImageName, media, neighborsOf, newSwipe, pinchOnEnd, queueOf, questionsOf, remindWhen, stepsOf, swipeFeed, turnLineOf, upload } from '../lib';
 
 /** Холст, которым поле ввода меряет ширину текста: один на всю страницу. */
 const measure: { canvas?: HTMLCanvasElement } = {};
@@ -211,19 +211,18 @@ function Sheet({ bubble }: { bubble: Bubble }) {
   const feed = useMemo(() => feedOf(report, rounds, z), [report, rounds, z]);
   const [target, setTarget] = useState<Target>(null);
   const [statusOpen, setStatusOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
+  const menuHere = useStore((st) => !!st.menu && st.menu.id === bubble.id && !!st.menu.at);
   // Esc при открытом меню закрывает меню, а не весь отчёт
   useEffect(() => {
-    if (!statusOpen && !moreOpen) return;
+    if (!statusOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.stopPropagation();
       setStatusOpen(false);
-      setMoreOpen(false);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [statusOpen, moreOpen]);
+  }, [statusOpen]);
   const scroller = useRef<HTMLDivElement>(null);
   // Пузырь помнит, что в нём раскрыто (remember-open): свёрнутые части, карточки заходов, проверки — у каждого пузыря своё,
   // переживает закрытие и перезагрузку. Ключ части — её номер блока или захода и подпись без чисел (числа меняются).
@@ -455,7 +454,7 @@ function Sheet({ bubble }: { bubble: Bubble }) {
     actions.close();
     window.setTimeout(() => void actions.archive(id), 140);
   };
-  const talk = <Talk bubble={bubble} report={report} comments={mine} rounds={rounds} turn={turn} seenBefore={seenBefore} toBlock={toBlock} focus={focus} onFocus={pickRound} inline={!wide} target={target} setTarget={setTarget} accept={accept} caveat={z.unverified[0]} caveats={z.unverified.length} tryIt={z.tryIt} />;
+  const talk = <Talk bubble={bubble} report={report} comments={mine} rounds={rounds} turn={turn} seenBefore={seenBefore} toBlock={toBlock} focus={focus} onFocus={pickRound} inline={!wide} target={target} setTarget={setTarget} accept={accept} caveat={z.unverified[0]} caveats={z.unverified.length} tryIt={z.tryIt} line={turnLine} />;
   const markOf = (bid: string) => (allMarked ? undefined : marks.get(bid));
   const shell = (b: Block, i: number, bare = false) => (
     <BlockShell
@@ -530,44 +529,19 @@ function Sheet({ bubble }: { bubble: Bubble }) {
             </span>
             <span className="sheet-bar-space" />
             <div className="pop-anchor">
-              <button className={`tool${moreOpen ? ' on' : ''}`} onClick={() => setMoreOpen((o) => !o)} title={t('Действия', 'Actions')}>
+              {/* «⋯» открывает то же меню, что правая кнопка по пузырю (решение 308): одно меню везде */}
+              <button
+                className={`tool${menuHere ? ' on' : ''}`}
+                data-menu-anchor
+                onClick={(e) => {
+                  if (menuHere) return set({ menu: null });
+                  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                  set({ menu: { id: bubble.id, x: r.right, y: r.bottom + 6, at: true } });
+                }}
+                title={t('Действия', 'Actions')}
+              >
                 <Icon name="dots" stroke={2.6} />
               </button>
-              <AnimatePresence>
-                {moreOpen && (
-                  <Pop onClose={() => setMoreOpen(false)}>
-                    <button onClick={() => void actions.pin(bubble.id, !bubble.pinned)}>
-                      <Icon name="pin" size={16} />
-                      {bubble.pinned ? (bubble.archived ? t('Открепить', 'Unpin') : t('Открепить: вернуть на граф', 'Unpin: back to the graph')) : t('Закрепить слева', 'Pin to the side')}
-                    </button>
-                    <button onClick={() => void actions.focus(graph.focus?.id === bubble.id ? null : bubble.id)}>
-                      <Icon name="target" size={16} />
-                      {graph.focus?.id === bubble.id ? t('Снять фокус дня', 'Clear focus') : t('Сделать фокусом дня', 'Make focus of the day')}
-                    </button>
-                    <button
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(`${location.origin}/#/${bubble.archived ? 'back/' : ''}b/${bubble.id}`);
-                      }}
-                    >
-                      <Icon name="link" size={16} />
-                      {t('Скопировать ссылку', 'Copy link')}
-                    </button>
-                    {bubble.archived && (
-                      <>
-                        <hr />
-                        <button
-                          onClick={() => {
-                            void actions.restore(bubble.id).then(() => actions.close());
-                          }}
-                        >
-                          <Icon name="restore" size={16} />
-                          {t('Вернуть с Изнанки', 'Bring back from the Underside')}
-                        </button>
-                      </>
-                    )}
-                  </Pop>
-                )}
-              </AnimatePresence>
             </div>
             <button className="tool sheet-close" onClick={() => actions.close()} title={t('Закрыть  Esc', 'Close  Esc')}>
               <Icon name="close" />
@@ -652,7 +626,7 @@ function Sheet({ bubble }: { bubble: Bubble }) {
               <PlanStrip report={report} bubbleId={bubble.id} comments={comments} />
 
               {/* Строка «что от тебя нужно» есть, только когда и правда что-то нужно или задача стоит в очереди. */}
-              {!bubble.archived && (turn || bubble.status === 'waiting' || bubble.status === 'blocked' || bubble.status === 'new') && !(wide && openQs.length > 0) && <TurnStrip bubble={bubble} turn={turn} openQs={openQs} />}
+              {!bubble.archived && (turn || bubble.status === 'waiting' || bubble.status === 'blocked' || bubble.status === 'new') && !(wide && (openQs.length > 0 || (!turn && (bubble.status === 'waiting' || bubble.status === 'blocked') && !!bubble.needs))) && <TurnStrip bubble={bubble} turn={turn} openQs={openQs} />}
               {!wide && talk}
 
               {/* Ответ на вопрос пользователя стоит сразу под главной фразой, вместе с вопросом. Свежий — на виду, прежние — в строке ниже. */}
@@ -1039,6 +1013,7 @@ function Talk({
   caveat,
   caveats,
   tryIt,
+  line,
 }: {
   bubble: Bubble;
   report: Report | undefined;
@@ -1059,6 +1034,8 @@ function Talk({
   caveats: number;
   /** Один шаг «проверь сам за минуту». */
   tryIt?: string;
+  /** Чей ход и что делается сейчас — та же строка, что под пузырём на графе. */
+  line?: TurnLine | null;
 }) {
   const t = useT();
   const graph = useStore((s) => s.data.graph)!;
@@ -1217,6 +1194,41 @@ function Talk({
           ))}
       </div>
 
+      {/* Задача в работе или ход за Claude: над полем чата видно, что делается прямо сейчас, а не пустое место
+          (журнал проекта, 04.12.2026: «когда пузырёк в работе, над чатом ничего нет»). Кнопок нет — отвечать не на что. */}
+      {!open.length && !done && !idea && line && (turn || bubble.status === 'working') && (
+        <div className="move-wrap">
+          <div className={`move-card is-work${line.live ? ' is-live' : ''}`}>
+            <div className="move-q">
+              <b>{turn ? t('Ход за Claude', "Claude's move") : line.live ? t('Claude работает', 'Claude is working') : t('В работе', 'In progress')}</b>
+              <span className="selectable">
+                <Inline text={line.text} />
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Заблокировано (или ждёт тебя без кнопок): что от тебя нужно — тоже над чатом, как вопрос, с кнопкой «Сделал»
+          (журнал проекта, 04.12.2026: «почему здесь предупреждение? Ну над чатом же должно быть»). */}
+      {!open.length && !done && !idea && !turn && (bubble.status === 'blocked' || bubble.status === 'waiting') && bubble.needs && (
+        <div className="move-wrap">
+          <div className="move-card ask">
+            <div className="move-q">
+              <b className="selectable">
+                <Inline text={bubble.needs} />
+              </b>
+              <span>{bubble.status === 'blocked' ? t('Задача стоит, пока это не сделано. Сделал — нажми, Claude продолжит.', 'The task is on hold until this is done. Done it? Press, and Claude carries on.') : t('Ответь здесь, в чате, — Claude продолжит.', 'Answer here in the chat and Claude carries on.')}</span>
+              {bubble.status === 'blocked' && (
+                <div className="move-options">
+                  <button disabled={busy === 'did'} onClick={() => { setBusy('did'); void actions.comment(bubble.id, t('Сделал', 'Done it')).finally(() => setBusy(null)); }}>
+                    {t('Сделал', 'Done it')}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       {(open.length > 0 || done || idea || turn) && tucked && (
         <button className={`move-tucked${open.length ? ' ask' : done ? ' ok' : ''}`} onClick={() => setTucked(false)} title={t('Показать снова', 'Show again')}>
           <span className="move-tucked-dot">{open.length ? '?' : done ? <Icon name="check" size={11} stroke={3} /> : idea ? '•' : '✓'}</span>

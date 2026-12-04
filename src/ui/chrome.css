@@ -235,3 +235,7 @@
 /* окно из строки внизу открыто — виджеты не лежат поверх него: они в слое верхней панели, поэтому на время окна гаснут */
 .app.has-win .dock, .app.has-win .dock-free { opacity: 0; visibility: hidden; transition: opacity 0.18s ease, visibility 0s linear 0.18s; }
 .app:not(.has-win) .dock, .app:not(.has-win) .dock-free { transition: opacity 0.18s ease; }
+
+/* виджет показывает себя: Экран перешёл сюда булавкой из Списка или Канбана */
+.shelf.is-flash { animation: shelf-flash 1.6s var(--ease) both; }
+@keyframes shelf-flash { 0%, 100% { box-shadow: var(--glass-shadow); } 20%, 60% { box-shadow: 0 0 0 3px var(--accent), 0 0 24px 4px color-mix(in oklab, var(--accent) 40%, transparent); } 40% { box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 40%, transparent); } }

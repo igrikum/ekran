@@ -20,9 +20,44 @@
 .my-win-top { display: flex; align-items: baseline; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .my-win-top b { font-size: 17px; font-weight: 740; letter-spacing: -0.02em; color: var(--ink); font-variant-numeric: tabular-nums; }
 .my-win small { font-size: 11px; color: var(--ink-3); min-height: 13px; }
-/* прогноз «при таком темпе хватит до …»: не хватает до сброса — красным, хватает — спокойно серым */
-.my-win small.my-fc { margin-top: -3px; min-height: 0; }
-.my-win small.my-fc.is-short { color: var(--bad); font-weight: 600; }
+/* под полосой: слева «сброс через …», справа, под цифрой, — мелкий прогноз; красным, только если до сброса не хватит */
+.my-win-sub { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.my-win-sub > small:first-child { flex: none; white-space: nowrap; }
+.my-win small.my-fc { min-height: 0; font-size: 10.5px; text-align: right; }
+.my-win small.my-fc.is-short { color: var(--bad); }
+
+/* свежесть цифр от Claude: мелко и серым; старше получаса — цифры и полосы бледнеют */
+.my-fresh { margin: -2px 4px 0; font-size: 10.5px; line-height: 1.35; color: var(--ink-3); }
+.my-fresh.is-stale { color: var(--ink-2); }
+.my-wins.is-stale .my-win-top b, .my-wins.is-stale .my-meter, .my-ctx.is-stale .my-ctx-top b, .my-ctx.is-stale .my-ctx-bar, .my-ctx.is-stale .my-ctx-row em, .my-ctx.is-stale .my-ctx-row small, .my-h em.is-stale { opacity: 0.4; }
+.my-wins.is-stale .my-meter i { filter: saturate(0.3); }
+.my-wins.is-stale .my-fc { opacity: 0.5; }
+
+/* Окно разговора — как в панели Claude: занято из скольких, полоса по частям, список частей и свободное место */
+.my-ctx { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 9px; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 0.5px var(--hairline); }
+.my-ctx-top { display: flex; align-items: baseline; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.my-ctx-top b { font-size: 17px; font-weight: 740; letter-spacing: -0.02em; color: var(--ink); font-variant-numeric: tabular-nums; }
+.my-ctx-bar { position: relative; display: flex; gap: 1.5px; height: 10px; border-radius: 5px; background: color-mix(in oklab, var(--ink) 8%, transparent); }
+.my-ctx-bar i { flex: none; min-width: 2px; height: 100%; transition: width 0.5s var(--ease); }
+.my-ctx-bar i:first-child { border-radius: 5px 0 0 5px; }
+.my-ctx-bar i.is-other, .my-ctx-row.is-other i { background: color-mix(in oklab, var(--ink) 22%, transparent); }
+/* где начнётся сжатие: тонкая черта поперёк полосы */
+.my-ctx-cut { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--ink-2); }
+.my-ctx-list { display: flex; flex-direction: column; gap: 1px; }
+.my-ctx-row { display: grid; grid-template-columns: 9px 1fr auto 34px; align-items: center; gap: 8px; min-height: 22px; font-size: 12.5px; color: var(--ink); }
+.my-ctx-row i { width: 9px; height: 9px; border-radius: 3px; }
+.my-ctx-row em { font-style: normal; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.my-ctx-row small { font-size: 11.5px; text-align: right; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.my-ctx-row.is-other span { color: var(--ink-3); }
+.my-ctx-row.is-free { margin-top: 3px; padding-top: 4px; border-top: 0.5px solid var(--hairline); }
+.my-ctx-row.is-free i { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 30%, transparent); }
+.my-ctx-note { margin: 0; font-size: 11px; color: var(--ink-3); }
+:root[data-motion='reduced'] .my-ctx-bar i { transition: none; }
+
+/* свёрнутое ниже: что из начала разговора — Экран, подключения, навыки (оценка по журналу) */
+.my-start { margin-top: 2px; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 0.5px var(--hairline); overflow: hidden; }
+.my-start-body { display: flex; flex-direction: column; gap: 8px; padding: 2px 10px 10px; }
+.my-start .my-layers { background: transparent; box-shadow: inset 0 0 0 0.5px var(--hairline); }
 .my-meter { height: 8px; border-radius: 4px; background: color-mix(in oklab, var(--ink) 8%, transparent); overflow: hidden; }
 .my-meter i { display: block; height: 100%; border-radius: 4px; transition: width 0.5s var(--ease); }
 .is-low .my-meter i, .is-low.my-meter i { background: var(--ok); }

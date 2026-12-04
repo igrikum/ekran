@@ -27,6 +27,10 @@ export function readUsage(home) {
   }
 }
 
+/** Цифры старше этого — просим Claude принести свежие (на каждом сообщении); старше FADE_MIN — окно показывает их бледными. */
+export const ASK_MIN = 15;
+export const FADE_MIN = 30;
+
 /** Сколько часов назад цифры лимитов обновлялись (нет цифр — бесконечность). */
 export function usageAge(home) {
   const u = readUsage(home);
@@ -75,12 +79,17 @@ export function parseUsage(input) {
       };
       if (j.plan.extraUsage?.enabled && num(j.plan.extraUsage.percentUsed) != null) out.plan.windows.push({ id: 'spend', label: 'extra', pct: num(j.plan.extraUsage.percentUsed), resetsAt: null });
     } else if (j.plan.status) out.planStatus = String(j.plan.status);
+    // окно разговора — целиком, как его показывает приложение: занято, размер, процент, где начнётся сжатие, части с процентами
     const c = j.context;
     if (c && c.status === 'ok' && Array.isArray(c.categories))
       out.context = {
         used: num(c.tokensUsed),
         window: num(c.contextWindow),
-        categories: c.categories.map((x) => ({ name: String(x?.name ?? ''), tokens: num(x?.tokens) ?? 0 })).filter((x) => x.name),
+        pct: num(c.percentUsed),
+        compactAt: num(c.autoCompactsAtPercent),
+        categories: c.categories
+          .map((x) => ({ name: String(x?.name ?? ''), tokens: num(x?.tokens) ?? 0, ...(num(x?.percent) != null ? { percent: num(x.percent) } : {}) }))
+          .filter((x) => x.name),
       };
     return out;
   }

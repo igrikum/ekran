@@ -166,16 +166,22 @@ export function liveNote(b: Bubble, lang: 'ru' | 'en') {
 }
 
 /** Абзац делится на куски: подряд идущие пункты «- …» — список, «1. …» (от двух подряд) — нумерованный, остальное — текст. Заголовок над списком без пустой строки больше не склеивает список в одну строку. */
-function textRuns(p: string): { kind: 'p' | 'ul' | 'ol'; lines: string[] }[] {
-  const kindOf = (l: string) => (/^[-•]\s/.test(l) ? 'ul' : /^\d+[.)]\s/.test(l) ? 'ol' : 'p');
-  const runs: { kind: 'p' | 'ul' | 'ol'; lines: string[] }[] = [];
+// Таблица «| … |» и заголовок «# …» в тексте рисуются как таблица и заголовок, а не сырыми значками
+// (журнал проекта, 04.12.2026: человек видел разметку вместо таблицы).
+type RunKind = 'p' | 'ul' | 'ol' | 'h' | 'table';
+function textRuns(p: string): { kind: RunKind; lines: string[] }[] {
+  const kindOf = (l: string): RunKind => (/^\s*\|.*\|\s*$/.test(l) ? 'table' : /^#{1,6}\s/.test(l) ? 'h' : /^[-•*]\s/.test(l) ? 'ul' : /^\d+[.)]\s/.test(l) ? 'ol' : 'p');
+  const runs: { kind: RunKind; lines: string[] }[] = [];
   for (const l of p.split('\n')) {
     if (!l.trim()) continue;
     const k = kindOf(l);
     const last = runs[runs.length - 1];
-    if (last && last.kind === k) last.lines.push(l);
+    // каждый заголовок — отдельной строкой
+    if (last && last.kind === k && k !== 'h') last.lines.push(l);
     else runs.push({ kind: k, lines: [l] });
   }
+  // одна строка в палочках — ещё не таблица
+  for (const r of runs) if (r.kind === 'table' && r.lines.length < 2) r.kind = 'p';
   // одна строка «2026. …» — ещё не список
   for (const r of runs) if (r.kind === 'ol' && r.lines.length < 2) r.kind = 'p';
   return runs.reduce<typeof runs>((acc, r) => {
@@ -192,12 +198,26 @@ function Text({ md }: { md: string }) {
     <div className="b-text selectable">
       {paras.flatMap((p, i) => textRuns(p).map((r, k) => {
         const key = `${i}-${k}`;
+        if (r.kind === 'h') return <h4 key={key} className="b-text-h"><Inline text={r.lines[0].replace(/^#{1,6}\s+/, '')} /></h4>;
+        if (r.kind === 'table') {
+          const cells = (l: string) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+          const rows = r.lines.filter((l) => !/^\s*\|?[\s:|-]+\|?\s*$/.test(l)).map(cells);
+          const head = /^\s*\|?[\s:|-]+\|?\s*$/.test(r.lines[1] ?? '') ? rows.shift() : undefined;
+          return (
+            <div key={key} className="b-table b-text-table scroll-x">
+              <table>
+                {head && <thead><tr>{head.map((c, j) => <th key={j}><Inline text={c} /></th>)}</tr></thead>}
+                <tbody>{rows.map((row, j) => <tr key={j}>{row.map((c, n) => <td key={n}><Inline text={c} /></td>)}</tr>)}</tbody>
+              </table>
+            </div>
+          );
+        }
         if (r.kind === 'ul')
           return (
             <ul key={key}>
               {r.lines.map((l, j) => (
                 <li key={j}>
-                  <Inline text={l.replace(/^[-•]\s/, '')} />
+                  <Inline text={l.replace(/^[-•*]\s/, '')} />
                 </li>
               ))}
             </ul>

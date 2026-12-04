@@ -58,7 +58,7 @@ export interface UIState {
   toast: { text: string; undo: boolean; n: number; action?: { label: string; run: () => void } } | null;
   filtersOpen: boolean;
   /** group — меню группы (решение 306): id — ключ группы, а не пузыря */
-  menu: { id: string; x: number; y: number; group?: boolean } | null;
+  menu: { id: string; x: number; y: number; group?: boolean; at?: boolean } | null;
   /** Окно напоминания у пузыря (решение 230). */
   /** group — «Спрятать до…» на всю группу (решение 306): id — ключ группы */
   remindAt: { id: string; x: number; y: number; note?: string; said?: string; group?: boolean } | null;
@@ -671,6 +671,18 @@ export const actions = {
     const opening = state.view !== 'ideas';
     set({ view: opening ? 'ideas' : state.inboxFrom, open: null, spotlight: false, pics: false });
     if (opening) actions.seeIdeas();
+  },
+  /** Где закреплённая задача (пузырь pinned-where): на граф, к виджету слева — он мигает. */
+  showWidget(id: string) {
+    set({ view: 'graph', open: null, pics: false, spotlight: false });
+    window.setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(`.shelf[data-id="${CSS.escape(id)}"]`);
+      if (!el) return;
+      el.classList.remove('is-flash');
+      void el.offsetWidth;
+      el.classList.add('is-flash');
+      window.setTimeout(() => el.classList.remove('is-flash'), 1700);
+    }, 380);
   },
   /** Окно Идей открыто — новые идеи увидены, «+N» у лампочки гаснет. */
   seeIdeas() {

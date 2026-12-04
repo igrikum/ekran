@@ -4,7 +4,7 @@ import { motion } from 'motion/react';
 import { actions, useStore, useT } from '../store';
 import { asleep, changesSince, claudeTurn, dueInfo, fmtWhen, groupOf, queueOf } from '../lib';
 import type { Bubble } from '../types';
-import { AskInline, DoneButtons, FiredInline, dry, menuAt, openQsOf, say, useWorkLine, type OpenQ } from './taskBits';
+import { AskInline, DoneButtons, FiredInline, PinMark, dry, menuAt, openQsOf, say, useWorkLine, type OpenQ } from './taskBits';
 import './inbox.css';
 import './list.css';
 import './board.css';
@@ -410,6 +410,7 @@ function Card(p: {
         {p.n != null && <i className="kb-n">{p.n}</i>}
         <b>
           {b.title}
+          {b.pinned && <PinMark id={b.id} />}
           {p.fresh && <i className="lrow-fresh" title={t('Изменилось с тех пор, как ты открывал этот пузырь', 'Changed since you last opened it')} />}
         </b>
       </header>

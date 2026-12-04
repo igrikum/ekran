@@ -131,3 +131,33 @@ export function DoneButtons({ b, small }: { b: Bubble; small?: boolean }) {
     </span>
   );
 }
+
+/**
+ * Булавка у закреплённой задачи в Списке и Канбане (пузырь pinned-where): на графе такой задачи нет — она виджетом слева.
+ * Нажал — Экран переходит на граф, и её виджет мигает.
+ */
+export function PinMark({ id }: { id: string }) {
+  const t = useT();
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      className="pin-mark"
+      title={t('Закреплена виджетом слева на графе — показать', 'Pinned as a widget on the left of the graph — show it')}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        actions.showWidget(id);
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        e.stopPropagation();
+        actions.showWidget(id);
+      }}
+    >
+      <Icon name="pin" size={12} stroke={2} />
+    </span>
+  );
+}

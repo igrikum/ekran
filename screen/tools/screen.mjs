@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import { buildPage } from './build.mjs';
 import { packZip, unpackZip } from './zip.mjs';
 import { computeLimits, human as humanTokens, PARTS as LIMIT_PARTS } from './limits.mjs';
-import { readUsage, saveUsage, usageAge } from './claude-usage.mjs';
+import { ASK_MIN, readUsage, saveUsage, usageAge } from './claude-usage.mjs';
 import { SCHEMA, stampSchema, acquire, nextMessageNumber, backupRoot, backupsSize, dataVersion, guardVersion, listBackups, lockInfo, restoreBackup, snapshot } from './safety.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -335,6 +335,8 @@ function blockers(g, b, every) {
     .filter((t) => t && t.status !== 'done' && !t.archived);
 }
 /** Вопросы к пользователю из отчёта пузыря и те из них, на которые он уже ответил. */
+/** Похоже на трату денег: цена, валюта, кредиты, оплата. Такой вопрос подтверждают словом в чате (см. report). */
+const MONEY = /[$€₽£]|\d\s*(usd|eur|руб|р\.|кредит|credit)|\b(usd|eur)\b|кредит|credits?\b|оплат|заплат|платн|бесплатн|за\s*\d+[.,]\d+|за деньги|стоимост|потратить|списать|\bpaid\b|\bpay\b|\bcost\b|\bprice\b/i;
 function questions(id, comments) {
   const r = read(path.join(F.reports, `${id}.json`), null);
   const qs = (r?.blocks ?? []).filter((b) => b.type === 'needs').flatMap((b) => b.items ?? []);
@@ -551,7 +553,7 @@ function primeText() {
   if (wakeOn() && !watchOk()) out.push('', Ts(`СТОРОЖ НЕ ЗАПУЩЕН. ${watchHow()}. Он ждёт, пока пользователь что-то сделает на экране, и будит тебя.`, `THE WATCHER IS NOT RUNNING. ${watchHow()}. It waits until the user does something on the screen, and wakes you.`));
   // «Мой Claude» (my-claude-one): точные проценты лимитов знает только приложение Claude — их приносит Claude, когда они устарели
   const ageH = usageAge();
-  if (ageH > 1) out.push('', usageAsk(ageH));
+  if (ageH * 60 > ASK_MIN) out.push('', usageAsk(ageH));
   // Порядок работы целиком — в CLAUDE.md, он и так в памяти разговора; здесь только самое дорогое (ревизия 02.12.2026:
   // дословный повтор порядка стоил ~1 500 знаков на каждый разговор). Картинки и видео — тоже: их чаще всего бросают в чат.
   out.push(
@@ -562,18 +564,26 @@ function primeText() {
 }
 
 /** Просьба принести точные цифры для «Мой Claude»: инструмент get_usage есть только в приложении Claude. */
+const ageWords = (ageH, ru) => {
+  if (!Number.isFinite(ageH)) return ru ? 'ещё не приносили' : 'were never brought in';
+  const min = Math.round(ageH * 60);
+  return min < 120 ? (ru ? `обновлялись ${min} мин назад` : `were updated ${min} min ago`) : ru ? `обновлялись ${Math.round(ageH)} ч назад` : `were updated ${Math.round(ageH)} h ago`;
+};
 const usageAsk = (ageH) =>
   Ts(
-    `МОЙ CLAUDE: проценты лимитов ${Number.isFinite(ageH) ? `обновлялись ${Math.round(ageH)} ч назад` : 'ещё не приносили'}. Есть инструмент get_usage — вызови без параметров и передай ответ целиком в ближайшей команде Экрана: && screen claude-usage - <<'EOF' … EOF. Нет — пропусти.`,
-    `MY CLAUDE: the limit percentages ${Number.isFinite(ageH) ? `were updated ${Math.round(ageH)} h ago` : 'were never brought in'}. If you have the get_usage tool, call it with no parameters and pass the whole answer in your next Ekran command: && screen claude-usage - <<'EOF' … EOF. No such tool — skip it.`,
+    `МОЙ CLAUDE: проценты лимитов и окно разговора ${ageWords(ageH, true)}. Есть инструмент get_usage — вызови без параметров и передай ответ целиком в ближайшей команде Экрана: && screen claude-usage - <<'EOF' … EOF. Нет — пропусти.`,
+    `MY CLAUDE: the limit percentages and the chat window ${ageWords(ageH, false)}. If you have the get_usage tool, call it with no parameters and pass the whole answer in your next Ekran command: && screen claude-usage - <<'EOF' … EOF. No such tool — skip it.`,
   );
-/** На каждое сообщение — не чаще раза в 4 часа и только если цифры старше 4 часов (подсказка остаётся в памяти чата). */
+/**
+ * На каждое сообщение: цифры старше 15 минут — просим свежие (окно «Мой Claude» должно совпадать с панелью Claude).
+ * Не чаще раза в 15 минут: где инструмента get_usage нет (Claude Code в терминале), подсказка не повторяется на каждом слове.
+ */
 function usageNudge() {
   const ageH = usageAge();
-  if (!(ageH > 4)) return null;
+  if (!(ageH * 60 > ASK_MIN)) return null;
   const mark = path.join(process.env.HOME || os.homedir(), '.ekran', 'claude-usage.asked');
   try {
-    if (Date.now() - fs.statSync(mark).mtimeMs < 4 * 3_600_000) return null;
+    if (Date.now() - fs.statSync(mark).mtimeMs < ASK_MIN * 60_000) return null;
   } catch {
     /* ещё не просили */
   }
@@ -816,6 +826,7 @@ function validate() {
     const both = arch.bubbles.filter((b) => inGraph.has(b.id));
     // оборванное сжатие оставляет пузырь и в графе, и в архиве: данные целы, следующий screen compact это уберёт
     if (both.length) warn.push(Ts(`пузыри есть и в графе, и в архиве (${both.length}) — след оборванного сжатия; запусти ${asCmd('screen compact')}`, `bubbles are both in the graph and in the archive (${both.length}) — a trace of an interrupted compaction; run ${asCmd('screen compact')}`));
+    let checkComments;
     for (const b of [...g.bubbles, ...arch.bubbles.filter((x) => !inGraph.has(x.id))]) {
       if (ids.has(b.id)) problems.push(Ts(`пузырь ${b.id}: id повторяется`, `bubble ${b.id}: the id is repeated`));
       ids.add(b.id);
@@ -829,6 +840,8 @@ function validate() {
       if ((b.title ?? '').split(/\s+/).length > 7) warn.push(Ts(`пузырь ${b.id}: заголовок длиннее ~6 слов`, `bubble ${b.id}: the title is longer than ~6 words`));
       if (!b.history?.length) warn.push(Ts(`пузырь ${b.id}: пустая история`, `bubble ${b.id}: empty history`));
       if ((b.status === 'waiting' || b.status === 'blocked') && !b.needs && !b.archived) warn.push(Ts(`пузырь ${b.id}: ждёт пользователя, но не сказано чего (--needs)`, `bubble ${b.id}: waiting for the user, but it is not said for what (--needs)`));
+      // «ждёт тебя» без единого вопроса с кнопками в отчёте: на экране голая строка вместо карточки (04.12.2026)
+      if (b.status === 'waiting' && !b.archived && !questions(b.id, checkComments ??= loadComments()).qs.length && !b.noButtons) warn.push(Ts(`пузырь ${b.id}: ждёт пользователя, а вопроса с кнопками в отчёте нет — допиши блок needs или поставь blocked --needs "что мешает"`, `bubble ${b.id}: waiting for the user, but the report has no question with buttons — add a needs block or set blocked --needs "what blocks it"`));
     }
     for (const b of arch.bubbles) if (!b.archived) problems.push(Ts(`archive.json: пузырь ${b.id} без отметки archived`, `archive.json: bubble ${b.id} has no archived mark`));
     const seenLinks = new Set();
@@ -978,14 +991,22 @@ function applyReportPatch(prev, p, problems) {
     for (const k of Object.keys(next)) if (next[k] === null) delete next[k];
     blocks[i] = next;
   }
+  // Несколько частей с одним и тем же after (или first) встают в том порядке, в каком написаны:
+  // следующая — после предыдущей новой, а не сразу за опорной (журнал проекта, 02.12.2026)
+  const lastAfter = new Map();
+  let firsts = 0;
   for (const a of p.add ?? []) {
     const { after, first, ...b } = a ?? {};
     const anchor = b.under ?? after;
     if (anchor != null) {
-      const i = at(anchor);
+      const prevNew = b.under == null ? lastAfter.get(anchor) : undefined;
+      const i = prevNew ? blocks.indexOf(prevNew) : at(anchor);
       if (i < 0) problems.push(Ts(`add: части «${anchor}» нет (части: ${names()})`, `add: there is no part "${anchor}" (parts: ${names()})`));
-      else blocks.splice(afterOf(i), 0, b);
-    } else if (first) blocks.unshift(b);
+      else {
+        blocks.splice(afterOf(i), 0, b);
+        if (b.under == null) lastAfter.set(anchor, b);
+      }
+    } else if (first) blocks.splice(firsts++, 0, b);
     else blocks.push(b);
   }
   if (!p.add?.length && !p.edit?.length && !p.drop?.length && p.tldr == null) problems.push(Ts('дополнение пустое: нужен хотя бы tldr, add, edit или drop', 'the addition is empty: at least tldr, add, edit or drop is needed'));
@@ -1165,6 +1186,10 @@ function ironGate(ev) {
     const c = String(inp.command ?? '');
     const w = c.replace(/\d*>&\d|&>\s*\/dev\/null|\d*>\s*\/dev\/null/g, ' ');
     if (/\bgit\s+commit\b/.test(c) || !/(>|\btee\b|\bsed\s+-i|\bperl\s+-[a-z]*i|<<|writeFile)/.test(w)) return '';
+    // данные, а не текст: ответ приложения Claude для «Мой Claude» (названия окон лимитов с точкой-разделителем) правило
+    // не касается; и команда, которая не пишет в файл интерфейса (вызов самой программы Экрана не в счёт), тоже (02.12.2026)
+    if (/\bclaude-usage\b/.test(c)) return '';
+    if (!/\.(tsx|jsx|ts|js|cjs|html|css|vue|svelte|astro)\b/i.test(c.replace(/[\w./-]*screen(?:\.mjs|\/tools\/[\w.-]+\.mjs)/g, ' '))) return '';
     pairs.push(['', c]);
   }
   if (!pairs.length) return '';
@@ -3027,7 +3052,7 @@ const commands = {
            [--status new] [--needs "…"] [--demo]
            --status idea — идея (страница «Идеи»): только когда пользователь сам сказал «запиши как идею» или нажал «В идеи». Своё предложение — пузырём на граф
   begin <id> [те же поля, что у add, для нового] [--msg m-xxx [--frag "…"]] [--idle]   начать задачу одной командой: пузырь, слова пользователя, «в работе», фокус
-  finish <id> [<файл отчёта>|-] [--what "…"] [--note "…"] [--needs "…" | --blocked] [--unverified "…"]   закончить одной командой: отчёт, статус (done, с --needs — waiting), проверка
+  finish <id> [<файл отчёта>|-] [--what "…"] [--note "…"] [--needs "…" | --blocked "что мешает"] [--unverified "…"]   закончить одной командой: отчёт, статус (done, с --needs — waiting), проверка
   set <id> [--title …] [--summary …] [--category …] [--sub …] [--weight …] [--quote …] [--needs …] [--pin] [--unpin]
   status <id> <${STATUS.join('|')}> [--note "…"] [--needs "…"] [--unverified "почему"] [--no-buttons "почему"]   (waiting — только когда в отчёте есть вопрос с кнопками)
            done требует отчёта с блоком «Что проверено и как» (checklist, хотя бы один сделанный пункт); форма answer — без него
@@ -3428,6 +3453,8 @@ const commands = {
     if (opt.needs) b.needs = opt.needs;
     if (opt.demo) b.demo = true;
     if (opt.parallel) b.parallel = true;
+    // «Ждёт тебя» сразу при создании — вопроса с кнопками ещё нет (отчёта нет), на экране была бы голая строка (04.12.2026, журнал проекта)
+    if (status === 'waiting' && typeof opt['no-buttons'] !== 'string') fail(Ts(`новый пузырь не может сразу ждать пользователя: вопроса с кнопками ещё нет.\n  Заведи пузырь, допиши в отчёт блок needs и поставь: screen finish ${id} <отчёт> --needs "…"`, `a new bubble cannot wait for the user right away: there is no question with buttons yet.\n  Create the bubble, add a needs block to the report and run: screen finish ${id} <report> --needs "…"`));
     if ((status === 'waiting' || status === 'blocked') && !b.needs) fail(Ts('для статуса waiting / blocked нужен --needs: что именно требуется от пользователя. Ждёт не пользователя, а другую задачу — это не waiting и не blocked: screen link <она> <кого ждёт> depends и статус new', 'status waiting / blocked needs --needs: what exactly is required from the user. If the task waits for another task and not for the user, this is neither waiting nor blocked: screen link <it> <the one it waits for> depends and status new'));
     b.history = [{ at, type: 'created', by: opt.user ? 'user' : 'claude' }];
     if (status !== 'new') b.history.push({ at, type: 'status', from: 'new', to: status, by: 'claude' });
@@ -3442,6 +3469,10 @@ const commands = {
     const g = loadGraph();
     const b = find(g, need(pos[0], 'id пузыря'));
     { const iron = ironProblems(['title', 'summary', 'sub', 'needs'].map((k) => opt[k]).filter((x) => typeof x === 'string')); if (iron.length) fail(iron.join('\n')); }
+    // Новый текст «что нужно» у пузыря, который ждёт ответа, — только при открытом вопросе с кнопками:
+    // иначе статус не меняется, а на экране вместо карточки остаётся голая строка (04.12.2026, журнал проекта)
+    if (typeof opt.needs === 'string' && b.status === 'waiting' && typeof opt['no-buttons'] !== 'string' && !questions(b.id, loadComments()).open.length)
+      fail(Ts(`у ${b.id} нет открытого вопроса с кнопками — одним текстом «ждёт тебя» не бывает.\n  Допиши в отчёт блок needs с вариантами и поставь статус заново: screen finish ${b.id} <отчёт> --needs "…"\n  Ждёшь не ответа, а дела — screen status ${b.id} blocked --needs "что мешает".`, `${b.id} has no open question with buttons — "waiting for you" is never just text.\n  Add a needs block with options to the report and set the status again: screen finish ${b.id} <report> --needs "…"\n  If you wait for an action, not an answer — screen status ${b.id} blocked --needs "what blocks it".`));
     const changed = [];
     for (const k of ['title', 'summary', 'sub', 'quote', 'needs']) {
       if (typeof opt[k] === 'string') {
@@ -3492,6 +3523,9 @@ const commands = {
     const to = need(pos[1], Ts(`статус: ${STATUS.join(', ')}`, `status: ${STATUS.join(', ')}`));
     if (!STATUS.includes(to)) fail(Ts(`статус: ${STATUS.join(', ')}`, `status: ${STATUS.join(', ')}`));
     if (b.archived) fail(Ts(`${b.id} на Изнанке; сначала screen restore ${b.id}`, `${b.id} is on the Underside; first run screen restore ${b.id}`));
+    // Перешёл из «ждёт» в «заблокировано» (или обратно) — прежний вопрос уже не про то: нужен свежий текст.
+    // Иначе карточка показывает старый вопрос, и человек не понимает, чего ждём (04.12.2026, журнал проекта).
+    if ((to === 'waiting' || to === 'blocked') && to !== b.status && typeof opt.needs !== 'string') delete b.needs;
     if (typeof opt.needs === 'string') b.needs = opt.needs;
     if ((to === 'waiting' || to === 'blocked') && !b.needs) fail(Ts('для waiting / blocked нужен --needs: что именно требуется от пользователя. Ждёт не пользователя, а другую задачу — это не waiting и не blocked: screen link <она> <кого ждёт> depends и статус new', 'waiting / blocked needs --needs: what exactly is required from the user. If the task waits for another task and not for the user, this is neither waiting nor blocked: screen link <it> <the one it waits for> depends and status new'));
     // «Жду тебя» — только с вопросом, на который можно ответить кнопкой (30.11.2026, журнал проекта: вопрос был задан
@@ -3500,6 +3534,9 @@ const commands = {
     if (to === 'waiting' && typeof opt['no-buttons'] !== 'string' && !questions(b.id, loadComments()).open.length)
       fail(Ts(`у ${b.id} нет открытого вопроса с кнопками, а статус «ждёт пользователя» без него показывает на экране «Ход за Claude».\n  Сначала допиши в отчёт вопрос: {"type": "needs", "items": [{"id": "q-…", "question": "…", "options": ["…", "…"]}]} — и повтори команду.\n  Ждёшь не ответа, а действия (файл, доступ, оплата) — статус blocked. Кнопки точно не нужны — --no-buttons "почему".`, `${b.id} has no open question with buttons, and the status "waiting for the user" without one shows "Claude's move" on the screen.\n  First add a question to the report: {"type": "needs", "items": [{"id": "q-…", "question": "…", "options": ["…", "…"]}]} — and repeat the command.\n  If you wait for an action and not an answer (a file, access, a payment) — use status blocked. If buttons are really not needed — --no-buttons "why".`));
     if (to !== 'waiting' && to !== 'blocked') delete b.needs;
+    // «без кнопок» — осознанно и с причиной: проверка данных не будет на это ругаться
+    if (to === 'waiting' && typeof opt['no-buttons'] === 'string') b.noButtons = opt['no-buttons'];
+    else if (to !== 'waiting') delete b.noButtons;
     // цель с шагами готова, только когда готовы все шаги (решение 255)
     if (to === 'done' && b.status !== 'done') {
       const open = goalSteps(g, b.id).filter((x) => x.status !== 'done');
@@ -3548,6 +3585,22 @@ const commands = {
     if (to !== 'waiting' && to !== 'blocked') {
       const hang = questions(b.id, loadComments()).open;
       if (hang.length) console.log(Ts(`⚠ в пузыре остался открытый вопрос: ${hang.map((q) => `${q.id} «${q.question}»`).join('; ')}. Пользователь ответил в чате — запиши его слова: ${answerHow(b.id, hang[0].id)}. Иначе окошко с вопросом останется на экране.`, `⚠ the bubble still has an open question: ${hang.map((q) => `${q.id} "${q.question}"`).join('; ')}. The user answered in the chat — record the user's words: ${answerHow(b.id, hang[0].id)}. Otherwise the question box will stay on the screen.`));
+    }
+    // Крупная задача — свой отдельный чат: главный чат раздаёт и проверяет (04.12.2026, журнал проекта: один чат
+    // вёл пять крупных пузырей сам, правило не сработало). Говорим это в ту же секунду, когда главный чат берёт крупную.
+    if (to === 'working' && b.weight >= 3 && !b.goal) {
+      let side = [];
+      try {
+        side = JSON.parse(fs.readFileSync(F.chats, 'utf8'));
+      } catch {
+        side = [];
+      }
+      const sid = process.env.CLAUDE_CODE_SESSION_ID ?? '';
+      const inSide = Array.isArray(side) && side.some((c) => (sid && c.session === sid) || c.bubble === b.id);
+      if (!inSide) {
+        const big = g.bubbles.filter((x) => x.id !== b.id && !x.archived && x.status === 'working' && x.weight >= 3 && !side.some?.((c) => c.bubble === x.id));
+        console.log(Ts(`⚠ ${b.id} — крупная задача (вес ${b.weight}). Её ведёт отдельный чат, а этот только раздаёт и проверяет${big.length ? `; здесь уже идёт крупная: ${big.map((x) => x.id).join(', ')}` : ''}.\n  Предложи отдельный чат карточкой (start_session, «offer»): пользователь нажмёт одну кнопку. Бриф начни строкой «screen chat ${b.id}», потом здесь — screen chat link ${b.id} <номер чата>.\n  Задача на минуты или правит те же файлы, что эта, — делай здесь и снизь вес: screen set ${b.id} --weight 2.`, `⚠ ${b.id} is a big task (weight ${b.weight}). A separate chat runs it; this one only hands out and checks${big.length ? `; a big one already runs here: ${big.map((x) => x.id).join(', ')}` : ''}.\n  Offer a separate chat with a card (start_session, "offer"): the user presses one button. Start the brief with "screen chat ${b.id}", then here — screen chat link ${b.id} <chat id>.\n  If it takes minutes or edits the same files as this chat — do it here and lower the weight: screen set ${b.id} --weight 2.`));
+      }
     }
     if (stepDone) autopilotAfterStep(stepDone);
   },
@@ -5697,7 +5750,8 @@ const commands = {
     const id = need(pos[0], Ts('id пузыря', 'bubble id'));
     if (pos[1]) commands.report({ pos: [id, pos[1]], opt });
     const to = typeof opt.needs === 'string' ? 'waiting' : opt.blocked ? 'blocked' : 'done';
-    commands.status({ pos: [id, to], opt: { ...(opt.note ? { note: opt.note } : {}), ...(opt.needs ? { needs: opt.needs } : {}), ...(opt.unverified ? { unverified: opt.unverified } : {}) } });
+    const needs = typeof opt.needs === 'string' ? opt.needs : typeof opt.blocked === 'string' ? opt.blocked : undefined;
+    commands.status({ pos: [id, to], opt: { ...(opt.note ? { note: opt.note } : {}), ...(needs ? { needs } : {}), ...(opt.unverified ? { unverified: opt.unverified } : {}) } });
     commands.check({ opt: { brief: true } });
   },
 
@@ -5994,6 +6048,16 @@ const commands = {
       if (rewrite || same?.rewrite) entry.rewrite = rewrite || same.rewrite;
       if (same) log[log.length - 1] = entry;
       else log.push(entry);
+    }
+    // Вопрос про деньги: кнопка Экрана не годится как согласие на трату — охрана Claude Code (авто-режим) видит только слова
+    // в чате и откажет платному вызову. Говорим это прямо под вопросом, чтобы человек ответил словом (04.12.2026, журнал проекта).
+    for (const b of r.blocks ?? []) if (b.type === 'needs') for (const q of b.items ?? []) {
+      if (!q || q.payNote) continue;
+      const said = [q.question, ...(q.options ?? [])].filter((v) => typeof v === 'string').join(' ');
+      if (!MONEY.test(said)) continue;
+      const note = Ts('Это про деньги: ответь словом в чате. Кнопку охрана Claude не засчитает как согласие.', 'This is about money: answer in words in the chat. Claude\'s guard does not count a button as consent.');
+      q.hint = q.hint ? `${q.hint} ${note}` : note;
+      q.payNote = true;
     }
     // убранное не пропадает: экран покажет, что было и когда убрано
     const dropped = [...(prev?.dropped ?? []), ...goneSeen.map((p) => ({ at: r.updatedAt, block: (({ prev: _p, ...b }) => b)(p) }))].slice(-12);

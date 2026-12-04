@@ -62,6 +62,8 @@ export interface Bubble {
   quote?: string;
   /** Что нужно от пользователя (если статус waiting / blocked). */
   needs?: string;
+  /** «Ждёт тебя» без кнопок — осознанно: почему (screen status … waiting --no-buttons "почему"). */
+  noButtons?: string;
   pinned?: boolean;
   /** Куда человек перетащил виджет: левый верхний угол в долях экрана. Нет — виджет стоит в колонке слева. */
   pinAt?: { x: number; y: number };

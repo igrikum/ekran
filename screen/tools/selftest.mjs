@@ -127,12 +127,28 @@ try {
     run(['comment', 'ask', 'Первое', '--user', '--via-chat', '--answer', 'q-ask']);
     t('на вопрос уже ответили — «жду тебя» снова отклонено', !run(['status', 'ask', 'waiting', '--needs', 'Что выбрать?']).ok);
     t('ждёшь не ответа, а дела: blocked и --no-buttons проходят', run(['status', 'ask', 'blocked', '--needs', 'Нужен доступ']).ok && run(['status', 'ask', 'waiting', '--needs', 'Пришли файл', '--no-buttons', 'нужен файл, а не ответ']).ok);
+    // 04.12.2026, журнал проекта: «ждёт тебя» без кнопок проходило через add и set, а blocked тащил старый вопрос
+    t('новый пузырь сразу «жду тебя» не заводится', !run(['add', 'ask-new', '--title', 'Проба', '--summary', 'проба', '--category', 'work', '--status', 'waiting', '--needs', 'Что?']).ok);
+    run(['status', 'ask', 'waiting', '--needs', 'Пришли файл', '--no-buttons', 'нужен файл']);
+    t('новый текст «что нужно» без открытого вопроса отклонён', !run(['set', 'ask', '--needs', 'Другое']).ok);
+    run(['status', 'ask', 'blocked', '--needs', 'Нужен доступ']);
+    run(['status', 'ask', 'waiting', '--needs', 'Пришли файл', '--no-buttons', 'нужен файл']);
+    const bl = run(['status', 'ask', 'blocked']);
+    t('из «жду» в «заблокировано» — только со свежим текстом, старый не переносится', !bl.ok && json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'ask').status === 'waiting', bl.out);
+    run(['status', 'ask', 'new']);
+    // несколько частей с одним after встают по порядку (журнал проекта, 02.12.2026)
+    const ordR = report('ask', { add: [{ after: 'b1', type: 'text', role: 'more', md: 'первая' }, { after: 'b1', type: 'text', role: 'more', md: 'вторая' }, { first: true, type: 'text', role: 'more', md: 'верх-1' }, { first: true, type: 'text', role: 'more', md: 'верх-2' }] }, 'порядок частей');
+    const ord = json(path.join(DATA, 'reports', 'ask.json')).blocks.map((b) => b.md).filter(Boolean);
+    t('части с одним after и first встают в написанном порядке', ord.indexOf('первая') < ord.indexOf('вторая') && ord.indexOf('верх-1') === 0 && ord.indexOf('верх-2') === 1, `${ord.join(' | ')} :: ${ordR.out}`);
     // новый вопрос с номером старого, уже отвеченного, на экране не появился бы — программа его не принимает
     const dup = report('ask', { add: [{ after: 'b1', type: 'needs', items: [{ id: 'q-ask', question: 'А теперь что?', options: ['Да', 'Нет'] }] }] }, 'второй вопрос');
     t('новый вопрос с занятым номером отклонён, и сказано почему', !dup.ok && /номер вопроса уже занят/.test(dup.out) && /q-ask/.test(dup.out), dup.out);
     const uniq = report('ask', { add: [{ after: 'b1', type: 'needs', items: [{ id: 'q-ask-2', question: 'А теперь что?', options: ['Да', 'Нет'] }] }] }, 'второй вопрос');
     t('тот же вопрос со своим номером принят, и «жду тебя» проходит', uniq.ok && run(['status', 'ask', 'waiting', '--needs', 'А теперь что?']).ok, uniq.out);
     run(['status', 'ask', 'new']);
+    report('ask', { add: [{ after: 'b1', type: 'needs', items: [{ id: 'q-ask-pay', question: 'Сгенерировать вариант за 9,52?', options: ['Да', 'Нет'] }] }] }, 'платный вопрос');
+    const pay = json(path.join(DATA, 'reports', 'ask.json')).blocks.flatMap((b) => (b.type === 'needs' ? b.items : [])).find((q) => q.id === 'q-ask-pay');
+    t('под вопросом про деньги сказано ответить словом в чате', /словом в чате/.test(pay?.hint ?? ''), JSON.stringify(pay));
     run(['archive', 'ask', '--reason', 'проба окончена']);
   }
 
@@ -1815,6 +1831,24 @@ try {
     const again = addHist(hist, [{ id: 'week', pct: 50, resetsAt: reset }], new Date(Date.parse(at) - 19.9 * H).toISOString());
     t('те же цифры через пару минут — новой точки в истории нет', again.week.length === 1);
     t('нет срока сброса или уже 100% — прогноза нет', forecast({ id: 'week', pct: 60, resetsAt: null }, { at }) === null && forecast({ id: 'week', pct: 100, resetsAt: reset }, { at }) === null);
+
+    // «Мой Claude» один в один с панелью Claude: окно разговора сохраняется целиком, свежие цифры просим уже через 15 минут
+    const ufile = path.join(HOME, '.ekran', 'claude-usage.json');
+    const umark = path.join(HOME, '.ekran', 'claude-usage.asked');
+    const gu = { plan: { status: 'ok', plan: 'Ultra', windows: [{ label: 'Weekly all models', percentUsed: 70, resetsAt: reset, resetsIn: '2d 18h' }] }, context: { session: 'self', status: 'ok', tokensUsed: 794207, contextWindow: 1000000, percentUsed: 79, autoCompactsAtPercent: 97, categories: [{ name: 'Messages', tokens: 706441, percent: 71 }, { name: 'System tools', tokens: 30556, percent: 3 }] } };
+    const us = run(['claude-usage', '-'], JSON.stringify(gu));
+    const uctx = Object.values(json(ufile).context ?? {})[0] ?? {};
+    t('get_usage: окно разговора сохранено целиком — занято, размер, процент, где сжатие, части с процентами', us.ok && uctx.used === 794207 && uctx.window === 1000000 && uctx.pct === 79 && uctx.compactAt === 97 && uctx.categories?.[0]?.name === 'Messages' && uctx.categories[0].percent === 71, us.out + JSON.stringify(uctx));
+    fs.rmSync(umark, { force: true });
+    t('цифры свежие — подсказка на сообщение не просит get_usage', !/МОЙ CLAUDE/.test(run(['pulse']).out));
+    const u20 = json(ufile);
+    put(ufile, { ...u20, planAt: new Date(Date.now() - 20 * 60_000).toISOString() });
+    const p20 = run(['pulse']).out;
+    t('цифрам 20 минут — подсказка на сообщение просит get_usage и говорит, сколько минут им', /МОЙ CLAUDE: .*20 мин назад/.test(p20), p20);
+    t('следующее сообщение сразу за ним — не повторяет (раз в 15 минут)', !/МОЙ CLAUDE/.test(run(['pulse']).out));
+    t('сводка в начале разговора тоже просит, если цифрам больше 15 минут', /МОЙ CLAUDE/.test(run(['prime']).out));
+    fs.rmSync(ufile, { force: true });
+    fs.rmSync(umark, { force: true });
 
     run(['add', 'lim', '--title', 'Проба лимита', '--summary', 'проба', '--category', 'work', '--status', 'working']);
     run(['focus', 'lim']);

@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { readUsage } from '../screen/tools/claude-usage.mjs';
+import { forecast, readUsage } from '../screen/tools/claude-usage.mjs';
 
 export type MyPart = {
   id: string;
@@ -51,9 +51,12 @@ export type MyClaude = {
   /** части подогнаны под точный состав окна, который отдало приложение Claude (а не только под первый ход по журналу) */
   exact?: { at: string } | null;
   /** точные проценты лимитов на весь аккаунт: приложение Claude (get_usage) или строка состояния в терминале */
-  plan?: { name: string | null; at: string; source: 'app' | 'cli'; windows: { id: string; label: string; pct: number; resetsAt: string | null }[] } | null;
+  plan?: { name: string | null; at: string; source: 'app' | 'cli'; windows: { id: string; label: string; pct: number; resetsAt: string | null; ends?: unknown }[] } | null;
+  /** окно разговора этого проекта ровно как в панели Claude (get_usage): занято, размер, процент, где сжатие, части */
+  context?: MyContext | null;
   why?: string;
 };
+export type MyContext = { at: string; used: number; window: number; pct: number | null; compactAt: number | null; categories: { name: string; tokens: number; percent?: number }[] };
 
 const CYR = /[Ѐ-ӿ]/g;
 /** Оценка токенов по длине текста: русский — ≈2,3 знака на токен, остальное — ≈4. */
@@ -259,7 +262,8 @@ export async function myClaude(projectDir: string, screenRules: { text: string }
     }
   });
   const key = `${projectDir}|${journals.length}`;
-  if (cache && cache.key === key && Date.now() - cache.at < 60_000) return cache.value;
+  // журналы разбираем не чаще раза в минуту, а цифры от самого Claude (лимиты, окно разговора) читаем каждый раз заново
+  if (cache && cache.key === key && Date.now() - cache.at < 60_000) return { ...cache.value, ...fresh(home, projectDir) };
 
   const stat = (f: string) => {
     try {
@@ -404,18 +408,29 @@ export async function myClaude(projectDir: string, screenRules: { text: string }
     parts,
     sessions: journals.length,
     exact: exact && ctx?.at ? { at: ctx.at } : null,
-    plan: usage?.plan?.windows?.length && usage.planAt ? { name: usage.plan.name ?? null, at: usage.planAt, source: usage.planSource === 'cli' ? 'cli' : 'app', windows: usage.plan.windows } : null,
+    ...fresh(home, projectDir),
     ...(start ? {} : { why: 'no-journal' }),
   };
   cache = { at: Date.now(), key, value };
   return value;
 }
 
+/** Цифры, которые приносит Claude: лимиты (с прогнозом) и окно разговора этого проекта — как есть, без пересчёта. */
+function fresh(home: string, projectDir: string): Pick<MyClaude, 'plan' | 'context'> {
+  const u = readUsage(home) as UsageFile | null;
+  const plan = u?.plan?.windows?.length && u.planAt ? { name: u.plan.name ?? null, at: u.planAt, source: u.planSource === 'cli' ? ('cli' as const) : ('app' as const), windows: u.plan.windows.map((w) => ({ ...w, ends: forecast(w, { at: u.planAt, hist: u.hist }) })) } : null;
+  const c = u?.context?.[path.resolve(projectDir)];
+  const context: MyContext | null =
+    c?.categories?.length && c.at && c.used && c.window ? { at: c.at, used: c.used, window: c.window, pct: c.pct ?? null, compactAt: c.compactAt ?? null, categories: c.categories.map((x) => ({ name: x.name, tokens: x.tokens, ...(typeof x.percent === 'number' ? { percent: x.percent } : {}) })) } : null;
+  return { plan, context };
+}
+
 type UsageFile = {
   plan?: { name?: string | null; windows: { id: string; label: string; pct: number; resetsAt: string | null }[] };
   planAt?: string;
   planSource?: 'app' | 'cli';
-  context?: Record<string, { at: string; categories: { name: string; tokens: number }[] }>;
+  hist?: Record<string, [string, number, string][]>;
+  context?: Record<string, { at: string; used?: number | null; window?: number | null; pct?: number | null; compactAt?: number | null; categories: { name: string; tokens: number; percent?: number }[] }>;
 };
 
 /** Разделы окна разговора в приложении Claude → слои «Мой Claude». «Messages» — сам разговор, в начало не входит. */

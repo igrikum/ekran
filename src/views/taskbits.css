@@ -23,3 +23,7 @@
 .tb-accept { color: #fff; background: var(--ok); }
 .tb-accept:hover { transform: scale(1.05); }
 :root[data-theme='dark'] .tb-accept { color: #10121a; }
+
+/* булавка у закреплённой задачи (пузырь pinned-where): нажал — граф, виджет слева мигает */
+.pin-mark { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-left: 5px; vertical-align: -3px; border-radius: 50%; color: var(--accent); cursor: pointer; transition: background 0.15s; }
+.pin-mark:hover { background: color-mix(in oklab, var(--accent) 14%, transparent); }
