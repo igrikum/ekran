@@ -558,7 +558,7 @@ function Sheet({ bubble }: { bubble: Bubble }) {
                       {turn ? (
                         <span className="status-pill" style={{ ['--sc' as string]: 'var(--work)' }}>
                           <StatusGlyph status="new" size={14} />
-                          {t('Ход за Claude', "Claude's move")}
+                          {t('Ответ у Claude', 'Claude has your answer')}
                         </span>
                       ) : (
                         <StatusPill status={bubble.status} lang={lang} />
@@ -1200,7 +1200,7 @@ function Talk({
         <div className="move-wrap">
           <div className={`move-card is-work${line.live ? ' is-live' : ''}`}>
             <div className="move-q">
-              <b>{turn ? t('Ход за Claude', "Claude's move") : line.live ? t('Claude работает', 'Claude is working') : t('В работе', 'In progress')}</b>
+              <b>{turn ? t('Ответ у Claude', 'Claude has your answer') : line.live ? t('Claude работает', 'Claude is working') : t('В работе', 'In progress')}</b>
               <span className="selectable">
                 <Inline text={line.text} />
               </span>

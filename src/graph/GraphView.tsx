@@ -1598,7 +1598,7 @@ const BubbleNode = memo(function BubbleNode({ b, hue, status: real, turn, dim, c
       style={{ ['--h' as string]: hue, ['--r' as string]: r, visibility: 'hidden' }}
       role="button"
       tabIndex={dim ? -1 : 0}
-      aria-label={`${b.title}. ${turn ? (lang === 'ru' ? 'Ты ответил, ход за Claude' : "You answered, Claude's move") : STATUS_META[status][lang]}`}
+      aria-label={`${b.title}. ${turn ? (lang === 'ru' ? 'Ты ответил, Claude продолжит' : 'You answered, Claude carries on') : STATUS_META[status][lang]}`}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();

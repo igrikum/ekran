@@ -415,7 +415,7 @@ function Card(p: {
         </b>
       </header>
       {p.turn ? (
-        <span className="kb-turn">{t('Ты ответил — ход за Claude', "You answered — Claude's move")}</span>
+        <span className="kb-turn">{t('Ты ответил — Claude продолжит', 'You answered — Claude carries on')}</span>
       ) : fired ? (
         <FiredInline b={b} />
       ) : col === 'waiting' ? (

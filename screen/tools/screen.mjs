@@ -1585,7 +1585,20 @@ function wakeItems() {
   const o = overview();
   const cut = (t) => String(t ?? '').replace(/\s+/g, ' ').slice(0, 160);
   const items = [];
-  for (const c of o.unread) if (c.via !== 'chat') items.push({ kind: 'comment', key: `c:${c.id}`, text: Ts(`${c.via === 'play' ? 'отправлено кнопкой из сценки в отчёте (не набрано руками): ' : ''}${c.answerTo ? 'ответ на вопрос' : 'комментарий'} в пузыре ${c.bubbleId}${c.blockId ? ` (часть ${c.blockId})` : ''}, id ${c.id}: «${cut(c.text)}»${commentFiles(c)}`, `${c.via === 'play' ? 'sent with a button from a scene in the report (not typed by hand): ' : ''}${c.answerTo ? 'an answer to a question' : 'a comment'} in bubble ${c.bubbleId}${c.blockId ? ` (part ${c.blockId})` : ''}, id ${c.id}: "${cut(c.text)}"${commentFiles(c)}`) });
+  // Пузырь ведёт отдельный чат: будится главный чат, и он обязан доставить слова туда (журнал проекта, 04.12.2026:
+  // продюсер полчаса писал в пузыри отдельных чатов, а главный чат считал их чужими — слова никуда не доходили).
+  const sideOf = new Map();
+  for (const c of read(F.sidechats, []) ?? []) if (c?.bubble && c?.app) sideOf.set(c.bubble, c.app);
+  // чат сам сказал «веду этот пузырь» (screen chat), а главный его номер не запомнил: найти по названию
+  const selfSaid = new Map();
+  for (const c of read(F.chats, []) ?? []) if (c?.bubble && !sideOf.has(c.bubble)) selfSaid.set(c.bubble, c.title ?? c.bubble);
+  const relay = (bid) => {
+    const app = sideOf.get(bid);
+    if (!app && selfSaid.has(bid)) return Ts(`\n    ↳ ПУЗЫРЬ ВЕДЁТ ОТДЕЛЬНЫЙ ЧАТ «${selfSaid.get(bid)}». Это твоя доставка: найди его (ListAgents) и перешли слова пользователя дословно (SendMessage); запомни номер — screen chat link ${bid} <номер>. Не нашёл — сделай сам и напиши в пузыре: «чат задачи спал, отвечаю из главного».`, `\n    ↳ A SIDE CHAT RUNS THIS BUBBLE: "${selfSaid.get(bid)}". Delivering is your job: find it (ListAgents) and forward the user's words verbatim (SendMessage); remember its id — screen chat link ${bid} <id>. Not found — do it yourself and write in the bubble: "the task's chat was asleep, answering from the main one".`);
+    if (!app) return '';
+    return Ts(`\n    ↳ ПУЗЫРЬ ВЕДЁТ ОТДЕЛЬНЫЙ ЧАТ ${app}. Это твоя доставка, не чужое: перешли ему слова пользователя дословно (SendMessage, to: ${app}) — он проснётся и ответит в пузыре. Не доходит (чат закрыт, ошибка) — сделай сам и напиши в пузыре: «чат задачи спал, отвечаю из главного».`, `\n    ↳ A SIDE CHAT RUNS THIS BUBBLE: ${app}. Delivering is your job, not someone else's: forward the user's words verbatim (SendMessage, to: ${app}) — it wakes up and answers in the bubble. If it does not get through (the chat is closed, an error) — do it yourself and write in the bubble: "the task's chat was asleep, answering from the main one".`);
+  };
+  for (const c of o.unread) if (c.via !== 'chat') items.push({ kind: 'comment', key: `c:${c.id}`, relay: relay(c.bubbleId), text: Ts(`${c.via === 'play' ? 'отправлено кнопкой из сценки в отчёте (не набрано руками): ' : ''}${c.answerTo ? 'ответ на вопрос' : 'комментарий'} в пузыре ${c.bubbleId}${c.blockId ? ` (часть ${c.blockId})` : ''}, id ${c.id}: «${cut(c.text)}»${commentFiles(c)}`, `${c.via === 'play' ? 'sent with a button from a scene in the report (not typed by hand): ' : ''}${c.answerTo ? 'an answer to a question' : 'a comment'} in bubble ${c.bubbleId}${c.blockId ? ` (part ${c.blockId})` : ''}, id ${c.id}: "${cut(c.text)}"${commentFiles(c)}`) });
   for (const f of listFiles(F.messages)) {
     let m = null;
     try {
@@ -1608,7 +1621,7 @@ function wakeItems() {
     const answered = h.slice(at + 1).some((x) => x.by === 'claude') || o.comments.some((c) => c.bubbleId === b.id && c.author === 'claude' && Math.floor(+new Date(c.at) / 1000) >= sec);
     // «Доделать» без слов (решение 273): пользователь не объясняет — Claude сам находит, что не так
     const back = /^(Доделать|Send back)/.test(e.note ?? '');
-    if (!answered) items.push({ kind: 'status', key: `s:${b.id}:${e.at}`, text: back ? Ts(`пузырь ${b.id} «${b.title}» пользователь вернул: «Доделать»${/:/.test(e.note) ? ` (${e.note})` : ''} — не принял. Не переспрашивай: перечитай его слова в пузыре, отчёт, его правила и прошлые возвраты, найди, что не так, напиши в пузыре одной строкой, что понял, и доделай`, `the user sent bubble ${b.id} "${b.title}" back: "Send back"${/:/.test(e.note) ? ` (${e.note})` : ''} — not accepted. Do not ask again: reread the user's words in the bubble, the report, the user's rules and past returns, find what is wrong, write in the bubble in one line what you understood, and finish the work`) : Ts(`пузырь ${b.id} «${b.title}» пользователь перевёл в «${STATUS_RU[e.to]}»${e.note ? ` (${e.note})` : ''} — просит взяться`, `the user moved bubble ${b.id} "${b.title}" to "${STATUS_EN[e.to]}"${e.note ? ` (${e.note})` : ''} — asks you to take it`) });
+    if (!answered) items.push({ kind: 'status', key: `s:${b.id}:${e.at}`, relay: relay(b.id), text: back ? Ts(`пузырь ${b.id} «${b.title}» пользователь вернул: «Доделать»${/:/.test(e.note) ? ` (${e.note})` : ''} — не принял. Не переспрашивай: перечитай его слова в пузыре, отчёт, его правила и прошлые возвраты, найди, что не так, напиши в пузыре одной строкой, что понял, и доделай`, `the user sent bubble ${b.id} "${b.title}" back: "Send back"${/:/.test(e.note) ? ` (${e.note})` : ''} — not accepted. Do not ask again: reread the user's words in the bubble, the report, the user's rules and past returns, find what is wrong, write in the bubble in one line what you understood, and finish the work`) : Ts(`пузырь ${b.id} «${b.title}» пользователь перевёл в «${STATUS_RU[e.to]}»${e.note ? ` (${e.note})` : ''} — просит взяться`, `the user moved bubble ${b.id} "${b.title}" to "${STATUS_EN[e.to]}"${e.note ? ` (${e.note})` : ''} — asks you to take it`) });
   }
   // программа сама нашла поломку и завела красный пузырь: Claude должен взяться, не дожидаясь пользователя
   for (const b of o.g.bubbles) {
@@ -3863,7 +3876,7 @@ const commands = {
       bye(
         [
           fresh.every((i) => i.kind === 'limit') ? Ts('ЭКРАН РАЗБУДИЛ ЧАТ. Лимит Claude сбросился — продолжай работу сам, пользователя не спрашивай:', 'EKRAN WOKE THE CHAT. The Claude limit has reset — carry on with the work yourself, do not ask the user:') : fresh.every((i) => i.kind === 'alarm') ? Ts('ЭКРАН РАЗБУДИЛ ЧАТ. Программа перепроверила себя и нашла поломку:', 'EKRAN WOKE THE CHAT. The program checked itself and found a fault:') : Ts('ЭКРАН РАЗБУДИЛ ЧАТ. Пользователь сделал это на экране и в чат не писал:', 'EKRAN WOKE THE CHAT. The user did this on the screen and did not write in the chat:'),
-          ...fresh.map((i) => `  • ${i.text}`),
+          ...fresh.map((i) => `  • ${i.text}${i.relay ?? ''}`),
           '',
           // как отвечать, сказано в правилах (CLAUDE.md, guide); здесь — одна строка, а не три (ревизия 02.12.2026)
           Ts('Ответь и сделай на экране, как обычно (screen comment … --reply <id>, отчёт, статус); в чате одна-две строки.', 'Answer and do it on the screen as usual (screen comment … --reply <id>, the report, the status); one or two lines in the chat.'),
