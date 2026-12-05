@@ -268,7 +268,7 @@ function Stage({ items, index, onIndex, onOpen, openTitle }: { items: ViewItem[]
               <button key={i} className={`vw-thumb${i === index ? ' on' : ''}`} onClick={() => onIndex(i)} aria-label={`${i + 1}`} aria-current={i === index}>
                 {isVideoSrc(x.src) ? (
                   x.poster ? (
-                    <img src={media(x.poster)} alt="" draggable={false} loading="lazy" />
+                    <img src={media(x.poster)} data-src={x.src} alt="" draggable={false} loading="lazy" />
                   ) : (
                     <span className="vw-thumb-video">
                       <PlayGlyph playing={false} size={14} />

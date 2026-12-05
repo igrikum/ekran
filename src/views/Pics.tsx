@@ -255,7 +255,7 @@ function Tile({ p, hue, onOpen }: { p: Pic; hue: number; onOpen: () => void }) {
   return (
     <button className="pic hue" data-bubble={p.bubble.id} data-kind={p.kind} style={{ ['--h' as string]: hue }} onClick={onOpen} title={p.caption ? `${p.caption} — ${p.bubble.title}` : p.bubble.title} aria-label={t(`Посмотреть: из задачи «${p.bubble.title}»`, `View: from “${p.bubble.title}”`)}>
       <span className="pic-frame">
-        {p.thumb ? <img src={media(p.thumb)} alt="" loading="lazy" decoding="async" draggable={false} /> : <LazyVideo src={media(p.src)} />}
+        {p.thumb ? <img src={media(p.thumb)} data-src={p.src} alt="" loading="lazy" decoding="async" draggable={false} /> : <LazyVideo src={media(p.src)} />}
         {p.video && (
           <i className="pic-play" aria-hidden>
             <Icon name="play" size={14} stroke={2} />
@@ -320,5 +320,5 @@ function LazyVideo({ src }: { src: string }) {
     io.observe(v);
     return () => io.disconnect();
   }, [near]);
-  return <video ref={el} src={near && !NOMEDIA ? `${src}#t=0.1` : undefined} muted playsInline preload="metadata" tabIndex={-1} />;
+  return <video ref={el} src={near && !NOMEDIA ? `${src}#t=0.1` : undefined} data-src={src} muted playsInline preload="metadata" tabIndex={-1} />;
 }

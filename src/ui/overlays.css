@@ -181,3 +181,12 @@ button.sr:hover { background: var(--fill); }
 
 /* меню группы (решение 306): число задач рядом с названием, мелко */
 .qmenu-title .qmenu-n { margin-left: 6px; font-weight: 600; color: var(--ink-3); }
+
+/* Меню по правой кнопке на картинке и видео (media-menu): то же стекло, что у меню пузыря, поверх всего */
+.mmenu { z-index: 120; }
+.mmenu .qmenu-title { max-width: 280px; }
+/* «Сравнить с…» — доска сравнения поверх экрана; щелчок мимо или Esc закрывает */
+.mcmp { position: fixed; inset: 0; z-index: 110; display: grid; place-items: center; padding: 28px; background: color-mix(in oklab, var(--bg-0, #000) 55%, transparent); backdrop-filter: blur(6px); }
+.mcmp-card { position: relative; width: min(1180px, 100%); max-height: calc(100vh - 56px); overflow: auto; padding: 46px 18px 18px; border-radius: 22px; }
+.mcmp-x { position: absolute; top: 10px; right: 10px; z-index: 2; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); background: var(--fill-2); }
+.mcmp-x:hover { color: var(--ink); }

@@ -22,6 +22,7 @@ import { MyClaudeSheet } from './ui/MyClaude';
 import { ViewSheet } from './ui/ViewTool';
 import { RemindSheet } from './ui/RemindSheet';
 import { QuickMenu } from './ui/QuickMenu';
+import { MediaMenu } from './ui/MediaMenu';
 import { Help } from './ui/Help';
 import { Toast } from './ui/Toast';
 import { Persona } from './ui/Persona';
@@ -310,6 +311,7 @@ export function App() {
       <Morning />
       <Pics />
       <QuickMenu />
+      <MediaMenu />
       <RemindSheet />
       <SettingsSheet />
       <ViewSheet />

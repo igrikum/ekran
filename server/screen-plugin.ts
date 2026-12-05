@@ -1974,6 +1974,20 @@ export function screenData(): Plugin {
         };
         return send(res, 200, { ok: true, result: Object.fromEntries(paths.map((p) => [String(p), isFile(p)])) });
       }
+      // Где на диске лежит файл из медиа: для «Копировать путь» и «Показать в Finder» в меню по правой кнопке (media-menu).
+      // Только внутри папки медиа этого экрана; ссылка наружу не считается.
+      if (url === '/api/media/where' && req.method === 'POST') {
+        const name = String((await readBody(req))?.name ?? '');
+        const base = real(path.join(dir(), 'media'));
+        const abs = base && name && !name.includes('\0') ? real(path.join(base, name)) : null;
+        let ok = false;
+        try {
+          ok = !!abs && !!base && abs.startsWith(base + path.sep) && fs.statSync(abs).isFile();
+        } catch {
+          ok = false;
+        }
+        return send(res, 200, ok ? { ok: true, result: { abs } } : { ok: false, error: 'нет такого файла в медиа' });
+      }
       if (url === '/api/file/open' && req.method === 'POST') {
         const b = await readBody(req);
         const f = resolveFile(b?.path);

@@ -590,6 +590,16 @@ try {
       t('несуществующий файл: ничего не открыто, ответ «файла нет»', o7.ok && o7.result?.exists === false && !o7.result?.ran, JSON.stringify(o7));
       const o8 = await openFile(mediaOf('fx/снимок-экрана.png'), 'open');
       t('прикреплённый файл из медиа экрана тоже открывается', o8.ok && o8.result?.ran?.[0] === 'open', JSON.stringify(o8));
+      // меню по правой кнопке на картинке и видео (media-menu): где лежит файл — только внутри медиа этого экрана
+      const where = (name) => send('/api/media/where', JSON.stringify({ name }), { 'Content-Type': 'application/json' });
+      const w1 = await where('fx/снимок-экрана.png');
+      t('меню картинки узнаёт полный путь файла из медиа', w1.ok && w1.result?.abs === fs.realpathSync(mediaOf('fx/снимок-экрана.png')), JSON.stringify(w1));
+      const w2 = await where('../graph.json');
+      const w3 = await where('/etc/hosts');
+      const w4 = await where('fx');
+      t('путь к файлу вне медиа или к папке не выдаётся', !w2.ok && !w3.ok && !w4.ok, JSON.stringify([w2, w3, w4]));
+      const w5 = await send('/api/media/where', JSON.stringify({ name: 'fx/снимок-экрана.png' }), { 'Content-Type': 'application/json', Origin: 'http://evil.example' });
+      t('путь к файлу посторонний сайт не узнаёт', w5.status === 403, JSON.stringify(w5));
       const o9 = await send('/api/file/open', JSON.stringify({ path: 'src/app.ts' }), { 'Content-Type': 'application/json', Origin: 'http://evil.example' });
       t('открытие с постороннего сайта отклонено', o9.status === 403, JSON.stringify(o9));
     } finally {
