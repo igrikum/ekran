@@ -7,6 +7,17 @@ import { cleanSnapshot, oneOf } from './sanitize';
 export type Side = 'front' | 'back';
 export type View = 'graph' | 'list' | 'board' | 'ideas' | 'inbox';
 
+export type BoardSort = 'own' | 'weight' | 'changed' | 'due' | 'title';
+export type BoardGroup = 'none' | 'topic' | 'weight' | 'due';
+function pref<T extends string>(k: string, d: T, ok: readonly T[]): T {
+  try {
+    const v = localStorage.getItem(`ekran:${k}`) as T | null;
+    return v && ok.includes(v) ? v : d;
+  } catch {
+    return d;
+  }
+}
+
 export interface UIState {
   loaded: boolean;
   error: string | null;
@@ -77,6 +88,9 @@ export interface UIState {
   myOpen: boolean;
   /** Меню «Вид»: порядок списка — по разделам (как было), по сроку напоминания, по последнему изменению. */
   listSort: 'sections' | 'topics' | 'due' | 'changed';
+  /** Канбан (kanban-ticktick): порядок карточек внутри колонок и подгруппы. Запоминаются, как вид в TickTick. */
+  boardSort: BoardSort;
+  boardGroup: BoardGroup;
   range: 'all' | 'today' | 'week';
   /** Ползунок времени: null — сейчас. */
   time: number | null;
@@ -168,7 +182,9 @@ let state: UIState = {
   })(),
   viewOpen: false,
   myOpen: false,
-  listSort: 'sections',
+  listSort: pref('listSort', 'sections', ['sections', 'topics', 'due', 'changed'] as const),
+  boardSort: pref('boardSort', 'own', ['own', 'weight', 'changed', 'due', 'title'] as const),
+  boardGroup: pref('boardGroup', 'none', ['none', 'topic', 'weight', 'due'] as const),
   range: 'all',
   time: null,
   timeOpen: false,
@@ -198,6 +214,8 @@ if (state.shot) {
 }
 
 const listeners = new Set<() => void>();
+/** Выбор вида, который переживает перезапуск (TickTick помнит вид каждого списка): порядок списка и канбана. */
+const KEPT = ['listSort', 'boardSort', 'boardGroup'] as const;
 export const get = () => state;
 export function set(patch: Partial<UIState> | ((s: UIState) => Partial<UIState>)) {
   const p = typeof patch === 'function' ? patch(state) : patch;
@@ -211,7 +229,15 @@ export function set(patch: Partial<UIState> | ((s: UIState) => Partial<UIState>)
   // Входящие и Идеи — окна поверх вида (решение 297): под ними остаётся тот вид, откуда их открыли
   if ((next.view === 'inbox' || next.view === 'ideas') && state.view !== 'inbox' && state.view !== 'ideas' && !('inboxFrom' in p)) next.inboxFrom = state.view;
   if (next.view !== 'inbox' && next.returnTo) next.returnTo = null;
+  const was = state;
   state = next;
+  if (!state.shot) for (const k of KEPT) if (state[k] !== was[k]) {
+    try {
+      localStorage.setItem(`ekran:${k}`, String(state[k]));
+    } catch {
+      /* хранилища нет */
+    }
+  }
   listeners.forEach((l) => l());
 }
 const subscribe = (l: () => void) => {
@@ -505,6 +531,7 @@ export const actions = {
       topicMerge: ['Группы снова раздельно', 'Groups are apart again'],
       topicAdopt: ['Группы снова по виду работы', 'Groups are by kind of work again'],
       queue: ['Вернул прежний порядок очереди', 'Queue order restored'],
+      order: ['Вернул прежний порядок', 'Order restored'],
     };
     const text = !r.kind ? (ru ? 'Отменять нечего' : 'Nothing to undo') : r.failed ? r.failed : `${what[r.kind]?.[ru ? 0 : 1] ?? (ru ? 'Отменено' : 'Undone')}${r.title && r.kind !== 'archiveDone' ? `: «${r.title}»` : ''}`;
     set((s) => ({ toast: { text, undo: false, n: (s.toast?.n ?? 0) + 1 } }));
@@ -564,6 +591,12 @@ export const actions = {
     await post({ type: 'queue', ids });
     await load();
     actions.did('Порядок очереди изменён', 'Queue order changed');
+  },
+  /** Свой порядок колонки «В работе», «Ждёт тебя» или «Готово» (kanban-ticktick): первые — сверху. */
+  async order(col: 'working' | 'waiting' | 'done', ids: string[], quiet = false) {
+    await post({ type: 'order', col, ids });
+    await load();
+    if (!quiet) actions.did('Порядок изменён', 'Order changed');
   },
   async archive(id: string) {
     // «Принять» видно на графе (пользователь, 01.12.2026: «он просто беспонтово пропал»): пузырь уходит на месте —

@@ -137,9 +137,10 @@ try {
     t('из «жду» в «заблокировано» — только со свежим текстом, старый не переносится', !bl.ok && json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'ask').status === 'waiting', bl.out);
     run(['status', 'ask', 'new']);
     // несколько частей с одним after встают по порядку (журнал проекта, 02.12.2026)
-    const ordR = report('ask', { add: [{ after: 'b1', type: 'text', role: 'more', md: 'первая' }, { after: 'b1', type: 'text', role: 'more', md: 'вторая' }, { first: true, type: 'text', role: 'more', md: 'верх-1' }, { first: true, type: 'text', role: 'more', md: 'верх-2' }] }, 'порядок частей');
+    // «хвост» стоит ниже b1: вторая и третья части не должны проскочить за него (журнал проекта, 05.12.2026)
+    const ordR = report('ask', { add: [{ type: 'text', role: 'more', md: 'хвост' }, { after: 'b1', type: 'text', role: 'more', md: 'первая' }, { after: 'b1', type: 'text', role: 'more', md: 'вторая' }, { after: 'b1', type: 'text', role: 'more', md: 'третья' }, { first: true, type: 'text', role: 'more', md: 'верх-1' }, { first: true, type: 'text', role: 'more', md: 'верх-2' }] }, 'порядок частей');
     const ord = json(path.join(DATA, 'reports', 'ask.json')).blocks.map((b) => b.md).filter(Boolean);
-    t('части с одним after и first встают в написанном порядке', ord.indexOf('первая') < ord.indexOf('вторая') && ord.indexOf('верх-1') === 0 && ord.indexOf('верх-2') === 1, `${ord.join(' | ')} :: ${ordR.out}`);
+    t('части с одним after и first встают в написанном порядке', ord.indexOf('первая') < ord.indexOf('вторая') && ord.indexOf('вторая') < ord.indexOf('третья') && ord.indexOf('третья') < ord.indexOf('хвост') && ord.indexOf('верх-1') === 0 && ord.indexOf('верх-2') === 1, `${ord.join(' | ')} :: ${ordR.out}`);
     // новый вопрос с номером старого, уже отвеченного, на экране не появился бы — программа его не принимает
     const dup = report('ask', { add: [{ after: 'b1', type: 'needs', items: [{ id: 'q-ask', question: 'А теперь что?', options: ['Да', 'Нет'] }] }] }, 'второй вопрос');
     t('новый вопрос с занятым номером отклонён, и сказано почему', !dup.ok && /номер вопроса уже занят/.test(dup.out) && /q-ask/.test(dup.out), dup.out);
@@ -167,7 +168,9 @@ try {
   const badRole = report('c', { ...base, blocks: [{ type: 'text', md: 'x', role: 'главное' }] });
   t('ярлык не из словаря отклонён', !badRole.ok && /нет в словаре/.test(badRole.out), badRole.out);
   const emptyText = report('c', { ...base, blocks: [{ type: 'text', md: 'есть' }, { type: 'text', text: 'текст не в том поле' }] });
-  t('текст в поле text вместо md отклонён с подсказкой', !emptyText.ok && /поле md/.test(emptyText.out) && /поле text/.test(emptyText.out), emptyText.out);
+  t('текст в поле text вместо md перенесён в md сам', emptyText.ok && rp('c').blocks[1].md === 'текст не в том поле' && rp('c').blocks[1].text == null, emptyText.out);
+  const noText = report('c', { ...base, blocks: [{ type: 'text', md: 'есть' }, { type: 'text', title: 'пусто' }] });
+  t('совсем пустой текст отклонён с подсказкой', !noText.ok && /поле md/.test(noText.out), noText.out);
   t('ярлык из словаря принят', report('c', { ...base, blocks: [{ type: 'text', md: 'x', role: 'why' }] }).ok && rp('c').blocks[0].role === 'why');
   const longT = report('c', { ...base, tldr: 'очень длинный итог '.repeat(14) });
   t('итог длиннее 220 знаков отклонён', !longT.ok && /слишком длинный/.test(longT.out), longT.out);
@@ -984,6 +987,10 @@ try {
       const t1 = Date.now();
       const side2 = rr(['watch', '--rewake', '--quiet', '0', '--timeout', '6'], '{"session_id":"side-1"}');
       t('отдельный чат сторожа не держит: будит главный чат', side2.code === 0 && !side2.err && Date.now() - t1 < 4000 && side.code === 2, JSON.stringify({ side, side2 }));
+      // сообщение в отдельный чат не ставит «ход идёт»: иначе сторож молчал по 20 минут (журнал проекта, 04.12.2026)
+      put(path.join(DATA, 'attached.watch.json'), {});
+      spawnSync('node', [CLI, 'pulse', '--hook', 'UserPromptSubmit'], { env: { ...envR, SCREEN_AUTOSAVE: '0' }, input: JSON.stringify({ session_id: 'side-1', prompt: 'Перешлю слова пользователя' }), encoding: 'utf8', timeout: 20000 });
+      t('сообщение в отдельный чат не глушит сторожа', !json(path.join(DATA, 'attached.watch.json')).turn);
       fs.rmSync(path.join(DATA, 'attached.chats.json'), { force: true });
       // главному чату событие уже показано (side разбудил) — новое событие для следующей пробы
       cr.push({ id: 'c-rewake2', bubbleId: 'w1', author: 'user', text: 'Ещё раз', at: new Date().toISOString(), read: false });
@@ -1038,6 +1045,15 @@ try {
     run(['archive', 'q4', '--reason', 'проба окончена']);
     t('задачу можно пометить «никому не мешает»', run(['set', 'q3', '--parallel']).ok && /q3.*можно отдать помощнику/.test(run(['queue']).out));
     for (const id of ['q1', 'q2', 'q3']) run(['archive', id, '--reason', 'проба окончена']);
+  }
+  /* ── свой порядок колонки канбана и раздела списка (kanban-ticktick) ── */
+  {
+    for (const id of ['o1', 'o2']) run(['add', id, '--title', `Порядок ${id}`, '--summary', 'проба', '--category', 'work', '--weight', '2', '--status', 'working']);
+    const o = run(['order', 'working', 'o2', 'o1']);
+    t('свой порядок колонки записывается и читается', o.ok && /1\. o2\n2\. o1/.test(o.out), o.out);
+    t('свой порядок — только для «в работе», «ждёт» и «готово»', !run(['order', 'queue', 'o1']).ok);
+    t('свой порядок снимается', run(['order', 'working', '--clear']).ok && /своего порядка нет/.test(run(['order', 'working']).out));
+    for (const id of ['o1', 'o2']) run(['archive', id, '--reason', 'проба окончена']);
   }
 
   /* ── «в работе» значит «чат делает это сейчас»: после конца хода задача в работе не остаётся ── */
@@ -1183,7 +1199,9 @@ try {
       t('сон посреди перепроверки — не поломка: шаг, который не прошёл во сне, пробуется заново', /перепроверка прошла/.test(slept) && fs.existsSync(once) && !fs.existsSync(path.join(DATA, 'attached.checking.json')), slept);
       const t1 = Date.now();
       const slow = spawnSync('node', [CLI, 'selfcheck'], { env: { ...env, SCREEN_SELFCHECK: 'sleep 20', SCREEN_SELFCHECK_BUDGET: '1', SCREEN_SELFCHECK_RETRY: '0', SCREEN_SELFCHECK_SHARED: '0' }, encoding: 'utf8' });
-      t('проверка, которая не успела за отведённое время, остановлена, и об этом сказано прямо', /не успела закончиться/.test(slow.stdout) && Date.now() - t1 < 10000, slow.stdout + slow.stderr);
+      t('не успела в первый раз — не тревога: компьютер мог быть занят', /не успела, компьютер занят/.test(slow.stdout) && !/НЕ прошла/.test(slow.stdout) && Date.now() - t1 < 10000, slow.stdout + slow.stderr);
+      const slow2 = spawnSync('node', [CLI, 'selfcheck'], { env: { ...env, SCREEN_SELFCHECK: 'sleep 20', SCREEN_SELFCHECK_BUDGET: '1', SCREEN_SELFCHECK_RETRY: '0', SCREEN_SELFCHECK_SHARED: '0' }, encoding: 'utf8' });
+      t('не успела второй раз подряд — тревога, и об этом сказано прямо', /не успела закончиться.*второй раз подряд/.test(slow2.stdout), slow2.stdout + slow2.stderr);
       sc('node -e ""');
     }
     t('после починок данные в порядке', run(['check']).ok, run(['check']).out);

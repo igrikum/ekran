@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
-import { motion, Reorder, useDragControls } from 'motion/react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, Reorder, useDragControls } from 'motion/react';
 import { actions, set, useStore, useT } from '../store';
 import { asleep, bubbleHue, dueInfo, blockersOf, changesSince, claudeTurn, fmtDay, fmtTime, fmtWhen, groupId, groupOf, groupsOf, plural, queueOf, remindWhen, stepsOf } from '../lib';
 import type { Bubble, Graph } from '../types';
@@ -9,6 +9,8 @@ import { AskInline, DoneButtons, FiredInline, PinMark, dry, menuAt, openQsOf, sa
 import './inbox.css';
 import './list.css';
 import './taskbits.css';
+import './board.css';
+import { SelBar } from './Board';
 
 interface Group {
   key: string;
@@ -115,11 +117,18 @@ export function ListView() {
     const held = live.filter((b) => (b.status === 'new' || b.status === 'working') && !turn.has(b.id) && !idleStep(b) && blockersOf(graph, b).length > 0);
     const heldIds = new Set(held.map((b) => b.id));
     const n = (b: Bubble) => spots.get(b.id)?.n ?? Infinity;
+    // свой порядок раздела (kanban-ticktick): тот же, что у колонки канбана; кого не двигали — по весу ниже
+    const own = (col: 'working' | 'waiting' | 'done', then: (a: Bubble, b: Bubble) => number) => (a: Bubble, b: Bubble) => {
+      const list = graph.order?.[col] ?? [];
+      const x = list.indexOf(a.id);
+      const y = list.indexOf(b.id);
+      return (x === y ? 0 : x < 0 ? 1 : y < 0 ? -1 : x - y) || then(a, b);
+    };
     return [
-      { key: 'waiting', title: t('Ждёт тебя', 'Waiting for you'), hint: t('Здесь нужен твой ответ или решение', 'Your answer or decision is needed'), color: 'var(--warn)', rows: live.filter((b) => (b.status === 'waiting' || b.status === 'blocked') && !turn.has(b.id)).sort((a, b) => (b.reminded ? 1 : 0) - (a.reminded ? 1 : 0) || byWeight(a, b)) },
+      { key: 'waiting', title: t('Ждёт тебя', 'Waiting for you'), hint: t('Здесь нужен твой ответ или решение', 'Your answer or decision is needed'), color: 'var(--warn)', rows: live.filter((b) => (b.status === 'waiting' || b.status === 'blocked') && !turn.has(b.id)).sort(own('waiting', (a, b) => (b.reminded ? 1 : 0) - (a.reminded ? 1 : 0) || byWeight(a, b))) },
       { key: 'turn', title: t('Ты ответил — Claude продолжит', 'You answered — Claude carries on'), hint: awake ? t('Claude уже видит ответ и берётся сам. В чат писать не нужно', 'Claude already sees it and picks it up. No need to write in the chat') : t('Claude продолжит при твоём следующем сообщении в чате', 'Claude continues with your next chat message'), color: 'var(--work)', rows: live.filter((b) => turn.has(b.id)).sort(byWeight) },
-      { key: 'done', title: t('Готово — прими', 'Done — accept'), hint: t('Посмотри и нажми «Принять»: пузырь уйдёт на Изнанку', 'Review and press Accept: the bubble moves to the Underside'), color: 'var(--ok)', rows: live.filter((b) => b.status === 'done' && !turn.has(b.id)).sort(byWeight), action: 'acceptAll' as const },
-      { key: 'working', title: t('В работе', 'In progress'), color: 'var(--work)', rows: live.filter((b) => b.status === 'working' && !heldIds.has(b.id)).sort(byWeight) },
+      { key: 'done', title: t('Готово — прими', 'Done — accept'), hint: t('Посмотри и нажми «Принять»: пузырь уйдёт на Изнанку', 'Review and press Accept: the bubble moves to the Underside'), color: 'var(--ok)', rows: live.filter((b) => b.status === 'done' && !turn.has(b.id)).sort(own('done', byWeight)), action: 'acceptAll' as const },
+      { key: 'working', title: t('В работе', 'In progress'), color: 'var(--work)', rows: live.filter((b) => b.status === 'working' && !heldIds.has(b.id)).sort(own('working', byWeight)) },
       // очередь — в том порядке, в каком Claude возьмёт; перенос строки меняет порядок
       { key: 'ready', title: t('Очередь', 'Queue'), hint: t('Claude берёт по порядку. Перенеси строку — поменяешь порядок', 'Claude takes them in order. Drag a row to reorder'), color: 'var(--info)', rows: live.filter((b) => b.status === 'new' && !heldIds.has(b.id) && !turn.has(b.id) && !idleStep(b)).sort((a, b) => (n(a) === n(b) ? 0 : n(a) - n(b)) || byWeight(a, b)) },
       { key: 'held', title: t('Ждут другой пузырь', 'Waiting on another bubble'), rows: held.sort(byWeight) },
@@ -142,21 +151,26 @@ export function ListView() {
     });
 
   // порядок очереди переносом строки: пока тянешь — порядок свой, отпустил — уходит Claude
-  const readyIds = groups.find((g) => g.key === 'ready')?.rows.filter((b) => spots.has(b.id)).map((b) => b.id) ?? [];
-  const [order, setOrder] = useState<string[] | null>(null);
-  const orderRef = useRef<string[] | null>(null);
+  // и свой порядок разделов «Ждёт тебя», «Готово», «В работе» — тем же переносом (kanban-ticktick)
+  const SORTABLE: Record<string, 'working' | 'waiting' | 'done' | 'queue'> = { ready: 'queue', working: 'working', waiting: 'waiting', done: 'done' };
+  const idsOf = (key: string) => (key === 'ready' ? groups.find((g) => g.key === 'ready')?.rows.filter((b) => spots.has(b.id)).map((b) => b.id) ?? [] : groups.find((g) => g.key === key)?.rows.map((b) => b.id) ?? []);
+  const [order, setOrder] = useState<{ key: string; ids: string[] } | null>(null);
+  const orderRef = useRef<{ key: string; ids: string[] } | null>(null);
   orderRef.current = order;
   const commitOrder = async () => {
-    const ids = orderRef.current;
-    if (!ids || ids.join() === readyIds.join()) return setOrder(null);
+    const o = orderRef.current;
+    if (!o || o.ids.join() === idsOf(o.key).join()) return setOrder(null);
     if (dry()) {
-      say(t('Только показ: в окошке очередь не меняется', 'Preview only: the queue does not change in this window'));
+      say(t('Только показ: в окошке порядок не меняется', 'Preview only: the order does not change in this window'));
       return;
     }
-    // остальная очередь (ждущие другую задачу) остаётся за ними в прежнем порядке
-    const rest = [...spots.entries()].sort((a, b) => a[1].n - b[1].n).map(([id]) => id).filter((id) => !ids.includes(id));
+    const col = SORTABLE[o.key];
     try {
-      await actions.queue([...ids, ...rest]);
+      if (col === 'queue') {
+        // остальная очередь (ждущие другую задачу) остаётся за ними в прежнем порядке
+        const rest = [...spots.entries()].sort((a, b) => a[1].n - b[1].n).map(([id]) => id).filter((id) => !o.ids.includes(id));
+        await actions.queue([...o.ids, ...rest]);
+      } else await actions.order(col, o.ids);
     } catch (e) {
       say(String((e as Error).message || e));
     } finally {
@@ -164,8 +178,63 @@ export function ListView() {
     }
   };
 
+  // ⌘-клик и Shift-клик выделяют строки, полоска сверху — те же действия, что у канбана
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const anchor = useRef<string | null>(null);
+  const pick = (id: string, e: React.MouseEvent) => {
+    setSel((s0) => {
+      const next = new Set(s0);
+      if (e.shiftKey && anchor.current) {
+        const ids = [...document.querySelectorAll<HTMLElement>('.lrow[data-qa]')].map((el) => el.dataset.qa!);
+        const i = ids.indexOf(anchor.current);
+        const j = ids.indexOf(id);
+        if (i >= 0 && j >= 0) {
+          for (const x of ids.slice(Math.min(i, j), Math.max(i, j) + 1)) next.add(x);
+          return next;
+        }
+      }
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+    anchor.current = id;
+  };
+  // стрелки ↑↓ ходят по строкам, Enter открывает отчёт, Esc снимает выделение — без мыши, как в TickTick
+  const [cursor, setCursor] = useState<string | null>(null);
+  const openId = useStore((s) => s.open);
+  useEffect(() => {
+    if (side !== 'front') return;
+    const key = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (openId || /^(INPUT|TEXTAREA)$/.test(el?.tagName ?? '') || el?.isContentEditable || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Escape' && sel.size) {
+        e.stopImmediatePropagation();
+        return setSel(new Set());
+      }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Enter') return;
+      const ids = [...document.querySelectorAll<HTMLElement>('.lrow[data-qa]')].map((x) => x.dataset.qa!);
+      if (!ids.length) return;
+      if (e.key === 'Enter') {
+        if (!cursor || !ids.includes(cursor)) return;
+        e.preventDefault();
+        return actions.openBubble(cursor);
+      }
+      e.preventDefault();
+      const i = cursor ? ids.indexOf(cursor) : -1;
+      const next = ids[Math.max(0, Math.min(ids.length - 1, i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1)))];
+      if (e.shiftKey && cursor) setSel((s0) => new Set([...s0, cursor, next]));
+      setCursor(next);
+      document.querySelector(`.lrow[data-qa="${CSS.escape(next)}"]`)?.scrollIntoView({ block: 'nearest' });
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [side, openId, sel.size, cursor]);
+  useEffect(() => {
+    const live = new Set(groups.flatMap((g) => g.rows.map((b) => b.id)));
+    setSel((s0) => ([...s0].every((id) => live.has(id)) ? s0 : new Set([...s0].filter((id) => live.has(id)))));
+  }, [groups]);
+
   const front = side === 'front';
-  const rowProps = { graph, side, colorBy, turn, fresh, lang };
+  const rowProps = { graph, side, colorBy, turn, fresh, lang, sel, cursor, onPick: front ? pick : undefined, picking: sel.size > 0 };
 
   return (
     <motion.div className="inbox list scroll" initial={shot ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.25 }}>
@@ -173,7 +242,12 @@ export function ListView() {
         <header className={`inbox-head${front ? ' is-quiet' : ''}`}>
           {/* на лицевом списке заголовок и пояснение не нужны: вид уже назван в переключателе наверху (решение 294) */}
           {!front && <h1>{side === 'back' ? t('Изнанка списком', 'The Underside as a list') : t('Список', 'List')}</h1>}
-          {front && (
+          {front && sel.size > 0 && (
+            <AnimatePresence>
+              <SelBar ids={[...sel]} graph={graph} turn={turn} clear={() => setSel(new Set())} />
+            </AnimatePresence>
+          )}
+          {front && !sel.size && (
             // порядок списка — здесь, в самом списке (решение 245), а не в «Виде»
             <div className="vp-seg list-sort" role="radiogroup" aria-label={t('Порядок', 'Order')}>
               {(['sections', 'topics', 'due', 'changed'] as const).map((k) => (
@@ -192,8 +266,9 @@ export function ListView() {
         {total === 0 && <p className="inbox-none">{t('Здесь пока пусто.', 'Nothing here yet.')}</p>}
         {groups.map((g) => {
           const shut = folded.has(g.key);
-          const sortable = front && g.key === 'ready' && readyIds.length > 1;
-          const ids = order ?? readyIds;
+          const own = idsOf(g.key);
+          const sortable = front && listSort === 'sections' && g.key in SORTABLE && own.length > 1;
+          const ids = order?.key === g.key ? order.ids : own;
           return (
             <section key={g.key} id={g.key === 'later-0' ? 'later' : undefined} className={`lgroup${shut ? ' is-shut' : ''}`} style={{ ['--gc' as string]: g.color ?? 'var(--ink-3)' }}>
               <header>
@@ -213,9 +288,9 @@ export function ListView() {
               </header>
               {!shut &&
                 (sortable ? (
-                  <Reorder.Group as="div" axis="y" className="lrows" values={ids} onReorder={setOrder}>
+                  <Reorder.Group as="div" axis="y" className="lrows" values={ids} onReorder={(v) => setOrder({ key: g.key, ids: v })}>
                     {[...ids.map((id) => g.rows.find((b) => b.id === id)!).filter(Boolean), ...g.rows.filter((b) => !ids.includes(b.id))].map((b) => (
-                      <Row key={b.id} b={b} gkey={g.key} n={ids.includes(b.id) ? (order ? ids.indexOf(b.id) + 1 : spots.get(b.id)?.n) : undefined} onDragEnd={() => void commitOrder()} sortable={ids.includes(b.id)} {...rowProps} />
+                      <Row key={b.id} b={b} gkey={g.key} n={g.key !== 'ready' || !ids.includes(b.id) ? undefined : order?.key === 'ready' ? ids.indexOf(b.id) + 1 : spots.get(b.id)?.n} onDragEnd={() => void commitOrder()} sortable={ids.includes(b.id)} {...rowProps} />
                     ))}
                   </Reorder.Group>
                 ) : (
@@ -254,6 +329,10 @@ function Row(p: {
   turn: Set<string>;
   fresh: Set<string>;
   lang: 'ru' | 'en';
+  sel: Set<string>;
+  cursor: string | null;
+  picking: boolean;
+  onPick?: (id: string, e: React.MouseEvent) => void;
 }) {
   const t = useT();
   const { b, graph, side, turn, lang } = p;
@@ -281,8 +360,9 @@ function Row(p: {
     <>
       <button
         className="lrow-main"
-        onClick={() => {
+        onClick={(e) => {
           if (Date.now() - dragged.current < 350) return;
+          if (p.onPick && (e.metaKey || e.ctrlKey || e.shiftKey || p.picking)) return p.onPick(b.id, e);
           actions.openBubble(b.id);
         }}
       >
@@ -331,7 +411,7 @@ function Row(p: {
       )}
     </>
   );
-  const cls = `lrow hue${waits ? ' is-waits' : ''}${p.sortable ? ' is-sortable' : ''}`;
+  const cls = `lrow hue${waits ? ' is-waits' : ''}${p.sortable ? ' is-sortable' : ''}${p.sel.has(b.id) ? ' is-selected' : ''}${p.cursor === b.id ? ' is-cursor' : ''}`;
   const style = { ['--h' as string]: bubbleHue(graph, b, p.colorBy, turn) };
   if (p.sortable)
     return (
@@ -344,7 +424,7 @@ function Row(p: {
         dragListener={false}
         dragControls={controls}
         onPointerDown={(e) => {
-          if (e.button !== 0 || (e.target as HTMLElement).closest('.lrow-act, .tb-done, .lrow-steps')) return;
+          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || (e.target as HTMLElement).closest('.lrow-act, .tb-done, .lrow-steps')) return;
           controls.start(e);
         }}
         onDragStart={() => (dragged.current = Date.now())}

@@ -1569,6 +1569,30 @@ export function screenData(): Plugin {
         });
         return { ok: true };
       }
+      // Свой порядок колонки канбана или раздела списка (kanban-ticktick): «В работе», «Ждёт тебя», «Готово». Пишет то же поле, что `screen order`.
+      case 'order': {
+        const g = readJson<any>(graphFile, null);
+        if (!g) throw new Error('graph.json не найден');
+        const col = String(a.col);
+        if (!['working', 'waiting', 'done'].includes(col)) throw new Error('порядок: колонка working, waiting или done');
+        const ids: string[] = Array.isArray(a.ids) ? [...new Set<string>(a.ids.map(String))].filter((id) => g.bubbles.some((b: any) => b.id === id && !b.archived)) : [];
+        if (!ids.length) throw new Error('порядок: нет задач');
+        const was: string[] | undefined = g.order?.[col] ? [...g.order[col]] : undefined;
+        g.order = { ...(g.order ?? {}), [col]: ids };
+        g.updatedAt = now;
+        writeJson(graphFile, g);
+        remember('order', '', () => {
+          const g2 = readJson<any>(graphFile, null);
+          if (!g2) throw new Error('graph.json не найден');
+          g2.order = { ...(g2.order ?? {}) };
+          if (was) g2.order[col] = was;
+          else delete g2.order[col];
+          if (!Object.keys(g2.order).length) delete g2.order;
+          g2.updatedAt = new Date().toISOString();
+          writeJson(graphFile, g2);
+        });
+        return { ok: true };
+      }
       case 'focus': {
         const g = readJson<any>(graphFile, null);
         if (!g) throw new Error('graph.json не найден');

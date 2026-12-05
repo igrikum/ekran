@@ -26,14 +26,24 @@ const back = data.graph.bubbles.filter((b) => b.archived);
 const withReport = Object.keys(data.reports);
 const count = (html, cls) => (html.match(new RegExp(`class="[^"]*\\b${cls}\\b`, 'g')) ?? []).length;
 
-const dump = (url) => {
+// Chrome без окна иногда виснет на странице насовсем; раньше проверка ждала его без конца,
+// и самопроверка подключённого проекта кончалась «не успела за 12 мин» (журнал проекта, 05.12.2026).
+// Теперь у страницы свой предел, а зависшую открываем ещё раз.
+const PAGE_LIMIT = Math.max(5, Number(process.env.SCREEN_SMOKE_PAGE_SEC) || 60) * 1000;
+const dumpOnce = (url) => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ekran-smoke-'));
   try {
-    const r = spawnSync(CHROME, ['--headless=new', '--use-mock-keychain', '--password-store=basic', '--hide-scrollbars', '--no-first-run', `--user-data-dir=${profile}`, '--window-size=1130,890', '--virtual-time-budget=7000', '--dump-dom', base + url], { encoding: 'utf8', maxBuffer: 64e6 });
-    return r.stdout ?? '';
+    const r = spawnSync(CHROME, ['--headless=new', '--use-mock-keychain', '--password-store=basic', '--hide-scrollbars', '--no-first-run', `--user-data-dir=${profile}`, '--window-size=1130,890', '--virtual-time-budget=7000', '--dump-dom', base + url], { encoding: 'utf8', maxBuffer: 64e6, timeout: PAGE_LIMIT, killSignal: 'SIGKILL' });
+    return { html: r.stdout ?? '', hung: r.error?.code === 'ETIMEDOUT' };
   } finally {
     fs.rmSync(profile, { recursive: true, force: true });
   }
+};
+const dump = (url) => {
+  const first = dumpOnce(url);
+  if (!first.hung) return first;
+  const again = dumpOnce(url);
+  return again.hung ? { html: '', hung: true } : again;
 };
 
 const checks = [
@@ -51,9 +61,9 @@ const checks = [
 
 let bad = 0;
 for (const [name, url, test] of checks) {
-  const html = dump(url);
+  const { html, hung } = dump(url);
   const errors = +(/<html[^>]*data-errors="(\d+)"/.exec(html)?.[1] ?? -1);
-  const verdict = html.length < 2000 ? 'страница не загрузилась' : test(html);
+  const verdict = hung ? `Chrome дважды завис дольше ${PAGE_LIMIT / 1000} с` : html.length < 2000 ? 'страница не загрузилась' : test(html);
   const fail = verdict !== true ? verdict : errors > 0 ? `ошибок на странице: ${errors} — ${/data-last-error="([^"]*)"/.exec(html)?.[1] ?? ''}` : errors < 0 ? 'счётчик ошибок не найден' : null;
   if (fail) bad++;
   console.log(`${fail ? '✗' : '✓'} ${name}${fail ? ' — ' + fail : ''}`);

@@ -68,3 +68,8 @@
 .lrow.is-waits { background: color-mix(in oklab, var(--warn) 6%, transparent); }
 .lrow.is-waits:hover { background: color-mix(in oklab, var(--warn) 10%, transparent); }
 .lrow > .tb-done { margin-right: 2px; }
+
+/* выделение и курсор с клавиатуры (kanban-ticktick): синее кольцо — выбрано, мягкая подложка — здесь стрелки */
+.lrow.is-selected { box-shadow: inset 0 0 0 2px var(--accent); }
+.lrow.is-cursor { background: color-mix(in oklab, var(--accent) 7%, transparent); }
+.inbox-head .kb-sel { width: fit-content; }

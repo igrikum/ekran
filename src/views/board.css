@@ -22,7 +22,7 @@
 .kb-drop { margin: 8px 2px 0; padding: 8px 10px; border-radius: 14px; font-size: 12.5px; font-weight: 620; line-height: 1.3; text-align: center; }
 .kb-col.is-ok .kb-drop { color: color-mix(in oklab, var(--gc) 65%, var(--ink)); border: 1.5px dashed color-mix(in oklab, var(--gc) 60%, transparent); }
 .kb-col.is-no .kb-drop { color: var(--ink-2); border: 1.5px dashed var(--hairline); }
-.kb-cards { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; margin: 4px -4px 0; padding: 6px 4px 72px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.kb-cards { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; margin: 4px -4px 0; padding: 6px 4px 14px; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: thin; }
 .kb-cards > * { flex: none; }
 .kb-empty { margin: 0; padding: 18px 8px; text-align: center; font-size: 12.5px; color: var(--ink-3); border: 1.5px dashed var(--hairline); border-radius: 14px; }
 
@@ -49,8 +49,48 @@
 .kb-cat .dot { flex: none; width: 6px; height: 6px; }
 .kb-when { margin-left: auto; flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* место, куда встанет карточка в очереди: черта между карточками, без сдвига соседей */
-.kb-card.gap-before::before, .kb-card.gap-after::after { content: ''; position: absolute; left: 6px; right: 6px; height: 3px; border-radius: 2px; background: var(--info); box-shadow: 0 0 10px color-mix(in oklab, var(--info) 60%, transparent); pointer-events: none; }
+.kb-card.gap-before::before, .kb-card.gap-after::after { content: ''; position: absolute; left: 6px; right: 6px; height: 3px; border-radius: 2px; background: var(--gc, var(--info)); box-shadow: 0 0 10px color-mix(in oklab, var(--gc, var(--info)) 60%, transparent); pointer-events: none; }
 .kb-card.gap-before::before { top: -6px; }
 .kb-card.gap-after::after { bottom: -6px; }
 .kb-card .tb-done button:first-child { padding: 0 7px; }
 
+
+/* ───── как в TickTick (kanban-ticktick): строка над доской, ⇅, подгруппы, выделение ───── */
+/* строка над доской всегда одной высоты: выделение встаёт на место надписи, а не сдвигает доску */
+.kb-bar { display: flex; align-items: center; gap: 10px; min-height: 38px; margin: 0 0 6px; padding: 0 2px; }
+.kb-bar .kb-sleep { margin: 0; font-size: 13px; }
+.kb-view { position: relative; margin-left: auto; }
+.kb-view-btn { width: 34px; height: 34px; border-radius: 12px; display: grid; place-items: center; color: var(--ink-2); background: var(--card); box-shadow: inset 0 0 0 0.5px var(--hairline); transition: color 0.15s, background 0.15s, box-shadow 0.15s; }
+.kb-view-btn:hover, .kb-view-btn.on { color: var(--accent); }
+/* выбрана не обычная сортировка — значок окрашен: видно, что доска разложена по-другому */
+.kb-view-btn.is-set { color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 45%, transparent); }
+.kb-view-menu { position: absolute; z-index: 40; top: 42px; right: 0; width: 290px; padding: 10px 10px 8px; border-radius: 18px; transform-origin: top right; }
+.kb-view-menu h6 { margin: 4px 6px 6px; font-size: 11.5px; font-weight: 620; color: var(--ink-3); }
+.kb-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 2px 8px; }
+.kb-chips button { height: 28px; padding: 0 11px; border-radius: 9px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); background: var(--fill); transition: background 0.15s, color 0.15s; }
+.kb-chips button:hover { color: var(--ink); background: var(--fill-2); }
+.kb-chips button.on { color: #fff; background: var(--accent); }
+:root[data-theme='dark'] .kb-chips button.on { color: #10121a; }
+.kb-view-reset { display: block; width: 100%; margin-top: 2px; padding: 7px 8px; border-radius: 10px; text-align: left; font-size: 12.5px; color: var(--accent); }
+.kb-view-reset:hover { background: var(--fill); }
+
+.kb-sel { display: flex; align-items: center; gap: 6px; padding: 3px 4px 3px 12px; border-radius: 14px; background: var(--card); box-shadow: 0 6px 16px -10px rgba(20, 24, 50, 0.35), inset 0 0 0 1px color-mix(in oklab, var(--accent) 40%, transparent); }
+.kb-sel-n { font-size: 13px; font-weight: 650; color: var(--accent); margin-right: 4px; }
+.kb-sel button { height: 30px; padding: 0 10px; border-radius: 10px; display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 620; color: var(--ink); background: var(--fill); }
+.kb-sel button:hover { background: var(--fill-2); }
+.kb-sel .kb-sel-x { width: 30px; padding: 0; justify-content: center; color: var(--ink-3); background: none; }
+.kb-card.is-selected { box-shadow: 0 0 0 2px var(--accent), 0 6px 16px -10px rgba(20, 24, 50, 0.35); }
+
+/* подгруппа в колонке: стрелка, имя, серый счётчик — как «Today 1 / Completed 10» у TickTick */
+.kb-sub { display: flex; flex-direction: column; gap: 8px; }
+.kb-sub + .kb-sub, .kb-card + .kb-sub { margin-top: 4px; }
+.kb-sub-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 6px; border-radius: 9px; font-size: 12px; font-weight: 640; color: var(--ink-3); text-align: left; }
+.kb-sub-head:hover { color: var(--ink-2); background: var(--fill); }
+.kb-sub-head em { font-style: normal; font-weight: 500; }
+.kb-sub-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-sub-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: oklch(0.62 0.15 var(--h)); }
+.kb-sub.is-bad .kb-sub-head { color: var(--bad); }
+.kb-card.is-blocked { background: color-mix(in oklab, var(--bad) 8%, var(--card)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--bad) 38%, transparent); }
+/* принятое сегодня — бледное и зачёркнутое: итог дня, а не работа */
+.kb-card.is-past { cursor: pointer; opacity: 0.62; }
+.kb-card.is-past header b { font-weight: 560; text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--ink) 35%, transparent); }

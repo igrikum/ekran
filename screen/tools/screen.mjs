@@ -968,10 +968,13 @@ const isContentBlock = (b) => !['needs', 'checklist', 'files', 'timeline', 'sour
 function applyReportPatch(prev, p, problems) {
   const blocks = prev.blocks.map((b) => JSON.parse(JSON.stringify(b)));
   const at = (bid) => blocks.findIndex((b) => b.id === bid);
-  const names = () => blocks.map((b) => b.id).join(', ');
+  const names = () => blocks.map((b) => b.id).filter(Boolean).join(', ');
   // куда встать «после части»: после неё самой и её сносок
+  // у только что дописанной части имени ещё нет: без этой проверки undefined === undefined
+  // проскакивал весь отчёт, и вторая часть с тем же after уходила в конец (журнал проекта, 05.12.2026)
   const afterOf = (i) => {
     let k = i + 1;
+    if (blocks[i].id == null) return k;
     while (k < blocks.length && blocks[k].under === blocks[i].id) k++;
     return k;
   };
@@ -1580,6 +1583,21 @@ function packWishes(items, out) {
 /** Где искать пожелания: эта папка данных и все подключённые проекты. */
 const wishPlaces = (list = regLoad().filter((x) => fs.existsSync(path.join(x.data, 'attached.json')))) => [{ dir: DATA, from: wishName(DATA) }, ...list.map((x) => ({ dir: x.data, from: x.title || x.name || wishName(x.data) }))];
 
+/**
+ * Ход идёт в отдельном чате, а не в главном. Отметка «ход идёт» нужна только главному: по ней сторож не будит его посреди работы.
+ * Отдельные чаты получают сообщения каждые пару минут и, ставя её, глушили сторожа на 20 минут (журнал проекта, 04.12.2026).
+ */
+function sideTurn(input) {
+  const sid = (input && typeof input === 'object' && input.session_id) || process.env.CLAUDE_CODE_SESSION_ID || '';
+  if (!sid) return false;
+  try {
+    const chats = JSON.parse(fs.readFileSync(F.chats, 'utf8'));
+    return Array.isArray(chats) && chats.some((c) => c.session === sid);
+  } catch {
+    return false;
+  }
+}
+
 function wakeItems() {
   pullFeedback();
   const o = overview();
@@ -1926,7 +1944,7 @@ function reportProblems(r, id) {
   const out = [];
   if (r.bubbleId !== id) out.push(Ts(`отчёт ${id}: bubbleId «${r.bubbleId}» не совпадает с пузырём`, `report ${id}: bubbleId "${r.bubbleId}" does not match the bubble`));
   if (!r.tldr) out.push(Ts(`отчёт ${id}: нет tldr`, `report ${id}: no tldr`));
-  if (!FORMS.includes(r.form)) out.push(Ts(`отчёт ${id}: неизвестная форма «${r.form}» (${FORMS.join(', ')})`, `report ${id}: unknown form "${r.form}" (${FORMS.join(', ')})`));
+  if (!FORMS.includes(r.form)) out.push(r.form == null ? Ts(`отчёт ${id}: нет поля form — какой это отчёт (${FORMS.join(', ')})`, `report ${id}: no form field — what kind of report this is (${FORMS.join(', ')})`) : Ts(`отчёт ${id}: неизвестная форма «${r.form}» (${FORMS.join(', ')})`, `report ${id}: unknown form "${r.form}" (${FORMS.join(', ')})`));
   if (!Array.isArray(r.blocks) || !r.blocks.length) out.push(Ts(`отчёт ${id}: нет блоков`, `report ${id}: no blocks`));
   const seen = new Set();
   const hasMedia = (src) => /^(https?:|data:|\/)/.test(src) || fs.existsSync(path.join(F.media, src));
@@ -2121,6 +2139,38 @@ const nowPhrase = (ev) => {
   else return null;
   return text.length > 90 ? `${text.slice(0, 89).trimEnd()}…` : text;
 };
+
+/**
+ * Главный чат будит помощника, который уже закончил (SendMessage на его номер): тот снова работает,
+ * а хук Agent этого не видит — без записи пузырь стоит «в работе» без значка, и сторож гонит чат (05.12.2026).
+ * Снимет запись SubagentStop, как у обычного помощника.
+ */
+function wokeHelper(ev) {
+  if (ev.agent_id || ev.tool_name !== 'SendMessage' || (ev.hook_event_name ?? 'PreToolUse') !== 'PreToolUse') return;
+  const to = String(ev.tool_input?.to ?? '');
+  if (!/^a[0-9a-f]{12,}$/.test(to)) return;
+  const release = acquire(DATA, 'хук: помощники', 2000);
+  try {
+    let all = [];
+    try {
+      all = JSON.parse(fs.readFileSync(F.helpers, 'utf8'));
+    } catch {
+      all = [];
+    }
+    if (!Array.isArray(all)) all = [];
+    const g = loadGraph();
+    const working = g.bubbles.filter((b) => !b.archived && b.status === 'working').sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt));
+    const bubble = (g.focus?.id && working.find((b) => b.id === g.focus.id)?.id) || working[0]?.id || null;
+    const title = String(ev.tool_input?.summary ?? 'Помощник продолжает').replace(/\s+/g, ' ').trim().slice(0, 80);
+    all = all.filter((h) => h.id !== to);
+    all.push({ id: to, title, kind: 'resumed', bubble, at: now() });
+    write(F.helpers, all);
+  } catch {
+    /* хук не должен мешать работе */
+  } finally {
+    release();
+  }
+}
 
 /** Команда терминала обычными словами — для программ, которые не пишут к команде описания (Codex, Antigravity). */
 function cmdPhrase(raw) {
@@ -2327,6 +2377,16 @@ async function selfcheckRun() {
       ];
   const failed = [];
   const skipped = [];
+  // Шаг не успел за отведённое время — чаще всего компьютер был занят (много чатов, браузер; замечание из подключённого проекта, 05.12.2026:
+  // «ложная тревога… нагрузка около 7.5»). Первый раз — не поломка: запоминаем и ждём следующей перепроверки.
+  // Тревога — только если тот же шаг не успел и в прошлый раз.
+  let prevSlow = [];
+  try {
+    prevSlow = JSON.parse(fs.readFileSync(F.health, 'utf8')).slow ?? [];
+  } catch {
+    prevSlow = [];
+  }
+  const slow = [];
   for (const st of steps) {
     if (st.run) {
       let problems = [];
@@ -2355,7 +2415,11 @@ async function selfcheckRun() {
       await new Promise((res) => setTimeout(res, 90e3));
       r = await sh(st.cmd);
     }
-    if (!r.ok) failed.push({ name: st.name, detail: (r.cut ? `не успела закончиться за ${Math.round(budget / 60e3)} мин работы` : r.out.split('\n').filter((l) => /✗|НЕ ПРОШЛО|Error|ошибк/i.test(l)).slice(0, 6).join('; ') || r.out.slice(-400)).replace(/\s+/g, ' ').slice(0, 600) });
+    if (!r.ok && r.cut && !prevSlow.includes(st.name)) {
+      slow.push(st.name);
+      continue;
+    }
+    if (!r.ok) failed.push({ name: st.name, detail: (r.cut ? `не успела закончиться за ${Math.round(budget / 60e3)} мин работы — второй раз подряд` : r.out.split('\n').filter((l) => /✗|НЕ ПРОШЛО|Error|ошибк/i.test(l)).slice(0, 6).join('; ') || r.out.slice(-400)).replace(/\s+/g, ' ').slice(0, 600) });
   }
   const at = now();
   const took = Math.round((Date.now() - t0) / 1000);
@@ -2394,11 +2458,11 @@ async function selfcheckRun() {
       open.updatedAt = g.updatedAt = at;
       write(F.graph, g);
     }
-    fs.writeFileSync(F.health, JSON.stringify({ at, ok: !failed.length, took, steps: steps.map((x) => x.name), failed, ...(skipped.length ? { skipped } : {}), ...(bubbleId ? { bubble: bubbleId } : {}) }));
+    fs.writeFileSync(F.health, JSON.stringify({ at, ok: !failed.length, took, steps: steps.map((x) => x.name), failed, ...(skipped.length ? { skipped } : {}), ...(slow.length ? { slow } : {}), ...(bubbleId ? { bubble: bubbleId } : {}) }));
   } finally {
     release();
   }
-  console.log(failed.length ? `перепроверка НЕ прошла (${took} с): ${failed.map((f) => `${f.name} — ${f.detail}`).join(' | ')}\nзаведён пузырь ${bubbleId} · ${URL_BASE}/#/b/${bubbleId}` : `перепроверка прошла (${took} с): ${steps.map((x) => x.name).join(', ')}${up ? '' : ' — страницы экрана не проверялись: экран не запущен'}${skipped.length ? ` — не проверено, мешал сон компьютера: ${skipped.join(', ')}` : ''}`);
+  console.log(failed.length ? `перепроверка НЕ прошла (${took} с): ${failed.map((f) => `${f.name} — ${f.detail}`).join(' | ')}\nзаведён пузырь ${bubbleId} · ${URL_BASE}/#/b/${bubbleId}` : `перепроверка прошла (${took} с): ${steps.map((x) => x.name).join(', ')}${up ? '' : ' — страницы экрана не проверялись: экран не запущен'}${skipped.length ? ` — не проверено, мешал сон компьютера: ${skipped.join(', ')}` : ''}${slow.length ? ` — не успела, компьютер занят: ${slow.join(', ')}; тревога — только если не успеет и в следующий раз` : ''}`);
 }
 
 /* Что задача трогала (решение 233): Claude пишет или правит файл (Write / Edit / MultiEdit / NotebookEdit) —
@@ -3113,6 +3177,7 @@ const commands = {
 Обслуживание
   rule [add "…" --quote "слова" | drop <№> | set <№> "…" | iron <№> --pattern "…" [--say "…"] [--off]]   правила пользователя: его замечания, общие для всех проектов. На экране видны в настройках; железное (iron) проверяет сам Экран
   queue [<id> <id> …] [--clear]   очередь новых задач: показать или задать порядок. Место в очереди пользователь видит цифрой на пузыре
+  order <working|waiting|done> [<id> …] [--clear]   свой порядок колонки канбана и раздела списка: показать или задать (первые — сверху). Очередь — screen queue
   selfcheck                      перепроверка: программа сама пробует свои команды, данные и страницы; не прошло — красный пузырь первым в очереди
   watch [--quiet <сек>] [--timeout <сек>] [--rewake]   сторож: ждёт действия пользователя на экране, печатает его и выходит. Обычно его держит хук конца хода (--rewake, решение 305); руками — в фоне
   wake [on|off]                 включить или выключить «Экран отвечает сам» (без слова — показать, как сейчас)
@@ -3211,8 +3276,8 @@ const commands = {
     // Хук «пользователь отправил сообщение» сам сохраняет его текст: «Входящие» полны, даже если Claude забыл.
     if (opt.hook && process.env.SCREEN_OFF === '1') return;
     let saved = '';
+    let input = {};
     if (opt.hook === 'UserPromptSubmit') {
-      let input = {};
       try {
         input = JSON.parse(stdin() || '{}');
       } catch {
@@ -3246,12 +3311,12 @@ const commands = {
       // Уведомление о фоновой задаче — не слово человека: подсказку не печатаем. Таких событий две трети,
       // и каждая подсказка ложилась в память разговора (замер лимитов 01.12.2026). Что сделал человек, скажет сам сторож.
       if (isNotice(input.prompt)) {
-        saveWatch({ turn: new Date().toISOString() });
+        if (!sideTurn(input)) saveWatch({ turn: new Date().toISOString() });
         return;
       }
     }
     // ход начался: пока он идёт, экран честно пишет «Claude уже берётся», даже если сторож между событиями не запущен
-    if (opt.hook) saveWatch({ turn: new Date().toISOString() });
+    if (opt.hook && !sideTurn(input)) saveWatch({ turn: new Date().toISOString() });
     emit((saved ? `${saved}\n` : '') + pulseText(!!opt.hook), opt.hook);
   },
 
@@ -3390,6 +3455,23 @@ const commands = {
       write(F.graph, g);
     }
     console.log(queueText(g) || 'очередь пуста: новых задач нет');
+  },
+
+  order({ pos, opt }) {
+    const g = loadGraph();
+    const col = need(pos[0], 'колонка: working, waiting или done');
+    if (!['working', 'waiting', 'done'].includes(col)) fail('колонка: working, waiting или done (очередь — screen queue)');
+    const ids = pos.slice(1);
+    if (ids.length || opt.clear) {
+      for (const id of ids) if (find(g, id).archived) fail(`${id}: на Изнанке`);
+      g.order = { ...(g.order ?? {}), [col]: opt.clear ? [] : ids };
+      if (!g.order[col].length) delete g.order[col];
+      if (!Object.keys(g.order).length) delete g.order;
+      g.updatedAt = now();
+      write(F.graph, g);
+    }
+    const list = g.order?.[col] ?? [];
+    console.log(list.length ? list.map((id, i) => `${i + 1}. ${id}`).join('\n') : 'своего порядка нет: колонка идёт по весу');
   },
 
   ready() {
@@ -5000,7 +5082,7 @@ const commands = {
       const side = read(F.sidechats, []);
       const title = typeof opt.title === 'string' && opt.title.trim() ? opt.title.trim() : b.title;
       write(F.sidechats, [...(Array.isArray(side) ? side : []).filter((c) => c.app !== app), { app, bubble: bid, title, since: now() }]);
-      return console.log(`запомнил: чат ${app} ведёт «${b.title}» — уберёшь в архив, когда пузырь примут`);
+      return console.log(`запомнил: чат ${app} ведёт «${b.title}» — уберёшь в архив, когда пузырь примут\n  Первая команда того чата — screen chat ${bid}: без неё он считается главным, перехватывает сторожа и не слышит слов из своего пузыря.`);
     }
     if (pos[0] === 'forget') {
       if (!pos[1]) fail('нужно: screen chat forget <номер чата в приложении>');
@@ -5134,6 +5216,7 @@ const commands = {
       // чат сделал шаг — значит, лимит уже не мешает
       if (!ev.agent_id) clearPause(String(ev.session_id ?? ''));
       noteTouched(ev);
+      wokeHelper(ev);
       const text = nowPhrase(ev);
       if (!text) return;
       const cur = load();
@@ -5911,8 +5994,14 @@ const commands = {
       const texts = [...(r.tldr !== prev?.tldr ? [r.tldr] : []), ...(typeof opt.what === 'string' ? [opt.what] : []), ...fresh.flatMap(ironBlockTexts)];
       problems.push(...ironProblems(texts, 'report'));
     }
-    // текст без текста: частая описка — поле text вместо md; на экране такая часть пустая
+    // текст без текста: частая описка — поле text вместо md; на экране такая часть пустая.
+    // Смысл тут однозначный, поэтому текст переносим сами, а не отказываем (журналы проектов, 05.12.2026: отказ стоил лишнего захода)
     const had = new Set(prevBlocks.map((x) => x.id));
+    for (const b of r.blocks ?? [])
+      if (b.type === 'text' && !String(b.md ?? '').trim() && typeof b.text === 'string' && b.text.trim()) {
+        b.md = b.text;
+        delete b.text;
+      }
     for (const b of r.blocks ?? [])
       if (b.type === 'text' && !had.has(b.id) && !String(b.md ?? '').trim()) problems.push(Ts(`блок ${b.id}: текст пустой — он пишется в поле md${b.text ? ' (сейчас он лежит в поле text)' : ''}`, `block ${b.id}: the text is empty — it goes in the md field${b.text ? ' (now it is in the text field)' : ''}`));
     // словарь отчёта: ярлык части — только из этого списка

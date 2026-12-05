@@ -128,6 +128,8 @@ export interface Graph {
   focus?: { id: string; at: string } | null;
   /** Порядок, в котором Claude возьмёт новые задачи, если он задан явно (screen queue). Остальные встают следом по весу. */
   queue?: string[];
+  /** Свой порядок карточек в колонках канбана и разделах списка (перенос мышью, screen order). Очередь — в queue. */
+  order?: Partial<Record<'working' | 'waiting' | 'done', string[]>>;
   categories: Category[];
   /** Темы проекта. Если заведены, пузыри делятся по ним, а не по виду работы. */
   topics?: Topic[];

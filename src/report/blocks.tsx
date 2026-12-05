@@ -193,11 +193,12 @@ function textRuns(p: string): { kind: RunKind; lines: string[] }[] {
 }
 
 function Text({ md }: { md: string }) {
-  const paras = md.split(/\n{2,}/);
+  // блок кода ```…``` — рамкой с моноширинным текстом, а не значками (журнал проекта, 04.12.2026)
+  const parts = md.split(/^```[^\n]*\n([\s\S]*?)^```[ \t]*$/m);
   return (
     <div className="b-text selectable">
-      {paras.flatMap((p, i) => textRuns(p).map((r, k) => {
-        const key = `${i}-${k}`;
+      {parts.flatMap((part, n) => (n % 2 === 1 ? [<pre key={`code-${n}`} className="b-text-code"><code>{part.replace(/\n$/, '')}</code></pre>] : part.split(/\n{2,}/).flatMap((p, i) => textRuns(p).map((r, k) => {
+        const key = `${n}-${i}-${k}`;
         if (r.kind === 'h') return <h4 key={key} className="b-text-h"><Inline text={r.lines[0].replace(/^#{1,6}\s+/, '')} /></h4>;
         if (r.kind === 'table') {
           const cells = (l: string) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
@@ -244,7 +245,7 @@ function Text({ md }: { md: string }) {
             ))}
           </p>
         );
-      }))}
+      }))))}
     </div>
   );
 }

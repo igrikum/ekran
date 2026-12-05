@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { actions, set, useStore, useT } from '../store';
-import { byTopic, changesSince, dueInfo, goalProgress, groupMembers, groupsOf, remindWhen, splitRemindSpeech } from '../lib';
+import { actions, get, set, useStore, useT } from '../store';
+import { byTopic, changesSince, dueInfo, goalProgress, groupMembers, groupsOf, queueOf, remindWhen, splitRemindSpeech } from '../lib';
 import { MicButton } from './MicButton';
 import { Icon } from './Icon';
 import { BubbleActions } from './BubbleActions';
@@ -25,6 +25,8 @@ function Menu({ id, x, y, at }: { id: string; x: number; y: number; at?: boolean
   const unread = useStore((s) => s.unread);
   const isUnread = useMemo(() => changesSince(graph, comments, since, 'ru', acks, unread).some((c) => c.bubble.id === id), [graph, comments, since, acks, unread, id]);
   const b = graph.bubbles.find((v) => v.id === id);
+  // «Наверх» — только в канбане и списке, где у колонки и раздела есть свой порядок (kanban-ticktick)
+  const where = useStore((s) => s.view);
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x, y });
   const close = () => set({ menu: null });
@@ -114,6 +116,32 @@ function Menu({ id, x, y, at }: { id: string; x: number; y: number; at?: boolean
             <Icon name="pin" size={16} />
             {b.pinned ? t('Открепить: вернуть на граф', 'Unpin: back to the graph') : t('Закрепить слева', 'Pin to the side')}
           </button>
+          {(where === 'board' || where === 'list') &&
+            (() => {
+              const spots = queueOf(graph);
+              const col = spots.has(b.id) ? 'queue' : b.status === 'working' ? 'working' : b.status === 'waiting' || b.status === 'blocked' ? 'waiting' : b.status === 'done' ? 'done' : null;
+              if (!col) return null;
+              const first = col === 'queue' ? [...spots.entries()].sort((a, c) => a[1].n - c[1].n)[0]?.[0] === b.id : graph.order?.[col]?.[0] === b.id;
+              if (first) return null;
+              const up = () => {
+                if (col === 'queue') {
+                  const rest = [...spots.entries()].sort((a, c) => a[1].n - c[1].n).map(([k]) => k).filter((k) => k !== b.id);
+                  return actions.queue([b.id, ...rest]);
+                }
+                if (where === 'board' && get().boardSort !== 'own') set({ boardSort: 'own' });
+                return actions.order(col, [b.id, ...(graph.order?.[col] ?? []).filter((k) => k !== b.id)]);
+              };
+              return (
+                <button
+                  role="menuitem"
+                  data-hint={col === 'queue' ? t('Claude возьмёт эту задачу следующей.', 'Claude takes this task next.') : t('Карточка встанет первой в своей колонке и останется там, пока не передвинешь.', 'The card goes first in its column and stays there until you move it.')}
+                  onClick={run(up)}
+                >
+                  <Icon name="up" size={16} />
+                  {col === 'queue' ? t('Взять следующей', 'Take it next') : t('Наверх колонки', 'To the top')}
+                </button>
+              );
+            })()}
           {/* «Разбить на части» убран из меню по слову пользователя (01.12.2026: «Убрать совсем»); большие задачи Claude делит сам — screen goal */}
           <button role="menuitem" data-hint={t('Синяя точка на пузыре значит «есть новое». Убери её или верни, чтобы не забыть заглянуть.', 'The blue dot on a bubble means "something new". Clear it, or bring it back so you remember to look.')} onClick={run(() => (isUnread ? actions.ack(b.id) : actions.unread(b.id)))}>
             <i className={`qmenu-dot${isUnread ? ' off' : ''}`} />
