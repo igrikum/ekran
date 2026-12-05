@@ -142,6 +142,17 @@ const regLoad = () => {
     return [];
   }
 };
+/** Куда можно перенести пузырь: подключённые проекты и основной Экран, кроме этого самого. */
+const moveTargets = () => {
+  const list = regLoad().map((r) => ({ name: r.name, title: r.title ?? r.name, data: r.data, port: r.port }));
+  try {
+    const home = fs.readFileSync(FEEDBACK_HOME, 'utf8').trim();
+    if (home && !list.some((x) => path.resolve(x.data) === path.resolve(home))) list.push({ name: 'home', title: read(path.join(home, 'graph.json'), {})?.project?.name ?? 'Экран', data: home, port: null });
+  } catch {
+    /* основной Экран неизвестен */
+  }
+  return list.filter((x) => x.data && fs.existsSync(path.join(x.data, 'graph.json')) && path.resolve(x.data) !== path.resolve(DATA));
+};
 const regSave = (list) => {
   fs.mkdirSync(path.dirname(REGISTRY), { recursive: true });
   const tmp = `${REGISTRY}.${process.pid}.tmp`;
@@ -3178,6 +3189,7 @@ const commands = {
   rule [add "…" --quote "слова" | drop <№> | set <№> "…" | iron <№> --pattern "…" [--say "…"] [--off]]   правила пользователя: его замечания, общие для всех проектов. На экране видны в настройках; железное (iron) проверяет сам Экран
   queue [<id> <id> …] [--clear]   очередь новых задач: показать или задать порядок. Место в очереди пользователь видит цифрой на пузыре
   order <working|waiting|done> [<id> …] [--clear]   свой порядок колонки канбана и раздела списка: показать или задать (первые — сверху). Очередь — screen queue
+  move <id> --to <проект> [--as <id>] [--topic …] [--category …]   перенести пузырь с отчётом, картинками и комментариями в Экран другого проекта; здесь он уйдёт на Изнанку с пометкой, куда переехал
   selfcheck                      перепроверка: программа сама пробует свои команды, данные и страницы; не прошло — красный пузырь первым в очереди
   watch [--quiet <сек>] [--timeout <сек>] [--rewake]   сторож: ждёт действия пользователя на экране, печатает его и выходит. Обычно его держит хук конца хода (--rewake, решение 305); руками — в фоне
   wake [on|off]                 включить или выключить «Экран отвечает сам» (без слова — показать, как сейчас)
@@ -3768,6 +3780,114 @@ const commands = {
     write(F.graph, g);
     console.log(`${b.id}: убран на Изнанку${kids.length ? ` вместе с ${kids.length} ${plural(kids.length, 'шагом', 'шагами', 'шагами')}` : ''}${opt.reason ? '' : '\n⚠ причина не указана (--reason): пользователю будет непонятно, почему пузырь исчез'}`);
     if (b.goal) autopilotAfterStep(b.goal);
+  },
+
+  /**
+   * Перенос пузыря в Экран другого проекта: пузырь, отчёт, его картинки и комментарии.
+   * Здесь пузырь уходит на Изнанку с пометкой, куда переехал (замечание из подключённого проекта, 05.12.2026:
+   * переносили руками — add, report, копия картинок, — и история оставалась на старом месте).
+   * Запись в чужие данные делает сам Экран того проекта (move-in): тот же порядок записи и та же защита от двух команд разом.
+   */
+  move({ pos, opt }) {
+    const id = need(pos[0], T('id пузыря', 'bubble id'));
+    if (typeof opt.to !== 'string' || !opt.to.trim()) fail(Ts(`куда перенести: --to <проект>. Проекты: ${moveTargets().map((t) => `«${t.title}»`).join(', ') || 'нет подключённых'}`, `where to move it: --to <project>. Projects: ${moveTargets().map((t) => `"${t.title}"`).join(', ') || 'none attached'}`));
+    const g = loadGraph();
+    const b = find(g, id);
+    if (b.archived) fail(Ts(`${id} на Изнанке; сначала ${asCmd('screen restore')} ${id}`, `${id} is on the Underside; first ${asCmd('screen restore')} ${id}`));
+    const kids = g.bubbles.filter((x) => x.goal === id && !x.archived);
+    if (kids.length) fail(Ts(`${id} — цель с шагами (${kids.map((x) => x.id).join(', ')}): переноси шаги по одному или убери их`, `${id} is a goal with steps (${kids.map((x) => x.id).join(', ')}): move the steps one by one or remove them`));
+    const want = opt.to.trim().toLowerCase();
+    const all = moveTargets();
+    const t = all.find((x) => x.name.toLowerCase() === want || x.title.toLowerCase() === want) ?? (all.filter((x) => x.title.toLowerCase().includes(want)).length === 1 ? all.find((x) => x.title.toLowerCase().includes(want)) : null);
+    if (!t) fail(Ts(`проекта «${opt.to}» нет. Есть: ${all.map((x) => `«${x.title}» (${x.name})`).join(', ')}`, `there is no project "${opt.to}". There are: ${all.map((x) => `"${x.title}" (${x.name})`).join(', ')}`));
+    const report = read(path.join(F.reports, `${id}.json`), null);
+    const comments = loadComments().filter((c) => c.bubbleId === id);
+    // картинки и ролики: любая строка в пузыре, отчёте и комментариях, которая называет файл из media
+    const files = new Set();
+    const walk = (v) => {
+      if (typeof v === 'string') {
+        const rel = v.replace(/^\/?media\//, '').split(/[?#]/)[0];
+        if (rel && !rel.includes('..') && !path.isAbsolute(rel) && rel.length < 400) {
+          const abs = path.join(F.media, rel);
+          try {
+            if (fs.statSync(abs).isFile()) files.add(rel);
+          } catch {
+            /* не файл */
+          }
+        }
+      } else if (Array.isArray(v)) v.forEach(walk);
+      else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+    };
+    walk(b);
+    walk(report);
+    walk(comments);
+    const topic = (g.topics ?? []).find((x) => x.id === b.topic);
+    const pkg = { from: { title: g.project?.name ?? '', id }, topicTitle: topic?.title ?? null, bubble: b, report, comments, media: [...files].map((rel) => ({ rel, abs: path.join(F.media, rel) })) };
+    const tmp = path.join(os.tmpdir(), `ekran-move-${process.pid}-${Date.now()}.json`);
+    fs.writeFileSync(tmp, JSON.stringify(pkg));
+    const args = [fileURLToPath(import.meta.url), 'move-in', tmp];
+    for (const k of ['as', 'topic', 'category']) if (typeof opt[k] === 'string') args.push(`--${k}`, opt[k]);
+    const r = spawnSync(process.execPath, args, { encoding: 'utf8', env: { ...process.env, SCREEN_DATA: t.data, SCREEN_OFF: '1', SCREEN_PORT: String(t.port ?? '') } });
+    fs.rmSync(tmp, { force: true });
+    const said = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim();
+    if (r.status !== 0) fail(Ts(`не перенесён — в «${t.title}» ничего не записано, здесь всё как было:\n${said}`, `not moved — nothing was written in "${t.title}", everything here is as it was:\n${said}`));
+    const newId = /→ ([a-z0-9-]+)/.exec(said)?.[1] ?? id;
+    console.log(said);
+    commands.archive({ pos: [id], opt: { reason: Ts(`перенесён в проект «${t.title}» (${newId})`, `moved to the project "${t.title}" (${newId})`) } });
+  },
+
+  /** Вторая половина move: работает уже в данных проекта, куда переносим (SCREEN_DATA). Руками не вызывается. */
+  'move-in'({ pos, opt }) {
+    const pkg = read(need(pos[0], T('файл переноса', 'move file')), null);
+    if (!pkg?.bubble) fail(T('файл переноса пустой', 'the move file is empty'));
+    const g = loadGraph();
+    const newId = typeof opt.as === 'string' ? opt.as : pkg.bubble.id;
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(newId)) fail(Ts('id — латиницей в нижнем регистре, цифры и дефисы', 'id — lowercase Latin letters, digits and hyphens'));
+    if (allBubbles(g).some((x) => x.id === newId)) fail(Ts(`пузырь «${newId}» там уже есть — дай новое имя: --as <id>`, `the bubble "${newId}" is already there — give a new name: --as <id>`));
+    const problems = [];
+    let category = pkg.bubble.category;
+    if (!g.categories.some((c) => c.id === category)) {
+      if (typeof opt.category === 'string' && g.categories.some((c) => c.id === opt.category)) category = opt.category;
+      else problems.push(Ts(`категории «${category}» там нет — укажи --category: ${g.categories.map((c) => c.id).join(', ')}`, `there is no category "${category}" there — give --category: ${g.categories.map((c) => c.id).join(', ')}`));
+    }
+    let topic;
+    const topics = g.topics ?? [];
+    if (topics.length) {
+      const byWord = (w) => topics.find((x) => x.id === w || (x.title && x.title.toLowerCase() === String(w).toLowerCase()));
+      topic = (typeof opt.topic === 'string' ? byWord(opt.topic) : null) ?? (pkg.topicTitle ? byWord(pkg.topicTitle) : null);
+      if (!topic) problems.push(Ts(`о чём задача там: --topic, темы: ${topics.map((x) => `${x.id}${x.title ? ` «${x.title}»` : ''}`).join(', ')}`, `what the task is about there: --topic, topics: ${topics.map((x) => `${x.id}${x.title ? ` "${x.title}"` : ''}`).join(', ')}`));
+    }
+    const copies = [];
+    for (const m of pkg.media ?? []) {
+      const dest = path.join(F.media, m.rel);
+      if (!fs.existsSync(m.abs)) problems.push(Ts(`нет файла ${m.abs}`, `no file ${m.abs}`));
+      else if (fs.existsSync(dest)) {
+        if (!fs.readFileSync(dest).equals(fs.readFileSync(m.abs))) problems.push(Ts(`там уже есть другой файл media/${m.rel}`, `there is already a different file media/${m.rel} there`));
+      } else copies.push([m.abs, dest]);
+    }
+    if (problems.length) fail(problems.join('\n'));
+    for (const [from, to] of copies) {
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.copyFileSync(from, to);
+    }
+    const at = now();
+    const b = { ...pkg.bubble, id: newId, category, updatedAt: at };
+    for (const k of ['goal', 'step', 'pinned', 'parallel', 'autopilot', 'alarm', 'demo', 'reminded', 'archived']) delete b[k];
+    if (topic) b.topic = topic.id;
+    else delete b.topic;
+    if (b.status === 'working') b.status = 'new';
+    b.history = [...(b.history ?? []), { at, type: 'note', by: 'claude', note: Ts(`перенесён из проекта «${pkg.from.title}» (${pkg.from.id})`, `moved from the project "${pkg.from.title}" (${pkg.from.id})`) }];
+    if (pkg.report) write(path.join(F.reports, `${newId}.json`), { ...pkg.report, bubbleId: newId });
+    if (pkg.comments?.length) {
+      const all = loadComments();
+      const have = new Set(all.map((c) => c.id));
+      for (const c of pkg.comments) if (!have.has(c.id)) all.push({ ...c, bubbleId: newId });
+      write(F.comments, all);
+    }
+    g.bubbles.push(b);
+    g.updatedAt = at;
+    write(F.graph, g);
+    console.log(Ts(`перенесён в «${g.project?.name ?? ''}»: ${pkg.from.id} → ${newId} (отчёт: ${pkg.report ? 'да' : 'нет'}, файлов: ${pkg.media?.length ?? 0}, комментариев: ${pkg.comments?.length ?? 0})`, `moved to "${g.project?.name ?? ''}": ${pkg.from.id} → ${newId} (report: ${pkg.report ? 'yes' : 'no'}, files: ${pkg.media?.length ?? 0}, comments: ${pkg.comments?.length ?? 0})`));
   },
 
   restore({ pos }) {
@@ -6455,7 +6575,7 @@ try {
     process.exit(0);
   }
   // Всё, что пишет в данные, идёт под защитой: страж версии, замок от одновременной записи, копия перед записью.
-  const WRITES = new Set(['begin', 'finish', 'drop-message', 'media', 'nobubble', 'confirm', 'unfragment', 'add', 'set', 'status', 'note', 'link', 'unlink', 'archive', 'restore', 'focus', 'message', 'fragment', 'comment', 'read', 'report', 'compact', 'restore-backup', 'attach', 'detach', 'update', 'tutorial', 'goal', 'autopilot', 'plan', 'due', 'remind', 'comment-mine', 'attach-check']);
+  const WRITES = new Set(['begin', 'finish', 'drop-message', 'media', 'nobubble', 'confirm', 'unfragment', 'add', 'set', 'status', 'note', 'link', 'unlink', 'archive', 'restore', 'focus', 'message', 'fragment', 'comment', 'read', 'report', 'compact', 'restore-backup', 'attach', 'detach', 'update', 'tutorial', 'goal', 'autopilot', 'plan', 'due', 'remind', 'comment-mine', 'attach-check', 'move', 'move-in', 'order']);
   // update --all сам ничего не пишет: он по очереди запускает update для каждого экрана, и замок берёт каждый из них
   const writes = (WRITES.has(cmd) && !(cmd === 'update' && args.opt.all)) || (cmd === 'category' && (args.pos[0] === 'rename' || args.pos[0] === 'hue')) || (cmd === 'queue' && (args.pos.length > 0 || !!args.opt.clear)) || (cmd === 'wake' && args.pos.length > 0) || (cmd === 'rule' && ['add', 'drop', 'set', 'sync', 'iron'].includes(args.pos[0])) ||
     // ночная проверка 27.11: эти команды писали без очереди и стирали соседние правки (из пяти напоминаний разом уцелели одно-два)

@@ -229,6 +229,46 @@ try {
   run(['set', 'qv', '--unpin']);
   t('открепил принятый пузырь — отметки виджета больше нет', !qvOf().archived?.widget && !qvOf().pinned, JSON.stringify(qvOf().archived));
 
+  /* ── перенос пузыря в Экран другого проекта (замечание из подключённого проекта, 05.12.2026) ── */
+  {
+    const B = path.join(TMP, 'ws', 'moveto');
+    const envB = { ...env, SCREEN_DATA: B };
+    const rb = (args) => {
+      const r = spawnSync('node', [CLI, ...args], { env: envB, encoding: 'utf8' });
+      return { ok: r.status === 0, out: (r.stdout + r.stderr).trim() };
+    };
+    rb(['init', '--name', 'Проект Б', '--categories', path.join(TMP, 'cats.json')]);
+    const REG = path.join(env.SCREEN_RELEASES, '..', 'screens.json');
+    const regWas = fs.existsSync(REG) ? fs.readFileSync(REG, 'utf8') : null;
+    fs.mkdirSync(path.dirname(REG), { recursive: true });
+    put(REG, [{ name: 'proj-b', title: 'Проект Б', data: B, port: '5196' }]);
+    run(['add', 'mv1', '--title', 'Лист персонажа', '--summary', 'проба переноса', '--category', 'work']);
+    fs.mkdirSync(path.join(DATA, 'media'), { recursive: true });
+    put(path.join(DATA, 'media', 'mv-pic.png'), 'картинка');
+    report('mv1', { form: 'visual', tldr: 'лист готов', blocks: [{ type: 'gallery', items: [{ src: 'mv-pic.png', caption: 'лист' }] }] }, '', ['--unverified', 'проба']);
+    run(['comment', 'mv1', 'Хороший лист', '--user', '--via-chat']);
+    const bad = run(['move', 'mv1', '--to', 'Нет такого']);
+    t('перенос в незнакомый проект отклонён со списком проектов', !bad.ok && /Проект Б/.test(bad.out), bad.out);
+    const mv = run(['move', 'mv1', '--to', 'Проект Б']);
+    const gB = json(path.join(B, 'graph.json'));
+    const bB = gB.bubbles.find((b) => b.id === 'mv1');
+    const repB = fs.existsSync(path.join(B, 'reports', 'mv1.json')) ? json(path.join(B, 'reports', 'mv1.json')) : null;
+    const comB = json(path.join(B, 'comments.json')).filter((c) => c.bubbleId === 'mv1');
+    const src = json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'mv1');
+    t('пузырь переехал с отчётом, картинкой и комментарием', mv.ok && bB?.title === 'Лист персонажа' && repB?.bubbleId === 'mv1' && fs.existsSync(path.join(B, 'media', 'mv-pic.png')) && comB.length === 1, mv.out);
+    t('на старом месте он на Изнанке с пометкой, куда переехал', /Проект Б/.test(src?.archived?.reason ?? ''), JSON.stringify(src?.archived));
+    t('в новом проекте в истории сказано, откуда он', bB?.history?.some((h) => /перенесён из проекта/.test(h.note ?? '')), JSON.stringify(bB?.history));
+    t('там данные в порядке', rb(['check']).ok, rb(['check']).out);
+    run(['add', 'mv2', '--title', 'Второй лист', '--summary', 'проба', '--category', 'work']);
+    rb(['add', 'mv2', '--title', 'Чужой', '--summary', 'проба', '--category', 'work']);
+    const clash = run(['move', 'mv2', '--to', 'proj-b']);
+    t('имя занято — не перенесён, и здесь ничего не тронуто', !clash.ok && /--as/.test(clash.out) && !json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'mv2').archived, clash.out);
+    const as = run(['move', 'mv2', '--to', 'proj-b', '--as', 'mv2-sheet']);
+    t('с новым именем (--as) переносится', as.ok && json(path.join(B, 'graph.json')).bubbles.some((b) => b.id === 'mv2-sheet'), as.out);
+    if (regWas == null) fs.rmSync(REG, { force: true });
+    else fs.writeFileSync(REG, regWas);
+  }
+
   /* ── темы проекта и связь «продолжение» — на отдельных данных, чтобы остальные пробы шли без тем ── */
   {
     const envT = { ...env, SCREEN_DATA: path.join(TMP, 'ws', 'topics') };
