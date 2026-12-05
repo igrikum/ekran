@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { actions, get, reducedMotion, set, useStore, useT } from '../store';
 import type { Bubble, Comment, Graph, Report } from '../types';
-import { fmtDay, fmtTime, groupOf, isImageName, media, plural, sameDay, type Lang } from '../lib';
+import { fmtDay, fmtTime, groupOf, isImageName, media, NOMEDIA, plural, sameDay, type Lang } from '../lib';
 import { isVideoSrc } from '../report/CompareBoard';
 import { Icon } from '../ui/Icon';
 import { Win } from '../ui/Win';
@@ -320,5 +320,5 @@ function LazyVideo({ src }: { src: string }) {
     io.observe(v);
     return () => io.disconnect();
   }, [near]);
-  return <video ref={el} src={near ? `${src}#t=0.1` : undefined} muted playsInline preload="metadata" tabIndex={-1} />;
+  return <video ref={el} src={near && !NOMEDIA ? `${src}#t=0.1` : undefined} muted playsInline preload="metadata" tabIndex={-1} />;
 }

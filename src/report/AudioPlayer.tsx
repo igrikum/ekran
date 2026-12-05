@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { useT } from '../store';
-import { clamp, media } from '../lib';
+import { clamp, media, NOMEDIA } from '../lib';
 import { Icon } from '../ui/Icon';
 import { PlayGlyph, RateMenu, SkipButton, VolumeControl, claimPlayback, fmtClock as fmt, releasePlayback, useRate, useVolume } from './mediaControls';
 import './audio.css';
@@ -203,7 +203,7 @@ export function AudioPlayer({ src, caption, transcript }: { src: string; caption
     <div className={`audiop${playing ? ' is-playing' : ''}${peaks === undefined ? ' is-loading' : ''}`} onKeyDown={onKey}>
       <audio
         ref={audio}
-        src={url}
+        src={NOMEDIA ? undefined : url}
         preload="metadata"
         onLoadedMetadata={(e) => setDur(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
         onDurationChange={(e) => setDur(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}

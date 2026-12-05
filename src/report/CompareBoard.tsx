@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MediaRef } from '../types';
 import { useT } from '../store';
-import { clamp, media } from '../lib';
+import { clamp, media, NOMEDIA } from '../lib';
 import { Icon } from '../ui/Icon';
 import { PlayGlyph } from './mediaControls';
 import './audio.css';
@@ -642,7 +642,7 @@ export function CompareBoard({ items, caption }: { items: MediaRef[]; caption?: 
                   {isVideoSrc(it.src) ? (
                     <video
                       ref={(el) => void (els.current[i] = el)}
-                      src={media(it.src)}
+                      src={NOMEDIA ? undefined : media(it.src)}
                       muted
                       loop={loop && !hasRange}
                       playsInline

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { useT } from '../store';
-import { clamp } from '../lib';
+import { clamp, NOMEDIA } from '../lib';
 import { Icon } from '../ui/Icon';
 import { PlayGlyph, RateMenu, SkipButton, VolumeControl, claimPlayback, fmtClock as fmt, releasePlayback, useRate, useVolume } from './mediaControls';
 import './audio.css';
@@ -188,7 +188,7 @@ export function VideoPlayer({ src, poster, tile, embed, startMuted }: { src: str
       >
         <video
           ref={video}
-          src={src}
+          src={NOMEDIA ? undefined : src}
           poster={poster}
           playsInline
           preload="metadata"

@@ -28,12 +28,12 @@ const count = (html, cls) => (html.match(new RegExp(`class="[^"]*\\b${cls}\\b`, 
 
 // Chrome без окна иногда виснет на странице насовсем; раньше проверка ждала его без конца,
 // и самопроверка подключённого проекта кончалась «не успела за 12 мин» (журнал проекта, 05.12.2026).
-// Теперь у страницы свой предел, а зависшую открываем ещё раз.
+// Причина была в роликах: Chrome без окна ждал их загрузки (nomedia=1 их не грузит). На всякий случай у страницы свой предел, а зависшую открываем ещё раз.
 const PAGE_LIMIT = Math.max(5, Number(process.env.SCREEN_SMOKE_PAGE_SEC) || 60) * 1000;
 const dumpOnce = (url) => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ekran-smoke-'));
   try {
-    const r = spawnSync(CHROME, ['--headless=new', '--use-mock-keychain', '--password-store=basic', '--hide-scrollbars', '--no-first-run', `--user-data-dir=${profile}`, '--window-size=1130,890', '--virtual-time-budget=7000', '--dump-dom', base + url], { encoding: 'utf8', maxBuffer: 64e6, timeout: PAGE_LIMIT, killSignal: 'SIGKILL' });
+    const r = spawnSync(CHROME, ['--headless=new', '--use-mock-keychain', '--password-store=basic', '--hide-scrollbars', '--no-first-run', `--user-data-dir=${profile}`, '--window-size=1130,890', '--virtual-time-budget=7000', '--dump-dom', base + url.replace('shot=1', 'shot=1&nomedia=1')], { encoding: 'utf8', maxBuffer: 64e6, timeout: PAGE_LIMIT, killSignal: 'SIGKILL' });
     return { html: r.stdout ?? '', hung: r.error?.code === 'ETIMEDOUT' };
   } finally {
     fs.rmSync(profile, { recursive: true, force: true });

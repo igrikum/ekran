@@ -765,3 +765,9 @@ export function dueRank(b: { due?: string; status?: string }): number {
 
 /** Новое за флагом (правило 39): `?try=имя` в адресе (можно несколько через запятую) включает его только в этой вкладке. */
 export const tryOn = (name: string) => (new URLSearchParams(location.search).get('try') ?? '').split(',').includes(name);
+
+/**
+ * `?nomedia=1` — видео и звук без файла: так страницы открывает проверка без окна (smoke).
+ * Chrome без окна с виртуальным временем ждёт загрузки ролика без конца, и проверка висела (замечание из подключённого проекта, 05.12.2026).
+ */
+export const NOMEDIA = new URLSearchParams(location.search).has('nomedia');
