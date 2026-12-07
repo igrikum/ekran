@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { actions, get, reducedMotion, set, useStore, useT } from '../store';
-import { answeredOf, bubbleHue, changesSince, groupOf, media, queueOf } from '../lib';
+import { answeredOf, bubbleHue, passedOf, changesSince, groupOf, media, queueOf } from '../lib';
 import type { Block, Bubble, Comment, Message, Report } from '../types';
 import { Icon } from '../ui/Icon';
 import { Composer } from '../report/ReportSheet';
@@ -43,13 +43,14 @@ type Q = { blockId?: string; id?: string; question: string; hint?: string; optio
 function openQs(b: Bubble, report: Report | undefined, comments: Comment[]): Q[] {
   if (b.archived || (b.status !== 'waiting' && b.status !== 'blocked')) return [];
   const answered = answeredOf(comments, b.id);
+  const passed = passedOf(report, comments, b.id, get().data.messages);
   const out: Q[] = [];
   let any = false;
   for (const blk of report?.blocks ?? []) {
     if (blk.type !== 'needs') continue;
     for (const q of blk.items) {
       any = true;
-      if (!answered.has(q.id)) out.push({ blockId: blk.id, id: q.id, question: q.question, hint: q.hint, options: q.options ?? [] });
+      if (!answered.has(q.id) && !q.dropped && !passed.has(q.id)) out.push({ blockId: blk.id, id: q.id, question: q.question, hint: q.hint, options: q.options ?? [] });
     }
   }
   // вопроса в отчёте нет вовсе, а пузырь ждёт — спрашиваем тем, что записано в «нужно от тебя»

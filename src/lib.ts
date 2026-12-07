@@ -193,7 +193,7 @@ export function changesSince(
       what = L('Закрыто и убрано на Изнанку', 'Closed and moved to the Underside');
     } else if (b.status === 'waiting' || b.status === 'blocked') {
       kind = 'waiting';
-      what = b.status === 'blocked' ? L('Заблокировано — нужно твоё решение', 'Blocked — needs your call') : L('Ждёт тебя', 'Waiting for you');
+      what = b.status === 'blocked' ? L('Нужно твоё действие', 'Needs your action') : L('Ждёт тебя', 'Waiting for you');
     } else if (b.status === 'done' && (statusEvents.length || created)) {
       kind = 'done';
       what = L('Готово', 'Done');
@@ -276,6 +276,29 @@ export function commentsOf(comments: Comment[], id: string): Comment[] {
 }
 /** На какие вопросы отчёта пузыря пользователь уже ответил (номера вопросов). */
 export const answeredOf = (comments: Comment[], id: string) => new Set(commentsOf(comments, id).filter((c) => c.author === 'user' && c.answerTo).map((c) => c.answerTo));
+
+/**
+ * Вопросы, которые пользователь обошёл (замечания из проекта, 07.12.2026, три за день: «если я не ответил на вопросы, что-то пошло
+ * не так, и вопрос уже неуместный — нахуй ты мне его показываешь»). После вопроса он написал — в чате или в этом пузыре своими
+ * словами, — а на вопрос не ответил: вопрос уходит из-под поля ввода. Claude, ответив на сообщение, решает: снять (dropped)
+ * или показать снова с причиной (kept — время вопроса сдвигается). У старых частей без времени вопрос не уходит.
+ * Та же мерка — в screen.mjs (passedQs): экран и команды видят одни и те же вопросы.
+ */
+export function passedOf(report: Report | undefined, comments: Comment[], bubbleId: string, messages: Message[]): Set<string> {
+  const out = new Set<string>();
+  let last = 0;
+  for (const m of messages) if (!(m as { foreign?: boolean }).foreign && !m.wish) last = Math.max(last, +new Date(m.at) || 0);
+  const mine = commentsOf(comments, bubbleId).filter((c) => c.author === 'user' && !c.answerTo).map((c) => +new Date(c.at));
+  for (const bl of report?.blocks ?? []) {
+    if (bl.type !== 'needs') continue;
+    const blockAt = +new Date(bl.changedAt ?? bl.addedAt ?? 0) || 0;
+    for (const q of bl.items) {
+      const at = Math.max(blockAt, +new Date(q.kept?.at ?? 0) || 0);
+      if (at && (last > at || mine.some((x) => x > at))) out.add(q.id);
+    }
+  }
+  return out;
+}
 
 /** Сервер отказал по делу («сначала шаги цели», «статус уже сменился»): страница покажет это плашкой, а не промолчит. */
 export class Refused extends Error {

@@ -88,13 +88,13 @@ try {
       put(path.join(TMP, f), 'x');
       names[f] = /"src": "([^"]+)"/.exec(run(['media', path.join(TMP, f)]).out)?.[1] ?? f;
     }
-    const h1 = report('hint', { form: 'fix', tldr: 'проба подсказок', blocks: [{ type: 'text', md: 'Готово, кадр лежит в out/shot-77.png, звук в out/voice.mp3' }, ck] }, '');
+    const h1 = report('hint', { form: 'fix', tldr: 'подсказки на месте', blocks: [{ type: 'text', md: 'Готово, кадр лежит в out/shot-77.png, звук в out/voice.mp3' }, ck] }, '');
     t('файл назван в тексте, но не показан — подсказка называет его и нужную часть', h1.ok && /shot-77\.png/.test(h1.out) && /voice\.mp3/.test(h1.out) && /gallery|audio/.test(h1.out), h1.out);
-    const h2 = report('hint', { form: 'fix', tldr: 'проба подсказок', blocks: [{ type: 'text', md: `Кадр ${names['shot-01.png']} ниже` }, { type: 'gallery', items: [{ src: names['shot-01.png'], caption: 'кадр' }] }, ck] }, 'проба', ['--rewrite', 'проба']);
+    const h2 = report('hint', { form: 'fix', tldr: 'подсказки на месте', blocks: [{ type: 'text', md: `Кадр ${names['shot-01.png']} ниже` }, { type: 'gallery', items: [{ src: names['shot-01.png'], caption: 'кадр' }] }, ck] }, 'проба', ['--rewrite', 'проба']);
     t('файл показан в отчёте — подсказки нет', h2.ok && !/назван файл/.test(h2.out), h2.out);
-    const h3 = report('hint', { form: 'fix', tldr: 'проба подсказок', blocks: [{ type: 'video', src: names['a.mp4'] }, { type: 'video', src: names['b.mp4'] }, ck] }, 'проба', ['--rewrite', 'проба']);
+    const h3 = report('hint', { form: 'fix', tldr: 'подсказки на месте', blocks: [{ type: 'video', src: names['a.mp4'] }, { type: 'video', src: names['b.mp4'] }, ck] }, 'проба', ['--rewrite', 'проба']);
     t('два ролика порознь — подсказка про доску сравнения и ленту', h3.ok && /compare/.test(h3.out) && /strip/.test(h3.out), h3.out);
-    const h4 = report('hint', { form: 'fix', tldr: 'проба подсказок', blocks: [{ type: 'text', md: 'вопрос ниже' }, ck, { type: 'needs', items: [{ id: 'q-h', question: 'Насколько ярче сделать фон?', options: ['Чуть', 'Сильно'] }] }] }, 'проба', ['--rewrite', 'проба']);
+    const h4 = report('hint', { form: 'fix', tldr: 'подсказки на месте', blocks: [{ type: 'text', md: 'вопрос ниже' }, ck, { type: 'needs', items: [{ id: 'q-h', question: 'Насколько ярче сделать фон?', options: ['Чуть', 'Сильно'] }] }] }, 'проба', ['--rewrite', 'проба']);
     t('вопрос «насколько» — подсказка про образец с ручками', h4.ok && /tune/.test(h4.out), h4.out);
     put(path.join(TMP, 'pic.html'), '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>');
     const hm = run(['media', path.join(TMP, 'pic.html')]);
@@ -120,7 +120,7 @@ try {
     run(['add', 'ask', '--title', 'Проба вопроса', '--summary', 'проба', '--category', 'work']);
     const w0 = run(['status', 'ask', 'waiting', '--needs', 'Что выбрать?']);
     t('«жду тебя» без вопроса с кнопками отклонено, и сказано, что дописать', !w0.ok && /needs/.test(w0.out) && /blocked/.test(w0.out) && json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'ask').status !== 'waiting', w0.out);
-    report('ask', { form: 'answer', tldr: 'проба вопроса', blocks: [{ type: 'needs', items: [{ id: 'q-ask', question: 'Что выбрать?', options: ['Первое', 'Второе'] }] }] }, '');
+    report('ask', { form: 'answer', tldr: 'вопрос на месте', blocks: [{ type: 'needs', items: [{ id: 'q-ask', question: 'Что выбрать?', options: ['Первое', 'Второе'] }] }] }, '');
     const w1 = run(['status', 'ask', 'waiting', '--needs', 'Что выбрать?']);
     t('с вопросом в отчёте «жду тебя» принимается', w1.ok && json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'ask').status === 'waiting', w1.out);
     run(['status', 'ask', 'new']);
@@ -406,7 +406,7 @@ try {
         // подготовка: готовая задача с отчётом и вопросом
         put(path.join(TMP, 'btn-a1.json'), { form: 'fix', tldr: 'проба кнопок', blocks: [{ type: 'text', md: 'сделано' }, { type: 'checklist', title: 'Что проверено и как', items: [{ text: 'проверил', done: true }] }, { type: 'needs', items: [{ id: 'q-btn', question: 'Годится?', options: ['Да', 'Нет'] }] }] });
         const rep = ra(['report', 'a1', path.join(TMP, 'btn-a1.json')]);
-        const dn = ra(['status', 'a1', 'done', '--note', 'проба']);
+        const dn = ra(['status', 'a1', 'done', '--note', 'проба', '--no-picture', 'проба']);
         t('подготовка к пробе кнопок: задача готова', rep.ok && dn.ok && bub('a1').status === 'done', rep.out + dn.out);
 
         // «Принять»
@@ -435,7 +435,7 @@ try {
         t('вернуть с Изнанки: задача снова на графе', res.ok && !bub('old').archived, JSON.stringify(res));
 
         // «Принять всё готовое»
-        ra(['status', 'a1', 'done', '--note', 'проба 2']);
+        ra(['status', 'a1', 'done', '--note', 'проба 2', '--no-picture', 'проба']);
         ra(['status', 'a2', 'done', '--unverified', 'проба']);
         const all = await act({ type: 'archiveDone' });
         t('«Принять всё»: все готовые ушли, остальные на месте', all.ok && !!bub('a1').archived && !!bub('a2').archived && !bub('a3').archived && !bub('p1').archived, JSON.stringify(all));
@@ -625,6 +625,57 @@ try {
     t('старое сравнение с before/after проходит проверку', run(['check']).ok, run(['check']).out);
     const r3 = report('cmp', { form: 'visual', tldr: 'три', blocks: [{ type: 'compare', items: [{ src: 'was.png' }, { src: 'now.png' }, { src: 'x.png' }] }] }, 'Три сразу');
     t('доска с items записывается как есть', r3.ok && rp('cmp').blocks[0].items.length === 3, r3.out);
+    // вырезки той же картинки отдельными сравнениями засоряют пузырь (замечание из проекта, 07.12.2026)
+    for (const f of ['face-a.png', 'face-b.png']) put(path.join(DATA, 'media', f), 'png');
+    const crop = { tldr: 'и лицо', add: [{ type: 'compare', items: [{ src: 'face-a.png' }, { src: 'face-b.png' }] }] };
+    const r4 = report('cmp', crop, 'Лицо крупно');
+    t('вторая доска сравнения без причины не записывается', !r4.ok && /вырезки/.test(r4.out) && rp('cmp').blocks.filter((b) => b.type === 'compare').length === 1, r4.out);
+    const r5 = report('cmp', crop, 'Другой кадр', ['--many-compare', 'второй шот']);
+    t('вторая доска с причиной записывается', r5.ok && rp('cmp').blocks.filter((b) => b.type === 'compare').length === 2, r5.out);
+    t('дописка к отчёту с двумя досками не требует причины заново', report('cmp', { tldr: 'и ещё', add: [{ type: 'text', md: 'слово' }] }, 'Слово').ok);
+  }
+
+  /* ── обход «слушаются ли проекты»: замечания пользователя проверяются в отчётах, программа не пропускает нарушения (07.12.2026) ── */
+  {
+    const RF = path.join(TMP, 'rules.json');
+    const hadRules = fs.existsSync(RF) ? fs.readFileSync(RF, 'utf8') : null;
+    put(RF, Array.from({ length: 41 }, (_, i) => ({ text: i === 39 ? 'Текст в отчёте — по строкам' : `правило ${i + 1}`, at: '2026-11-01T00:00:00+02:00' })));
+    try {
+      run(['add', 'ob', '--title', 'Обход проб', '--summary', 'проба', '--category', 'work', '--weight', '2', '--status', 'working']);
+      const long = 'слово '.repeat(130);
+      const w1 = report('ob', { form: 'fix', tldr: 'итог', blocks: [{ type: 'text', md: long }] }, '');
+      t('обход: текст сплошняком (строка длиннее 600 знаков) не записывается', !w1.ok && /сплошняком/.test(w1.out), w1.out);
+      const w2 = report('ob', { form: 'fix', tldr: 'Обход проб сделан', blocks: [{ type: 'text', md: 'коротко' }] }, '');
+      t('обход: итог, повторяющий название пузыря, не записывается', !w2.ok && /повторяет/.test(w2.out), w2.out);
+      const w3 = report('ob', { form: 'fix', tldr: 'сделан', blocks: [{ type: 'text', md: 'коротко' }, { type: 'checklist', title: 'Что проверено и как', items: [{ text: 'да', done: true }] }] }, '');
+      const d1 = run(['status', 'ob', 'done']);
+      t('обход: задача весом 2 без рисунка не закрывается', w3.ok && !d1.ok && /нет рисунка/.test(d1.out), w3.out + d1.out);
+      const d2 = run(['status', 'ob', 'done', '--no-picture', 'проба']);
+      t('обход: с причиной --no-picture закрывается', d2.ok, d2.out);
+      // отчёт, записанный в обход проверки (старая версия программы): стена текста
+      const r = rp('ob');
+      r.blocks.push({ id: 'b9', type: 'text', md: long });
+      r.log.push({ at: new Date().toISOString(), what: 'дописал', changed: ['b9'] });
+      put(path.join(DATA, 'reports', 'ob.json'), r);
+      run(['add', 'obw', '--title', 'Слушаются ли', '--summary', 'таблица', '--category', 'work', '--status', 'working']);
+      put(path.join(DATA, 'reports', 'obw.json'), { bubbleId: 'obw', form: 'visual', tldr: 'таблица', updatedAt: new Date().toISOString(), blocks: [{ id: 'b1', type: 'table', columns: ['a'], rows: [] }], lastId: 1, log: [{ at: new Date().toISOString(), what: 'x', changed: [] }] });
+      const inbox = () => fs.readdirSync(path.join(DATA, 'messages')).filter((f) => f.endsWith('.json') && json(path.join(DATA, 'messages', f)).from === 'obey');
+      const o1 = run(['obey', '--into', 'obw']);
+      const notes = fs.existsSync(path.join(DATA, 'obey.notes.json')) ? json(path.join(DATA, 'obey.notes.json')) : {};
+      t('обход: нарушение найдено, в таблице пузыря и в замечаниях проекта', o1.ok && /40\. текст сплошняком/.test(o1.out) && rp('obw').blocks[0].rows.some((x) => /ob/.test(x[3])) && notes.items?.some((x) => x.bubble === 'ob' && x.rule === 40), o1.out.split('\n').slice(1).join(' / ') + JSON.stringify(rp('obw').blocks[0]) + JSON.stringify(notes));
+      t('обход: замечание видно в сводке начала разговора', /ЗАМЕЧАНИЯ ЭКРАНА/.test(run(['prime']).out));
+      const n1 = inbox().length;
+      run(['obey']);
+      t('обход: новое нарушение — одна запись во «Входящих», повторный обход не дублирует', n1 === 1 && inbox().length === 1, String(n1));
+      for (const f of inbox()) fs.rmSync(path.join(DATA, 'messages', f));
+      fs.rmSync(path.join(DATA, 'obey.notes.json'), { force: true });
+      fs.rmSync(path.join(DATA, 'obey.json'), { force: true });
+      run(['archive', 'ob', '--reason', 'проба']);
+      run(['archive', 'obw', '--reason', 'проба']);
+    } finally {
+      if (hadRules == null) fs.rmSync(RF, { force: true });
+      else fs.writeFileSync(RF, hadRules);
+    }
   }
 
   /* ── помощники Claude: значок на пузыре ── */
@@ -737,7 +788,7 @@ try {
   t('done без блока проверки отклонён', !r1.ok && /блока проверки/.test(r1.out), r1.out);
   t('пузырь остался «в работе»', json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'a').status === 'working');
   report('a', { form: 'process', tldr: 'сделано', blocks: [{ type: 'text', md: 'текст' }, { type: 'checklist', title: 'Что проверено и как', items: [{ text: 'открыл и посмотрел', done: true }] }] });
-  t('done с блоком проверки принят', run(['status', 'a', 'done']).ok);
+  t('done с блоком проверки принят', run(['status', 'a', 'done', '--no-picture', 'проба']).ok);
   const bigAns = report('b', { form: 'answer', tldr: 'ответ', blocks: [{ type: 'answer', text: 'Это очень длинный ответ который займёт весь экран огромными буквами и его никто не дочитает' }] }, 'Длинный ответ');
   t('абзац в «ответе крупно» не принят: программа говорит перенести его в note', !bigAns.ok && /до пяти слов/.test(bigAns.out), bigAns.out);
   report('b', { form: 'answer', tldr: 'ответ', blocks: [{ type: 'answer', text: 'Да' }] });
@@ -1386,6 +1437,39 @@ try {
   hook('обнови там всё');
   t('короткая просьба — тоже просьба', !run(['nobubble', lastMsg().id, 'коротко']).ok);
   run(['fragment', lastMsg().id, 'tiny', '--quote', 'обнови там всё']);
+  const tiedMsg = lastMsg().id;
+  hook('Это без пузыря, сразу разработчику: кнопка «Принять» слишком мелкая');
+  const fm = run(['feedback', 'Кнопка «Принять» мелкая', '--msg', lastMsg().id]);
+  t('«сразу разработчику»: сообщение отмечено, конец хода о нём не напоминает', fm.ok && /разработчику/.test(lastMsg().noBubble ?? '') && !/не разобраны/.test(run(['stop-check'], '{}').out), fm.out);
+  t('сообщение, привязанное к пузырю, через --msg разработчику не уходит', !run(['feedback', 'проба', '--msg', tiedMsg]).ok);
+  t('несуществующее сообщение в --msg — отказ', !run(['feedback', 'проба', '--msg', 'm-нет']).ok);
+  // Вопрос обойдён: пользователь написал, не ответив, — вопрос уходит из-под поля, Claude перепроверяет (замечания из проекта, 07.12.2026)
+  const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100); // время сообщения — с точностью до секунды
+  run(['add', 'qpass', '--title', 'Вопрос', '--summary', 'проба', '--category', 'work', '--weight', '1', '--status', 'working']);
+  const rq = report('qpass', { form: 'answer', tldr: 'нужен ответ', blocks: [{ type: 'needs', items: [{ id: 'q-pass', question: 'Берём?', options: ['Да', 'Нет'] }] }] }, '');
+  pause();
+  const hq1 = hook('А теперь совсем о другом');
+  run(['nobubble', lastMsg().id, 'проба']);
+  t('написал, не ответив: подсказка просит перепроверить вопрос', rq.ok && /не ответив на вопрос/.test(hq1.stdout) && /qpass\/q-pass/.test(hq1.stdout) && /question qpass q-pass|question <пузырь>/.test(hq1.stdout), hq1.stdout.slice(0, 600));
+  const sc1 = run(['stop-check'], '{}');
+  t('конец хода не пропускает обойдённый вопрос без решения', /не ответив на вопрос/.test(sc1.out), sc1.out.slice(0, 400));
+  t('решение без причины не принимается', !run(['question', 'qpass', 'q-pass', 'keep']).ok);
+  const kp = run(['question', 'qpass', 'q-pass', 'keep', '--why', 'без ответа не начать']);
+  const sc2 = run(['stop-check'], '{}');
+  t('keep: вопрос снова открыт, с причиной, и больше не «обойдён»', kp.ok && rp('qpass').blocks[0].items[0].kept?.why === 'без ответа не начать' && !/не ответив на вопрос/.test(sc2.out), kp.out + sc2.out.slice(0, 300));
+  pause();
+  hook('И ещё одно о другом');
+  run(['nobubble', lastMsg().id, 'проба']);
+  t('снова написал о другом — вопрос снова обойдён', /не ответив на вопрос/.test(run(['stop-check'], '{}').out));
+  const dp = run(['question', 'qpass', 'q-pass', 'drop', '--why', 'тема ушла']);
+  const sc3 = run(['stop-check'], '{}');
+  t('drop: вопрос снят — ни «обойдён», ни «открыт»', dp.ok && rp('qpass').blocks[0].items[0].dropped?.why === 'тема ушла' && !/q-pass/.test(sc3.out), dp.out + sc3.out.slice(0, 300));
+  run(['add', 'qans', '--title', 'Вопрос 2', '--summary', 'проба', '--category', 'work', '--weight', '1', '--status', 'working']);
+  report('qans', { form: 'answer', tldr: 'нужен ответ', blocks: [{ type: 'needs', items: [{ id: 'q-ans', question: 'Да?', options: ['Да'] }] }] }, '');
+  run(['comment', 'qans', 'Да', '--user', '--via-chat', '--answer', 'q-ans']);
+  t('на отвеченный вопрос keep/drop не ставится', !run(['question', 'qans', 'q-ans', 'drop', '--why', 'x']).ok);
+  run(['archive', 'qpass', '--reason', 'проба']);
+  run(['archive', 'qans', '--reason', 'проба']);
   const nYes = msgs().length;
   hook('Да');
   hook('Да');

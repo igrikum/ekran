@@ -239,7 +239,8 @@ export type Block =
   | (BlockBase & { type: 'wasnow'; was: string; now: string; why: string })
   /** `try` — у списка «Что проверено и как»: один шаг, которым пользователь проверит сам за минуту (куда нажать и что увидеть). */
   | (BlockBase & { type: 'checklist'; items: { text: string; done: boolean; note?: string }[]; try?: string })
-  | (BlockBase & { type: 'needs'; items: { id: string; question: string; options?: string[]; hint?: string }[] })
+  /** kept — Claude перепроверил обойдённый вопрос: всё ещё нужен (снова над полем, с причиной); dropped — неактуален, снят. */
+  | (BlockBase & { type: 'needs'; items: { id: string; question: string; options?: string[]; hint?: string; kept?: { at: string; why: string }; dropped?: { at: string; why: string } }[] })
   | (BlockBase & { type: 'art'; src?: string; html?: string; caption?: string })
   /** Живой образец с ручками: рисунок кодом и 1–8 ручек. Ручка меняет CSS-переменную `--name` рисунка; «Взять» отправляет числа Claude. */
   | (BlockBase & { type: 'tune'; src?: string; html?: string; caption?: string; knobs: Knob[] })

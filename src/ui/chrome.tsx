@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { flushSync } from 'react-dom';
 import { actions, get, reducedMotion, resolvedTheme, set, useStore, useT } from '../store';
 import { type Block, type Bubble, type MediaRef, type Status } from '../types';
-import { byTopic, clamp, claudeTurn, fmtDay, fmtTime, groupOf, hash01, media, plural, shownAt } from '../lib';
+import { NOMEDIA, byTopic, clamp, claudeTurn, fmtDay, fmtTime, groupOf, hash01, media, plural, shownAt } from '../lib';
 import { agoText, levelOf, mainWindow, untilText, windowName } from './MyClaude';
 import { Boundary } from './Boundary';
 import { Icon } from './Icon';
@@ -14,6 +14,8 @@ import { Persona, type Mood } from './Persona';
 import { StatusGlyph, STATUS_META } from './status';
 import { Lightbox } from '../report/blocks';
 import { isVideoSrc } from '../report/CompareBoard';
+import { PlayFrame } from './PlayFrame';
+import { AudioPlayer } from '../report/AudioPlayer';
 import '../views/morning.css';
 import './chrome.css';
 
@@ -477,10 +479,20 @@ export function Dock() {
  * Что виджет показывает, кроме картинок: главную часть отчёта, если она — список, цифры или шаги со сроками.
  * Главная — первая такая часть на виду (не сноска и не свёрнутая), стоящая раньше галерей. Список проверки («Что проверено и как») не в счёт.
  */
-type ShelfMain = Extract<Block, { type: 'checklist' | 'stats' | 'timeline' }>;
+type ShelfMain = Extract<Block, { type: 'checklist' | 'stats' | 'timeline' | 'video' | 'audio' | 'table' | 'play' }>;
+/** Виджет сам выбирает вид по главной части (пузырь auto-widget, мысль из проекта): видео — плеер, таблица — таблица,
+    мини-программа — работает прямо в виджете, звук — плеер. Включено для всех (пользователь дал согласие на выпуск, 07.12.2026). */
+const RICH = true;
 function mainOf(blocks: Block[] | undefined): ShelfMain | null {
   for (const b of blocks ?? []) {
     if (b.under || b.role === 'more') continue;
+    if (RICH) {
+      if ((b.type === 'video' || b.type === 'audio') && typeof b.src === 'string' && b.src) return b;
+      if (b.type === 'play' && typeof b.src === 'string' && b.src && !b.src.startsWith('app:')) return b;
+      if (b.type === 'table' && Array.isArray(b.columns) && b.columns.length && Array.isArray(b.rows) && b.rows.every((r) => Array.isArray(r))) return b;
+      // галерея из одних видео — плеер первого
+      if (b.type === 'gallery' && Array.isArray(b.items) && b.items.length && b.items.every((i) => isVideoSrc(i?.src ?? ''))) return { id: b.id, type: 'video', src: b.items[0].src, caption: b.items[0].caption } as ShelfMain;
+    }
     if (b.type === 'gallery') return null;
     // неправильно оформленная часть (items не список) виджет не роняет: он просто показывает название и главную фразу
     const items = (b as { items?: unknown }).items;
@@ -629,7 +641,7 @@ function Shelf({ id, title, pics, main, line, status, hue, away, at, onMove, onO
           {line}
         </button>
       )}
-      {!shut && main && <ShelfMainView main={main} onOpen={onOpen} />}
+      {!shut && main && <ShelfMainView main={main} onOpen={onOpen} id={id} />}
       {!shut && pics.length > 0 && (
         <div className={`shelf-pics${pics.length > 12 ? ' is-long' : ''}`}>
           {pics.map((it, i) => (
@@ -651,8 +663,23 @@ function Shelf({ id, title, pics, main, line, status, hue, away, at, onMove, onO
 }
 
 /** Список, цифры, сроки и шаги в виджете: та же часть отчёта, только мелко. Нажатие открывает пузырь. */
-function ShelfMainView({ main, onOpen }: { main: ShelfMain; onOpen: () => void }) {
+function ShelfMainView({ main, onOpen, id }: { main: ShelfMain; onOpen: () => void; id: string }) {
   const t = useT();
+  if (main.type === 'video') return <ShelfVideo src={main.src} poster={main.poster} />;
+  if (main.type === 'audio') return <div className="shelf-audio"><AudioPlayer src={main.src} caption={main.caption} /></div>;
+  if (main.type === 'table') return <ShelfTable b={main} onOpen={onOpen} />;
+  if (main.type === 'play')
+    return (
+      <div className="shelf-play">
+        <PlayFrame
+          url={media(main.src)}
+          title={main.caption || t('Мини-программа', 'Mini-app')}
+          height={Math.min(main.height ?? 420, 260)}
+          missing={t('Мини-программа не открылась', 'The mini-app did not open')}
+          onTake={async (text) => void (await actions.comment(id, text, { blockId: main.id, via: 'play' }))}
+        />
+      </div>
+    );
   if (main.type === 'checklist')
     return (
       <button className="shelf-list" onClick={onOpen}>
@@ -705,5 +732,119 @@ function ShelfMainView({ main, onOpen }: { main: ShelfMain; onOpen: () => void }
       <i style={{ ['--p' as string]: main.items.length ? done / main.items.length : 0 }} />
       {now && <em className="shelf-now">{now.title}</em>}
     </button>
+  );
+}
+
+/** Видео в виджете: без звука и без автозапуска (правило 14), пуск, кадр назад и вперёд, на весь экран. Правая кнопка — меню картинки и видео. */
+function ShelfVideo({ src, poster }: { src: string; poster?: string }) {
+  const t = useT();
+  const v = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [zoom, setZoom] = useState<number | null>(null);
+  const toggle = () => {
+    const el = v.current;
+    if (!el) return;
+    if (el.paused) void el.play().catch(() => {});
+    else el.pause();
+  };
+  const step = (d: number) => {
+    const el = v.current;
+    if (!el) return;
+    el.pause();
+    el.currentTime = clamp(el.currentTime + d / 24, 0, Number.isFinite(el.duration) ? el.duration : 0);
+  };
+  return (
+    <div className="shelf-video">
+      <video
+        ref={v}
+        src={NOMEDIA ? undefined : media(src)}
+        data-src={src}
+        poster={poster ? media(poster) : undefined}
+        muted
+        playsInline
+        preload="metadata"
+        loop
+        onClick={toggle}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+      />
+      <div className="shelf-vctl">
+        <button onClick={() => step(-1)} title={t('Кадр назад', 'Frame back')} aria-label={t('Кадр назад', 'Frame back')}>
+          <Icon name="left" size={13} />
+        </button>
+        <button onClick={toggle} title={playing ? t('Пауза', 'Pause') : t('Пуск', 'Play')} aria-label={playing ? t('Пауза', 'Pause') : t('Пуск', 'Play')}>
+          <Icon name={playing ? 'pause' : 'play'} size={13} />
+        </button>
+        <button onClick={() => step(1)} title={t('Кадр вперёд', 'Frame forward')} aria-label={t('Кадр вперёд', 'Frame forward')}>
+          <Icon name="right" size={13} />
+        </button>
+        <span />
+        <button onClick={() => setZoom(0)} title={t('На весь экран', 'Full screen')} aria-label={t('На весь экран', 'Full screen')}>
+          <Icon name="fit" size={13} />
+        </button>
+      </div>
+      <Lightbox items={[{ src }]} index={zoom} onIndex={setZoom} />
+    </div>
+  );
+}
+
+const say = (text: string) => set((s) => ({ toast: { text, undo: false, n: (s.toast?.n ?? 0) + 1 } }));
+
+/** Таблица в виджете: первые строки, сортировка нажатием на столбец (числа — как числа), копировать всю таблицу. */
+function ShelfTable({ b, onOpen }: { b: Extract<Block, { type: 'table' }>; onOpen: () => void }) {
+  const t = useT();
+  const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null);
+  const num = (x: string) => {
+    const n = parseFloat(String(x).replace(/\s/g, '').replace(',', '.').replace(/[^0-9.+-]/g, ''));
+    return Number.isFinite(n) ? n : null;
+  };
+  const rows = useMemo(() => {
+    if (!sort) return b.rows;
+    const { col, dir } = sort;
+    return [...b.rows].sort((x, y) => {
+      const a = num(x[col] ?? ''), c = num(y[col] ?? '');
+      if (a != null && c != null) return (a - c) * dir;
+      return String(x[col] ?? '').localeCompare(String(y[col] ?? ''), undefined, { numeric: true }) * dir;
+    });
+  }, [b.rows, sort]);
+  const click = (col: number) => setSort((s) => (s?.col !== col ? { col, dir: 1 } : s.dir === 1 ? { col, dir: -1 } : null));
+  const copy = () => {
+    const tsv = [b.columns, ...rows].map((r) => r.map((c) => String(c ?? '').replace(/\s+/g, ' ')).join('\t')).join('\n');
+    void navigator.clipboard?.writeText(tsv).then(
+      () => say(t('Таблица скопирована', 'Table copied')),
+      () => say(t('Не скопировалось: окно не в фокусе', 'Not copied: the window is not focused')),
+    );
+  };
+  const MAX = 6;
+  return (
+    <div className="shelf-table">
+      <table>
+        <thead>
+          <tr>
+            {b.columns.map((c, i) => (
+              <th key={i} onClick={() => click(i)} className={sort?.col === i ? 'is-sort' : ''} title={t('Сортировать', 'Sort')}>
+                {c}
+                {sort?.col === i ? (sort.dir === 1 ? ' ↑' : ' ↓') : ''}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.slice(0, MAX).map((r, i) => (
+            <tr key={i}>
+              {b.columns.map((_, j) => (
+                <td key={j}>{r[j]}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="shelf-tfoot">
+        {rows.length > MAX ? <button onClick={onOpen}>{t(`ещё ${rows.length - MAX}`, `${rows.length - MAX} more`)}</button> : <span />}
+        <button onClick={copy} title={t('Копировать таблицу', 'Copy the table')} aria-label={t('Копировать таблицу', 'Copy the table')}>
+          <Icon name="copy" size={13} />
+        </button>
+      </div>
+    </div>
   );
 }

@@ -24,7 +24,7 @@ import './taskbits.css';
  *   (очередь — в graph.queue, её порядок и есть порядок, в котором берёт Claude);
  * — ⇅ над доской: группировать (тема, вес, срок) и сортировать (свой, вес, изменение, срок, название) — два независимых выбора,
  *   запоминаются; перенос при чужой сортировке включает свой порядок ровно в том виде, какой был на экране;
- * — подгруппы со счётчиком и стрелкой: «Заблокировано» внизу «Ждёт тебя» (пятой колонки нет, у TickTick такого статуса нет вовсе),
+ * — подгруппы со счётчиком и стрелкой: «Нужно твоё действие» внизу «Ждёт тебя» (пятой колонки нет, у TickTick такого статуса нет вовсе),
  *   «Принято сегодня» внизу «Готово» — свёрнуто;
  * — ⌘-клик и Shift-клик выделяют несколько карточек, полоска сверху делает с ними разом то, что можно и кнопкой.
  */
@@ -208,14 +208,14 @@ function Board({ turn, fresh, sleeping }: { turn: Set<string>; fresh: Set<string
     return graph.bubbles.filter((b) => b.archived && b.status === 'done' && +new Date(b.archived.at) >= today).sort((a, b) => +new Date(b.archived!.at) - +new Date(a.archived!.at));
   }, [graph]);
 
-  /** Что видно в колонке: подгруппы по выбору, внизу — «Заблокировано» и «Принято сегодня». */
+  /** Что видно в колонке: подгруппы по выбору, внизу — «Нужно твоё действие» и «Принято сегодня». */
   const view = useMemo(() => {
     const out = {} as Record<Col, Sub[]>;
     for (const c of COLS) {
       const live = c === 'waiting' ? cols[c].filter((b) => b.status !== 'blocked') : cols[c];
       const subs = subsOf(graph, live, group, lang, t);
       const blocked = c === 'waiting' ? cols[c].filter((b) => b.status === 'blocked') : [];
-      if (blocked.length) subs.push({ key: 'blocked', title: t('Заблокировано', 'Blocked'), rows: blocked, tone: 'bad' });
+      if (blocked.length) subs.push({ key: 'blocked', title: t('Нужно твоё действие', 'Needs your action'), rows: blocked, tone: 'bad' });
       if (c === 'done' && accepted.length) subs.push({ key: 'accepted', title: t('Принято сегодня', 'Accepted today'), rows: accepted });
       out[c] = subs;
     }

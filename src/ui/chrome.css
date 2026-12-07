@@ -239,3 +239,23 @@
 /* виджет показывает себя: Экран перешёл сюда булавкой из Списка или Канбана */
 .shelf.is-flash { animation: shelf-flash 1.6s var(--ease) both; }
 @keyframes shelf-flash { 0%, 100% { box-shadow: var(--glass-shadow); } 20%, 60% { box-shadow: 0 0 0 3px var(--accent), 0 0 24px 4px color-mix(in oklab, var(--accent) 40%, transparent); } 40% { box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 40%, transparent); } }
+
+/* Виджет сам выбирает вид (пузырь auto-widget): видео, таблица, мини-программа, звук */
+.shelf-video { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 0; }
+.shelf-video video { display: block; width: 100%; max-height: 180px; border-radius: 12px; background: #000; object-fit: contain; cursor: pointer; }
+.shelf-vctl { display: flex; align-items: center; gap: 4px; }
+.shelf-vctl span { flex: 1; }
+.shelf-vctl button { display: grid; place-items: center; width: 28px; height: 26px; border-radius: 8px; color: var(--ink-2); }
+.shelf-vctl button:hover { background: var(--fill); color: var(--ink); }
+.shelf-table { padding: 2px 0 0; font-size: 12px; color: var(--ink); }
+.shelf-table table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.shelf-table th, .shelf-table td { padding: 4px 5px; text-align: left; border-bottom: 1px solid var(--hairline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shelf-table th { font-weight: 500; color: var(--ink-3); cursor: pointer; user-select: none; }
+.shelf-table th.is-sort { color: var(--accent); }
+.shelf-table td { user-select: text; }
+.shelf-tfoot { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+.shelf-tfoot button { padding: 3px 7px; border-radius: 8px; color: var(--ink-3); font-size: 12px; display: grid; place-items: center; }
+.shelf-tfoot button:hover { background: var(--fill); color: var(--ink); }
+.shelf-play { padding: 2px 0 0; border-radius: 12px; overflow: hidden; }
+.shelf-play .play-frame { width: 100%; border-radius: 12px; }
+.shelf-audio { padding: 2px 0 0; }

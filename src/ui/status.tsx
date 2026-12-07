@@ -7,7 +7,7 @@ export const STATUS_META: Record<Status, { ru: string; en: string; color: string
   working: { ru: 'В работе', en: 'In progress', color: 'var(--work)' },
   waiting: { ru: 'Ждёт тебя', en: 'Waiting for you', color: 'var(--warn)' },
   done: { ru: 'Готово', en: 'Done', color: 'var(--ok)' },
-  blocked: { ru: 'Заблокировано', en: 'Blocked', color: 'var(--bad)' },
+  blocked: { ru: 'Нужно твоё действие', en: 'Needs your action', color: 'var(--bad)' },
 };
 
 /** Значок статуса: форма различается, а не только цвет. */

@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Bubble as B, Status } from '../types';
 import { actions, get, reducedMotion, resolvedTheme, set, track, useStore, useT, type Side } from '../store';
-import { answeredOf, STATUS_HUE, byTopic, changesSince, clamp, claudeTurn, fmtDay, groupId, groupsAsTopics, groupsOf, radiusByLinks, radiusOf, shownAt, statusAt, queueOf, remindWhen, firedText, turnLineOf, type TurnLine, doneAt, agoShort, asleep, dueInfo, stepsOf } from '../lib';
+import { answeredOf, passedOf, STATUS_HUE, byTopic, changesSince, clamp, claudeTurn, fmtDay, groupId, groupsAsTopics, groupsOf, radiusByLinks, radiusOf, shownAt, statusAt, queueOf, remindWhen, firedText, turnLineOf, type TurnLine, doneAt, agoShort, asleep, dueInfo, stepsOf } from '../lib';
 import { Engine, sizeScale, type ClusterIn, type NodeIn } from './engine';
 import { StatusGlyph, STATUS_META } from '../ui/status';
 import { Icon } from '../ui/Icon';
@@ -1314,7 +1314,9 @@ export function GraphView({ side }: { side: Side }) {
                         : STATUS_META[st][lang];
           // открытый вопрос с вариантами — прямо здесь, ответ одной кнопкой (решение 231)
           const answered = answeredOf(comments, b.id);
-          const openQs = back || time != null ? [] : (rep?.blocks ?? []).flatMap((bl) => (bl.type === 'needs' ? bl.items.filter((q) => !answered.has(q.id) && (q.options?.length ?? 0) > 0).map((q) => ({ ...q, blockId: bl.id })) : []));
+          // снятый и обойдённый вопрос не ждёт ответа — та же мерка, что под полем ввода
+          const passedQ = passedOf(rep, comments, b.id, get().data.messages);
+          const openQs = back || time != null ? [] : (rep?.blocks ?? []).flatMap((bl) => (bl.type === 'needs' ? bl.items.filter((q) => !answered.has(q.id) && !q.dropped && !passedQ.has(q.id) && (q.options?.length ?? 0) > 0).map((q) => ({ ...q, blockId: bl.id })) : []));
           const oq = openQs[0];
           // сработавшее напоминание тебе: в подсказке «Готово» и «Отложить» — пузырь открывать не нужно
           const fired = !back && time == null && b.reminded && b.status === 'waiting' ? b.reminded : null;

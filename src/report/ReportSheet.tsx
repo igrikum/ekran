@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import type { Block, Bubble, Comment, Report, Status } from '../types';
 import { BubbleActions } from '../ui/BubbleActions';
 import { actions, get, reducedMotion, set, useStore, useT } from '../store';
-import { type TurnLine, blockersOf, byTopic, commentsOf, chainOf, claudeTurn, fmtTime, fmtWhen, groupOf, isImageName, media, neighborsOf, newSwipe, pinchOnEnd, queueOf, questionsOf, remindWhen, stepsOf, swipeFeed, turnLineOf, upload } from '../lib';
+import { type TurnLine, blockersOf, byTopic, commentsOf, chainOf, claudeTurn, fmtTime, fmtWhen, groupOf, isImageName, media, neighborsOf, newSwipe, passedOf, pinchOnEnd, queueOf, questionsOf, remindWhen, stepsOf, swipeFeed, turnLineOf, upload } from '../lib';
 
 /** Холст, которым поле ввода меряет ширину текста: один на всю страницу. */
 const measure: { canvas?: HTMLCanvasElement } = {};
@@ -988,8 +988,8 @@ function TurnStrip({ bubble, turn, openQs }: { bubble: Bubble; turn: boolean; op
   );
 }
 
-const EVENT_RU: Record<string, string> = { idea: 'идея', new: 'новая', working: 'в работе', waiting: 'ждёт тебя', done: 'готово', blocked: 'заблокировано' };
-const EVENT_EN: Record<string, string> = { idea: 'idea', new: 'new', working: 'in progress', waiting: 'waiting for you', done: 'done', blocked: 'blocked' };
+const EVENT_RU: Record<string, string> = { idea: 'идея', new: 'новая', working: 'в работе', waiting: 'ждёт тебя', done: 'готово', blocked: 'нужно твоё действие' };
+const EVENT_EN: Record<string, string> = { idea: 'idea', new: 'new', working: 'in progress', waiting: 'waiting for you', done: 'done', blocked: 'needs your action' };
 
 /**
  * Правая колонка — единственное место, где пользователь отвечает и пишет.
@@ -1079,12 +1079,16 @@ function Talk({
   }, [bubble.history, lang]);
 
   // открытые вопросы: варианты ответа стоят здесь, а не в теле отчёта
+  // вопрос, который ты обошёл (написал, не ответив), уходит из-под поля ввода; снятый Claude — тоже
+  const messages = useStore((s) => s.data.messages);
+  const passed = useMemo(() => passedOf(report ?? undefined, comments, bubble.id, messages), [report, comments, bubble.id, messages]);
   const open = useMemo(() => {
     const answered = new Set(comments.filter((c) => c.author === 'user' && c.answerTo).map((c) => c.answerTo));
     const out: { id: string; blockId: string; question: string; hint?: string; options?: string[] }[] = [];
-    for (const b of report?.blocks ?? []) if (b.type === 'needs') for (const q of b.items) if (!answered.has(q.id)) out.push({ id: q.id, blockId: b.id, question: q.question, hint: q.hint, options: q.options });
+    for (const b of report?.blocks ?? []) if (b.type === 'needs') for (const q of b.items) if (!answered.has(q.id) && !q.dropped && !passed.has(q.id)) out.push({ id: q.id, blockId: b.id, question: q.question, hint: q.kept ? t(`Ещё нужен: ${q.kept.why}`, `Still needed: ${q.kept.why}`) : q.hint, options: q.options });
     return bubble.archived ? [] : out;
-  }, [report, comments, bubble.archived]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [report, comments, bubble.archived, passed, lang]);
   const answer = async (q: { id: string; blockId: string }, text: string) => {
     setBusy(q.id);
     try {
@@ -1094,7 +1098,14 @@ function Talk({
     }
   };
   // пока открыт один вопрос, написанное в поле — ответ на него (пометку можно снять)
-  const auto: Target = open.length === 1 && !target ? { answerTo: open[0].id, blockId: open[0].blockId, label: t('ответ на вопрос', 'answer to the question') } : null;
+  // вопрос обойдён или снят — его «нужно от тебя» тоже не встаёт над полем ввода
+  const quiet = useMemo(() => {
+    const answered = new Set(comments.filter((c) => c.author === 'user' && c.answerTo).map((c) => c.answerTo));
+    return (report?.blocks ?? []).some((b) => b.type === 'needs' && b.items.some((q) => !answered.has(q.id) && (q.dropped || passed.has(q.id))));
+  }, [report, comments, passed]);
+  // Написанное в поле — обычное сообщение, а не ответ на вопрос: раньше при одном открытом вопросе всё написанное
+  // записывалось ответом, и Claude задавал вопрос заново по кругу (журнал проекта, 07.12.2026). Ответ — кнопкой или «Свой ответ».
+  const auto: Target = null;
   const [noAuto, setNoAuto] = useState(false);
   const eff = target ?? (noAuto ? null : auto);
 
@@ -1208,9 +1219,9 @@ function Talk({
           </div>
         </div>
       )}
-      {/* Заблокировано (или ждёт тебя без кнопок): что от тебя нужно — тоже над чатом, как вопрос, с кнопкой «Сделал»
+      {/* Нужно твоё действие (или ждёт тебя без кнопок): что от тебя нужно — тоже над чатом, как вопрос, с кнопкой «Сделал»
           (журнал проекта, 04.12.2026: «почему здесь предупреждение? Ну над чатом же должно быть»). */}
-      {!open.length && !done && !idea && !turn && (bubble.status === 'blocked' || bubble.status === 'waiting') && bubble.needs && (
+      {!open.length && !quiet && !done && !idea && !turn && (bubble.status === 'blocked' || bubble.status === 'waiting') && bubble.needs && (
         <div className="move-wrap">
           <div className="move-card ask">
             <div className="move-q">

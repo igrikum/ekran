@@ -1,5 +1,5 @@
 import { get, actions, set, useStore, useT } from '../store';
-import { answeredOf, firedText, turnLineOf, type TurnLine } from '../lib';
+import { answeredOf, firedText, passedOf, turnLineOf, type TurnLine } from '../lib';
 import type { Bubble, Comment, Report } from '../types';
 import { Icon } from '../ui/Icon';
 import { Inline } from '../report/blocks';
@@ -20,7 +20,9 @@ export interface OpenQ {
 /** Вопросы отчёта, на которые пользователь ещё не ответил. */
 export function openQsOf(b: Bubble, reports: Record<string, Report>, comments: Comment[]): OpenQ[] {
   const answered = answeredOf(comments, b.id);
-  return (reports[b.id]?.blocks ?? []).flatMap((bl) => (bl.type === 'needs' ? bl.items.filter((q) => !answered.has(q.id)).map((q) => ({ ...q, blockId: bl.id })) : []));
+  // обойдённый (написал, не ответив) и снятый вопрос не ждёт ответа — та же мерка, что под полем ввода
+  const passed = passedOf(reports[b.id], comments, b.id, get().data.messages);
+  return (reports[b.id]?.blocks ?? []).flatMap((bl) => (bl.type === 'needs' ? bl.items.filter((q) => !answered.has(q.id) && !q.dropped && !passed.has(q.id)).map((q) => ({ ...q, blockId: bl.id })) : []));
 }
 
 /** Вариант, записанный ссылкой на пузырь, — его название. */

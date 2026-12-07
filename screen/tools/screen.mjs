@@ -87,7 +87,7 @@ const shq = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
 const realTarget = (file) => (fs.existsSync(file) ? fs.realpathSync(file) : file);
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const STATUS = ['idea', 'new', 'working', 'waiting', 'done', 'blocked'];
-const STATUS_RU = { idea: 'идея (страница «Идеи»)', new: 'новая', working: 'в работе', waiting: 'ждёт пользователя', done: 'готово', blocked: 'заблокировано' };
+const STATUS_RU = { idea: 'идея (страница «Идеи»)', new: 'новая', working: 'в работе', waiting: 'ждёт пользователя', done: 'готово', blocked: 'нужно действие пользователя' };
 /** Те же статусы для подсказок на английском экране. */
 const STATUS_EN = { idea: 'idea (the Ideas page)', new: 'new', working: 'in progress', waiting: 'waiting for the user', done: 'done', blocked: 'blocked' };
 // depends — «ждёт»: держит очередь. continues — «продолжение»: от новой задачи к той, из которой она выросла.
@@ -352,11 +352,59 @@ function questions(id, comments) {
   const r = read(path.join(F.reports, `${id}.json`), null);
   const qs = (r?.blocks ?? []).filter((b) => b.type === 'needs').flatMap((b) => b.items ?? []);
   const answers = comments.filter((c) => c.bubbleId === id && c.author === 'user' && c.answerTo);
-  return { qs, open: qs.filter((q) => !answers.some((a) => a.answerTo === q.id)), answers };
+  const passed = passedQs(id, r, comments);
+  // open — без ответа и не снят; shown — ещё стоит над полем ввода; bypassed — пользователь написал после вопроса, не ответив:
+  // вопрос ушёл из-под поля и ждёт, пока Claude его перепроверит (question keep | drop)
+  const open = qs.filter((q) => !answers.some((a) => a.answerTo === q.id) && !q.dropped);
+  return { qs, open, shown: open.filter((q) => !passed.has(q.id)), bypassed: open.filter((q) => passed.has(q.id)), answers, passed };
 }
+/** Время последнего сообщения пользователя (не записи из проектов и не пожелания кнопкой) — один раз за запуск команды. */
+let lastMsgAt = null;
+function lastOwnMessageAt() {
+  if (lastMsgAt != null) return lastMsgAt;
+  let names = [];
+  try {
+    names = fs.readdirSync(F.messages).filter((n) => n.endsWith('.json'));
+  } catch {
+    /* сообщений нет */
+  }
+  // свежие — с большими номерами: хватает последних полусотни
+  names.sort((a, b) => (parseInt(b.slice(2), 10) || 0) - (parseInt(a.slice(2), 10) || 0));
+  let at = 0;
+  for (const n of names.slice(0, 50)) {
+    const m = read(path.join(F.messages, n), null);
+    if (m && !m.foreign && !m.wish) at = Math.max(at, +new Date(m.at) || 0);
+  }
+  return (lastMsgAt = at);
+}
+/**
+ * Вопросы, которые пользователь обошёл: после вопроса он написал — в чате или в этом пузыре своими словами, — а на вопрос не ответил.
+ * Значит, что-то пошло не так: вопрос уходит из-под поля ввода, а Claude его перепроверяет — неактуален → снять (question drop),
+ * всё ещё нужен → показать снова с причиной (question keep: время вопроса сдвигается на «сейчас»).
+ * Та же мерка — на экране (src/lib.ts, passedOf). Замечания из проекта, 07.12.2026 (три за день).
+ */
+function passedQs(id, r, comments) {
+  const out = new Set();
+  const last = lastOwnMessageAt();
+  const mine = comments.filter((c) => c.bubbleId === id && c.author === 'user' && !c.answerTo).map((c) => +new Date(c.at));
+  for (const bl of r?.blocks ?? []) {
+    if (bl.type !== 'needs') continue;
+    const blockAt = +new Date(bl.changedAt ?? bl.addedAt ?? 0);
+    for (const q of bl.items ?? []) {
+      const at = Math.max(blockAt, +new Date(q.kept?.at ?? 0) || 0);
+      if (at && (last > at || mine.some((x) => x > at))) out.add(q.id);
+    }
+  }
+  return out;
+}
+/** Обойдённые вопросы живых пузырей: Claude должен их перепроверить. */
+function bypassedQuestions(live, comments) {
+  return live.flatMap((b) => questions(b.id, comments).bypassed.map((q) => ({ b, q })));
+}
+const bypassHow = (b, q) => Ts(`screen question ${b} ${q} drop --why "почему уже не нужен" | keep --why "почему всё ещё нужен"`, `screen question ${b} ${q} drop --why "why it is no longer needed" | keep --why "why it is still needed"`);
 /** Открытые вопросы живых пузырей. Ответить на них пользователь может и голосом в чате — тогда записать ответ должен Claude. */
 function openQuestions(live, comments) {
-  return live.flatMap((b) => questions(b.id, comments).open.map((q) => ({ b, q })));
+  return live.flatMap((b) => questions(b.id, comments).shown.map((q) => ({ b, q })));
 }
 /** Как записать ответ, сказанный в чате: одна строка для подсказок. */
 const answerHow = (b, q) => Ts(`screen comment ${b} "его слова" --user --via-chat --answer ${q}`, `screen comment ${b} "the user's words" --user --via-chat --answer ${q}`);
@@ -368,7 +416,7 @@ function leftUnanswered(live, comments) {
   const out = [];
   for (const b of live) {
     if (b.status === 'waiting' || b.status === 'blocked') continue;
-    const open = questions(b.id, comments).open;
+    const open = questions(b.id, comments).shown;
     if (!open.length) continue;
     const r = read(path.join(F.reports, `${b.id}.json`), null);
     for (const q of open) {
@@ -398,8 +446,8 @@ function overview() {
     unread,
     // пользователь ответил на все вопросы, а пузырь всё ещё «ждёт» — значит, ход за Claude
     // сработавшее напоминание тебе (b.reminded) ждёт твоего «Готово» или «Отложить», а не ответа на вопрос — это не ход Claude
-    answered: live.filter((b) => b.status === 'waiting' && !b.reminded && questions(b.id, comments).qs.length > 0 && questions(b.id, comments).open.length === 0).sort(byWeight),
-    waiting: live.filter((b) => (b.status === 'waiting' || b.status === 'blocked') && !(b.status === 'waiting' && !b.reminded && questions(b.id, comments).qs.length > 0 && questions(b.id, comments).open.length === 0)).sort(byWeight),
+    answered: live.filter((b) => b.status === 'waiting' && !b.reminded && questions(b.id, comments).answers.length > 0 && questions(b.id, comments).open.length === 0).sort(byWeight),
+    waiting: live.filter((b) => (b.status === 'waiting' || b.status === 'blocked') && !(b.status === 'waiting' && !b.reminded && questions(b.id, comments).answers.length > 0 && questions(b.id, comments).open.length === 0)).sort(byWeight),
     working: live.filter((b) => b.status === 'working').sort(byWeight),
     // цель с шагами не «берут» — берут её шаги, и только пока автопилот включён (решение 239)
     ready: open.filter((b) => b.status === 'new' && !b.autopilot && !asleep(b) && !(b.goal && !g.bubbles.find((x) => x.id === b.goal)?.autopilot?.on) && blockers(g, b, every).length === 0).sort(byWeight),
@@ -481,7 +529,7 @@ function primeText() {
   sect(Ts('ПОЛЬЗОВАТЕЛЬ ОТВЕТИЛ НА ВСЕ ВОПРОСЫ — ТВОЙ ХОД (сделай, что из ответов следует, и смени статус)', 'THE USER ANSWERED ALL QUESTIONS — YOUR MOVE (do what follows from the answers and change the status)'), o.answered, (b) =>
     line(b, '\n' + questions(b.id, o.comments).answers.map((a) => Ts(`      ${a.answerTo}: «${a.text}»`, `      ${a.answerTo}: "${a.text}"`)).join('\n')),
   );
-  sect(Ts('ЖДЁТ ПОЛЬЗОВАТЕЛЯ', 'WAITING FOR THE USER'), o.waiting, (b) => line(b, Ts(` — ${b.status === 'blocked' ? 'заблокировано: ' : ''}${b.needs ?? 'не сказано, чего ждём'}`, ` — ${b.status === 'blocked' ? 'blocked: ' : ''}${b.needs ?? 'not said what we are waiting for'}`)));
+  sect(Ts('ЖДЁТ ПОЛЬЗОВАТЕЛЯ', 'WAITING FOR THE USER'), o.waiting, (b) => line(b, Ts(` — ${b.status === 'blocked' ? 'нужно его действие: ' : ''}${b.needs ?? 'не сказано, чего ждём'}`, ` — ${b.status === 'blocked' ? 'blocked: ' : ''}${b.needs ?? 'not said what we are waiting for'}`)));
   sect(Ts('В РАБОТЕ', 'IN PROGRESS'), o.working, (b) => line(b, ` — ${b.summary}`));
   sect(Ts('МОЖНО БРАТЬ (новые, ничем не заблокированы)', 'READY TO TAKE (new, blocked by nothing)'), o.ready, (b) => line(b, Ts(` (вес ${b.weight})`, ` (weight ${b.weight})`)));
   if (queueText(o.g)) out.push('', queueText(o.g));
@@ -524,6 +572,8 @@ function primeText() {
   if (v.guesses.length) out.push('', Ts(`Догадки со знаком вопроса, ждут его «да» или «нет»: ${v.guesses.length} (${v.guesses.slice(0, 6).join('; ')}${v.guesses.length > 6 ? '…' : ''}).`, `Guesses with a question mark, waiting for the user's "yes" or "no": ${v.guesses.length} (${v.guesses.slice(0, 6).join('; ')}${v.guesses.length > 6 ? '…' : ''}).`));
   const hint = updateHint();
   if (hint) out.push('', hint);
+  const obeyNotes = obeyText();
+  if (obeyNotes) out.push('', obeyNotes);
   // Граф почти пустой, а у проекта есть прошлые разговоры с Claude — предложить разложить их пузырями (решение 228).
   // Сам ничего не раскладывает: читать старые разговоры и заводить пузыри — только с согласия пользователя.
   const own = o.live.filter((b) => !/^lesson-/.test(b.id)).length + o.back.length;
@@ -760,6 +810,15 @@ function pulseText(hook = false) {
   if (o.answered.length) out.push(Ts(`Экран: пользователь ответил на все вопросы в ${o.answered.map((b) => b.id).join(', ')} — твой ход: выполни и смени статус (подробно: screen show <id>).`, `Ekran: the user answered all questions in ${o.answered.map((b) => b.id).join(', ')} — your move: do it and change the status (details: screen show <id>).`));
   const toArch = chatsToArchive();
   if (toArch.length && gate.show('archive', toArch.map((c) => c.app).sort().join(','))) out.push(archiveChatsLine(toArch));
+  // Написал, не ответив на вопрос: вопрос ушёл из-под поля ввода — Claude отвечает на сообщение и решает, нужен ли ещё вопрос
+  const bq = bypassedQuestions(o.live, o.comments);
+  if (bq.length)
+    out.push(
+      Ts(
+        `Экран: пользователь написал, не ответив на вопрос (${bq.length}): ${bq.slice(0, 6).map(({ b, q }) => `${b.id}/${q.id} «${String(q.question).slice(0, 50)}»`).join('; ')}. Вопрос убран из-под поля ввода. Сообщение и есть ответ — запиши: ${answerHow('<пузырь>', '<id вопроса>')}. Иначе ответь на сообщение и перепроверь вопрос: ${bypassHow('<пузырь>', '<id вопроса>')}.`,
+        `Ekran: the user wrote without answering a question (${bq.length}): ${bq.slice(0, 6).map(({ b, q }) => `${b.id}/${q.id} "${String(q.question).slice(0, 50)}"`).join('; ')}. The question left the spot above the input. If the message is the answer, record it: ${answerHow('<bubble>', '<question id>')}. Otherwise answer the message and re-check the question: ${bypassHow('<bubble>', '<question id>')}.`,
+      ),
+    );
   // Пользователь часто отвечает на вопрос голосом в чате, а не кнопкой. Пока его слова не записаны как ответ, окошко с вопросом висит на экране.
   const oq = openQuestions(o.live, o.comments);
   if (oq.length && !gate.show('questions', oq.map(({ q }) => q.id).sort().join(',')))
@@ -2336,6 +2395,117 @@ function writeAgentsMd() {
  * Сама перепроверка. Время шага считается, только пока компьютер не спит:
  * уснул посреди проверки — это не поломка, после пробуждения она идёт дальше.
  */
+/* ───────────── слушаются ли проекты ─────────────
+   Каждое замечание пользователя, которое можно проверить по файлам, — здесь проверкой. Обход смотрит отчёты всех проектов
+   (подключённых и этого), находит нарушения после того, как правило появилось, и кладёт замечание в Экран того проекта:
+   его Claude увидит его в начале разговора. Здесь — запись во «Входящие» о новых нарушениях: их чинит программа. */
+const OBEY_FILE = 'obey.json';
+const OBEY_NOTES = 'obey.notes.json';
+const OBEY_DAYS = 14;
+const safeJson = (file, fallback) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return fallback;
+  }
+};
+/** Все строки отчёта одним списком: текст, подписи, вопросы, ячейки. */
+const reportStrings = (r) => {
+  const out = [];
+  const walk = (v, key) => {
+    if (typeof v === 'string') {
+      if (!['src', 'poster', 'html', 'id', 'type', 'role', 'at', 'path', 'url', 'layout', 'part', 'file'].includes(key)) out.push(v);
+    } else if (Array.isArray(v)) v.forEach((x) => walk(x, key));
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k);
+  };
+  walk({ tldr: r.tldr, blocks: r.blocks }, '');
+  return out;
+};
+const PICTURE = new Set(['art', 'play', 'piece', 'live', 'gallery', 'video', 'compare', 'tune', 'image', 'chart', 'stats', 'diagram', 'table', 'persona', 'audio']);
+/** Проверки: номер правила (или своё имя), с какого дня действует, как найти нарушение в отчёте пузыря. */
+/** Когда появилась часть отчёта: последняя правка, где она названа, иначе — первая запись отчёта. */
+const blockAt = (r, id) => {
+  const log = r.log ?? [];
+  const hit = log.filter((l) => (l.changed ?? []).includes(id) || (l.added ?? []).includes(id)).map((l) => +new Date(l.at) || 0);
+  return hit.length ? Math.max(...hit) : +new Date(log[0]?.at ?? r.updatedAt ?? 0) || 0;
+};
+const bornAt = (r) => +new Date(r.log?.[0]?.at ?? r.updatedAt ?? 0) || 0;
+/** Проверки: номер правила (или своё имя), с какого времени ловим (правило или его починка в программе), как найти нарушение.
+    test(r, b, since) — только части, появившиеся после since: старое, написанное до правила, не считается. */
+// таблица самого обхода называет нарушения словами — её не проверяем
+const fresh = (r, since, type) => (r.blocks ?? []).filter((x) => !x.obey && (!type || x.type === type) && blockAt(r, x.id) >= since);
+const OBEY_CHECKS = [
+  { id: 'dot', rule: 36, match: 'точку посреди строки', since: '2026-12-02T11:20:32+02:00', test: (r, b, since) => (fresh(r, since).some((x) => reportStrings({ blocks: [x] }).some((s) => /\S[ \t]*·[ \t]*\S/.test(s))) || (+new Date(r.updatedAt) >= since && /\S[ \t]*·[ \t]*\S/.test(String(r.tldr ?? ''))) ? T('точка-разделитель посреди строки', 'a dot separator mid-line') : null) },
+  { id: 'picture', rule: 4, match: 'Объяснять рисунком', since: '2026-12-01', test: (r, b, since) => (b.status === 'done' && !b.noPicture && (b.weight ?? 1) >= 2 && r.form !== 'answer' && bornAt(r) >= since && (r.blocks ?? []).length >= 2 && !(r.blocks ?? []).some((x) => PICTURE.has(x.type)) ? T('готовый отчёт без рисунка', 'a finished report without a picture') : null) },
+  { id: 'muted', rule: 14, match: 'без звука', since: '2026-11-20', test: (r, b, since) => (fresh(r, since, 'video').some((x) => x.autoplay || x.muted === false) ? T('видео со звуком или само играет', 'a video with sound or autoplay') : null) },
+  { id: 'title', rule: 16, match: 'Название пузыря', since: '2026-11-21', test: (r, b, since) => {
+      const t = String(b.title ?? '').trim().toLowerCase();
+      return +new Date(r.updatedAt) >= since && t.split(/\s+/).length >= 2 && String(r.tldr ?? '').trim().toLowerCase().startsWith(t) ? T('главная фраза повторяет название', 'the main sentence repeats the title') : null;
+    } },
+  { id: 'wall', rule: 40, match: 'Текст в отчёте — по строкам', since: '2026-12-01', test: (r, b, since) => (fresh(r, since, 'text').some((x) => String(x.md ?? '').split('\n').some((l) => l.length > 600)) ? T('текст сплошняком (строка длиннее 600 знаков)', 'a wall of text (a line longer than 600 characters)') : null) },
+  { id: 'plan-scene', rule: 32, match: 'Одобрить план', since: '2026-11-26', test: (r, b, since) => (fresh(r, since, 'needs').some((x) => (x.items ?? []).some((q) => /^(одобрить план|approve the plan)/i.test(String(q.question ?? '')))) && !(r.blocks ?? []).some((x) => ['art', 'play', 'piece', 'live', 'tune'].includes(x.type)) ? T('план без сценки, как это будет выглядеть', 'a plan without a scene of how it will look') : null) },
+  { id: 'markup', rule: 41, match: 'сырой разметки', since: '2026-12-04', test: (r, b, since) => (fresh(r, since, 'text').some((x) => /(^|\n)\s*\|[^\n]*\|\s*\n\s*\|\s*:?-{3,}|(^|\n)#{1,4} /.test(String(x.md ?? ''))) ? T('сырая разметка в тексте (таблица или заголовок знаками)', 'raw markup in text (a table or heading in symbols)') : null) },
+  { id: 'stale', name: () => T('В работе — значит делаю сейчас', 'In progress means doing it now'), since: '2026-11-19', test: (r, b) => {
+      if (b.status !== 'working') return null;
+      const last = Math.max(+new Date(b.updatedAt ?? 0) || 0, +new Date(r.updatedAt ?? 0) || 0);
+      return last && Date.now() - last > 2 * 86400e3 ? T('висит «в работе» больше двух суток', 'stuck "in progress" for over two days') : null;
+    } },
+];
+/** Обход сам идёт только у основного Экрана (того, что забирает замечания проектов), не в копии и не в пробной папке. */
+const obeyHome = () => {
+  try {
+    return fs.realpathSync(fs.readFileSync(FEEDBACK_HOME, 'utf8').trim()) === fs.realpathSync(DATA);
+  } catch {
+    return false;
+  }
+};
+/** Обойти проекты: где, какой пузырь, какое правило нарушено. */
+function obeyScan({ days = OBEY_DAYS } = {}) {
+  const rules = loadRules();
+  const places = [{ name: 'here', title: T('Этот Экран', 'This Ekran'), data: DATA }, ...moveTargets()];
+  const from = Date.now() - days * 86400e3;
+  const found = [];
+  for (const p of places) {
+    const g = safeJson(path.join(p.data, 'graph.json'), null);
+    if (!g) continue;
+    const byId = new Map((g.bubbles ?? []).map((b) => [b.id, b]));
+    const dir = path.join(p.data, 'reports');
+    if (!fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.json'))) {
+      const r = safeJson(path.join(dir, f), null);
+      const b = r && byId.get(r.bubbleId ?? f.replace(/\.json$/, ''));
+      // идеи, отменённое (на Изнанке с причиной), учебные примеры и пузыри, заведённые самой программой (тревога перепроверки), — не работа Claude
+      if (!b || b.status === 'idea' || b.archived?.reason || b.demo || b.history?.[0]?.by === 'screen') continue;
+      const at = +new Date(r.updatedAt ?? 0) || 0;
+      for (const c of OBEY_CHECKS) {
+        const since = Math.max(from, +new Date(c.since) || 0);
+        if (c.id !== 'stale' && at < since) continue;
+        // правило ищется по словам, а не по номеру: номера сдвигаются, когда правило убирают
+        const no = c.match ? rules.findIndex((x) => String(x.text ?? '').includes(c.match)) + 1 : 0;
+        const rule = no ? rules[no - 1] : null;
+        if (c.match && (!rule || rule.pending)) continue;
+        let what = null;
+        try {
+          what = c.test(r, b, since);
+        } catch {
+          what = null;
+        }
+        if (what) found.push({ key: `${p.name}:${b.id}:${c.id}`, place: p.name, project: p.title, data: p.data, bubble: b.id, title: b.title, check: c.id, rule: no || null, said: rule ? rule.text : c.name?.(), quote: rule ? rule.quote ?? '' : '', what, at: r.updatedAt ?? null });
+      }
+    }
+  }
+  return { places, found };
+}
+/** Замечания этому проекту, найденные обходом: их печатает сводка в начале разговора. */
+function obeyText() {
+  const notes = safeJson(path.join(DATA, OBEY_NOTES), null);
+  if (!notes?.items?.length) return '';
+  return [
+    Ts(`ЗАМЕЧАНИЯ ЭКРАНА (${notes.items.length}): обход нашёл, где ты нарушил правила пользователя. Почини эти отчёты дописью (screen report <id> … --what) и больше так не делай:`, `EKRAN'S REMARKS (${notes.items.length}): the check found where you broke the user's rules. Fix these reports with an addition (screen report <id> … --what) and don't do it again:`),
+    ...notes.items.slice(0, 8).map((x) => `  ${x.bubble}: ${x.what}${x.rule ? Ts(` (правило ${x.rule}: ${x.said})`, ` (rule ${x.rule}: ${x.said})`) : ` (${x.said})`}`),
+  ].join('\n');
+}
+
 async function selfcheckRun() {
   const t0 = Date.now();
   const tools = path.join(ROOT, 'screen', 'tools');
@@ -3140,7 +3310,7 @@ const commands = {
            [--status new] [--needs "…"] [--demo]
            --status idea — идея (страница «Идеи»): только когда пользователь сам сказал «запиши как идею» или нажал «В идеи». Своё предложение — пузырём на граф
   begin <id> [те же поля, что у add, для нового] [--msg m-xxx [--frag "…"]] [--idle]   начать задачу одной командой: пузырь, слова пользователя, «в работе», фокус
-  finish <id> [<файл отчёта>|-] [--what "…"] [--note "…"] [--needs "…" | --blocked "что мешает"] [--unverified "…"]   закончить одной командой: отчёт, статус (done, с --needs — waiting), проверка
+  finish <id> [<файл отчёта>|-] [--what "…"] [--note "…"] [--needs "…" | --blocked "что мешает"] [--unverified "…"] [--no-picture "…"]   закончить одной командой: отчёт, статус (done, с --needs — waiting), проверка
   set <id> [--title …] [--summary …] [--category …] [--sub …] [--weight …] [--quote …] [--needs …] [--pin] [--unpin]
   status <id> <${STATUS.join('|')}> [--note "…"] [--needs "…"] [--unverified "почему"] [--no-buttons "почему"]   (waiting — только когда в отчёте есть вопрос с кнопками)
            done требует отчёта с блоком «Что проверено и как» (checklist, хотя бы один сделанный пункт); форма answer — без него
@@ -3163,7 +3333,10 @@ const commands = {
 
 Сообщения
   message <файл|-> [--source voice|text] [--attach "описание вложения"]   → печатает id (обычно не нужна: сообщение сохраняет хук)
+  question <пузырь> <id вопроса> keep|drop --why "…"   пользователь написал, не ответив на вопрос: keep — всё ещё нужен (снова над полем, с причиной), drop — неактуален
   nobubble <id сообщения> "почему"      сообщению не нужен пузырь
+  feedback "…" --msg <id сообщения>      «без пузыря, сразу разработчику»: записать разработчику и отметить сообщение
+  obey [--into <пузырь>] [--days N] [--dry] [--json]   обход «слушаются ли проекты»: ищет в отчётах всех проектов нарушения правил пользователя; замечание — в Экран проекта (его сводка), новое — во «Входящие» здесь; --into — таблица в отчёт пузыря (запоминается)
   drop-message <id> "почему"          убрать из «Входящих» то, что сохранилось по ошибке (не слова пользователя)
   fragment <id сообщения> <пузырь> --quote "точная цитата"  |  --from "начало" --to "конец" [--guess "почему"]
            --guess — привязку я додумал: на экране она со знаком вопроса, пока пользователь не скажет «да»
@@ -3179,6 +3352,7 @@ const commands = {
 Отчёты
   report <пузырь> <файл.json|->   проверить и записать отчёт (без bubbleId и updatedAt — подставятся)
       --what "…"      отчёт уже был: одной фразой, что изменилось в этом заходе (обязательно)
+      --many-compare "почему"   вторая доска сравнения в отчёте — только другой кадр; вырезки той же картинки (лицо, руки) не кладутся
       файл без blocks — дополнение: {"tldr": "…", "add": [{"under": "b2", "ask": "слова пользователя", "type": "text", "md": "…"}, {"after": "b3", …}], "edit": [{"id": "b4", …}], "drop": ["b5"]}
                       старые части остаются как были; «under» — сноска под частью, «after» — новая часть после неё. Имена частей: show <пузырь>
       --long "…"      на виду больше трёх частей или 700 знаков — только с причиной; обычно лишнее сворачивается ("role": "more")
@@ -3344,6 +3518,38 @@ const commands = {
   },
 
   /** Сообщению не нужен пузырь (например, «спасибо»): снять требование разобрать его. */
+  /**
+   * Судьба вопроса, который пользователь обошёл (написал, не ответив): drop — неактуален, уходит совсем;
+   * keep — всё ещё нужен: снова встаёт над полем ввода с причиной. Решает Claude, ответив на новое сообщение.
+   *   question <пузырь> <id вопроса> keep|drop --why "…"
+   */
+  question({ pos, opt }) {
+    const [id, qid, act] = pos;
+    need(id, 'пузырь');
+    need(qid, 'id вопроса');
+    if (!['keep', 'drop'].includes(act)) fail(Ts('что сделать с вопросом: keep (всё ещё нужен — показать снова) или drop (неактуален — снять)', 'what to do with the question: keep (still needed — show again) or drop (no longer relevant — remove)'));
+    const why = typeof opt.why === 'string' && opt.why.trim() ? opt.why.trim().replace(/\s+/g, ' ') : fail(Ts('скажи пользователю почему: --why "…" (одной фразой, до 160 знаков)', 'tell the user why: --why "…" (one phrase, up to 160 characters)'));
+    if (why.length > 160) fail(Ts(`--why длинное: ${why.length} знаков, можно до 160`, `--why is too long: ${why.length} characters, up to 160 allowed`));
+    const file = path.join(F.reports, `${id}.json`);
+    const r = read(file, null) ?? fail(Ts(`у пузыря «${id}» нет отчёта`, `bubble "${id}" has no report`));
+    const q = (r.blocks ?? []).filter((b) => b.type === 'needs').flatMap((b) => b.items ?? []).find((x) => x.id === qid) ?? fail(Ts(`в отчёте ${id} нет вопроса «${qid}»`, `report ${id} has no question "${qid}"`));
+    if (loadComments().some((c) => c.bubbleId === id && c.author === 'user' && c.answerTo === qid)) fail(Ts(`на вопрос ${qid} уже есть ответ — снимать или показывать снова нечего`, `question ${qid} already has an answer — nothing to remove or show again`));
+    if (act === 'drop') {
+      q.dropped = { at: now(), why };
+      delete q.kept;
+    } else {
+      q.kept = { at: now(), why };
+      delete q.dropped;
+    }
+    r.updatedAt = now();
+    write(file, r);
+    console.log(
+      act === 'drop'
+        ? Ts(`${id}/${qid}: вопрос снят — ${why}`, `${id}/${qid}: question removed — ${why}`)
+        : Ts(`${id}/${qid}: вопрос снова над полем ввода, с причиной — ${why}`, `${id}/${qid}: the question is back above the input, with the reason — ${why}`),
+    );
+  },
+
   nobubble({ pos }) {
     const file = path.join(F.messages, `${need(pos[0], 'id сообщения')}.json`);
     const m = read(file, null) ?? fail(`сообщения «${pos[0]}» нет`);
@@ -3352,7 +3558,7 @@ const commands = {
     const text = String(m.text ?? '').trim();
     const asks = /[?？]|сдела|давай|можешь|можно ли|обнов|закро|закры|откро|убер|убра|добав|исправ|почин|поменя|измени|провер|покаж|объясн|расскаж|напиш|найд|посмотр|запус|останов|верн|удал|созда|хочу|нужно|надо |пожалуйста|please|can you|could you|make |fix |add |update|close|open |show /i.test(text);
     if (text.length > 40 || asks)
-      fail(`${m.id} — это просьба или вопрос (${text.length} зн.): у неё должен быть пузырь, даже маленький — screen add <id> … --weight 1, затем screen fragment ${m.id} <id> --quote "…". «Пузырь не нужен» — только для короткой реплики без просьбы («спасибо», «ок»). Случайный дубль или обрывок — screen drop-message.`);
+      fail(`${m.id} — это просьба или вопрос (${text.length} зн.): у неё должен быть пузырь, даже маленький — screen add <id> … --weight 1, затем screen fragment ${m.id} <id> --quote "…". «Пузырь не нужен» — только для короткой реплики без просьбы («спасибо», «ок»). Случайный дубль или обрывок — screen drop-message. Просит «сразу разработчику» — screen feedback "…" --msg ${m.id}.`);
     m.noBubble = need(pos.slice(1).join(' ') || undefined, 'почему пузырь не нужен');
     write(file, m);
     console.log(`${m.id}: пузырь не нужен — ${m.noBubble}`);
@@ -3578,7 +3784,7 @@ const commands = {
     { const iron = ironProblems(['title', 'summary', 'sub', 'needs'].map((k) => opt[k]).filter((x) => typeof x === 'string')); if (iron.length) fail(iron.join('\n')); }
     // Новый текст «что нужно» у пузыря, который ждёт ответа, — только при открытом вопросе с кнопками:
     // иначе статус не меняется, а на экране вместо карточки остаётся голая строка (04.12.2026, журнал проекта)
-    if (typeof opt.needs === 'string' && b.status === 'waiting' && typeof opt['no-buttons'] !== 'string' && !questions(b.id, loadComments()).open.length)
+    if (typeof opt.needs === 'string' && b.status === 'waiting' && typeof opt['no-buttons'] !== 'string' && !questions(b.id, loadComments()).shown.length)
       fail(Ts(`у ${b.id} нет открытого вопроса с кнопками — одним текстом «ждёт тебя» не бывает.\n  Допиши в отчёт блок needs с вариантами и поставь статус заново: screen finish ${b.id} <отчёт> --needs "…"\n  Ждёшь не ответа, а дела — screen status ${b.id} blocked --needs "что мешает".`, `${b.id} has no open question with buttons — "waiting for you" is never just text.\n  Add a needs block with options to the report and set the status again: screen finish ${b.id} <report> --needs "…"\n  If you wait for an action, not an answer — screen status ${b.id} blocked --needs "what blocks it".`));
     const changed = [];
     for (const k of ['title', 'summary', 'sub', 'quote', 'needs']) {
@@ -3638,7 +3844,7 @@ const commands = {
     // «Жду тебя» — только с вопросом, на который можно ответить кнопкой (30.11.2026, журнал проекта: вопрос был задан
     // одними словами, и на пузыре стояло «Ход за Claude», хотя Claude ждал человека). Вопрос ставит блок needs в отчёте.
     // Ждёшь не ответа, а дела (файл, оплату, действие вне экрана) — это blocked или --no-buttons "почему".
-    if (to === 'waiting' && typeof opt['no-buttons'] !== 'string' && !questions(b.id, loadComments()).open.length)
+    if (to === 'waiting' && typeof opt['no-buttons'] !== 'string' && !questions(b.id, loadComments()).shown.length)
       fail(Ts(`у ${b.id} нет открытого вопроса с кнопками, а статус «ждёт пользователя» без него показывает на экране «Ход за Claude».\n  Сначала допиши в отчёт вопрос: {"type": "needs", "items": [{"id": "q-…", "question": "…", "options": ["…", "…"]}]} — и повтори команду.\n  Ждёшь не ответа, а действия (файл, доступ, оплата) — статус blocked. Кнопки точно не нужны — --no-buttons "почему".`, `${b.id} has no open question with buttons, and the status "waiting for the user" without one shows "Claude's move" on the screen.\n  First add a question to the report: {"type": "needs", "items": [{"id": "q-…", "question": "…", "options": ["…", "…"]}]} — and repeat the command.\n  If you wait for an action and not an answer (a file, access, a payment) — use status blocked. If buttons are really not needed — --no-buttons "why".`));
     if (to !== 'waiting' && to !== 'blocked') delete b.needs;
     // «без кнопок» — осознанно и с причиной: проверка данных не будет на это ругаться
@@ -3662,6 +3868,10 @@ const commands = {
       else if (!r) fail(Ts(`у ${b.id} нет отчёта. Сначала: screen report ${b.id} <файл>. Если отчёт не нужен: --unverified "почему"`, `${b.id} has no report. First: screen report ${b.id} <file>. If no report is needed: --unverified "why"`));
       else if (r.form !== 'answer' && !proof)
         fail(Ts(`в отчёте ${b.id} нет блока проверки. Добавь checklist с заголовком «Что проверено и как» и хотя бы одним сделанным пунктом — или поставь статус с --unverified "почему"`, `the report of ${b.id} has no check block. Add a checklist titled "What was checked and how" with at least one done item — or set the status with --unverified "why"`));
+      // правило 4 — объяснять рисунком: готовая задача весом 2+ без единой картинки не закрывается (обход 07.12.2026 нашёл десятки таких)
+      if (!unverified && r && r.form !== 'answer' && (b.weight ?? 1) >= 2 && typeof opt['no-picture'] !== 'string' && (r.blocks ?? []).length >= 2 && !(r.blocks ?? []).some((x) => PICTURE.has(x.type)))
+        fail(Ts(`в отчёте ${b.id} нет рисунка: объясняй картинкой — блок art (свой рисунок кодом), play, piece или галерея. Правда не нужен — --no-picture "почему"`, `the report of ${b.id} has no picture: explain with one — an art block (your own drawing in code), play, piece or a gallery. If it really is not needed — --no-picture "why"`));
+      if (typeof opt['no-picture'] === 'string') b.noPicture = String(opt['no-picture']).slice(0, 160);
     }
     b.history.push({ at, type: b.status === to ? 'note' : 'status', ...(b.status === to ? {} : { from: b.status, to }), by: 'claude', ...(typeof opt.note === 'string' || unverified ? { note: [typeof opt.note === 'string' ? opt.note : '', unverified ? `${T('без проверки', 'unverified')}: ${unverified}` : ''].filter(Boolean).join(' · ') } : {}) });
     const wasStatus = b.status;
@@ -3690,7 +3900,7 @@ const commands = {
     console.log(Ts(`${b.id}: ${STATUS_RU[to]}${to === 'done' && !r ? '\n⚠ у готового пузыря нет отчёта — напиши: screen report ' + b.id + ' <файл>' : ''}`, `${b.id}: ${STATUS_EN[to]}${to === 'done' && !r ? '\n⚠ the done bubble has no report — write one: screen report ' + b.id + ' <file>' : ''}`));
     // пузырь больше не ждёт, а вопрос в нём открыт: значит, ответ прозвучал в чате и ещё не записан
     if (to !== 'waiting' && to !== 'blocked') {
-      const hang = questions(b.id, loadComments()).open;
+      const hang = questions(b.id, loadComments()).shown;
       if (hang.length) console.log(Ts(`⚠ в пузыре остался открытый вопрос: ${hang.map((q) => `${q.id} «${q.question}»`).join('; ')}. Пользователь ответил в чате — запиши его слова: ${answerHow(b.id, hang[0].id)}. Иначе окошко с вопросом останется на экране.`, `⚠ the bubble still has an open question: ${hang.map((q) => `${q.id} "${q.question}"`).join('; ')}. The user answered in the chat — record the user's words: ${answerHow(b.id, hang[0].id)}. Otherwise the question box will stay on the screen.`));
     }
     // Крупная задача — свой отдельный чат: главный чат раздаёт и проверяет (04.12.2026, журнал проекта: один чат
@@ -4016,6 +4226,8 @@ const commands = {
       if (Date.now() - last < every) return;
       try {
         spawn(process.execPath, [fileURLToPath(import.meta.url), 'selfcheck'], { detached: true, stdio: 'ignore', env: process.env }).unref();
+        // заодно — обход «слушаются ли проекты»: только у основного Экрана, тихо (новые нарушения лягут во «Входящие»)
+        if (!fs.existsSync(path.join(DATA, 'attached.json')) && obeyHome()) spawn(process.execPath, [fileURLToPath(import.meta.url), 'obey', '--quiet'], { detached: true, stdio: 'ignore', env: process.env }).unref();
       } catch {
         /* не запустилась — попробуем в следующий раз */
       }
@@ -5103,6 +5315,15 @@ const commands = {
           console.log(`пожелания разработчику не отправлены, остались на месте: ${e.message}`);
         }
       }
+      // после обновления — обход «слушаются ли проекты»: новые нарушения правил пользователя видно сразу
+      if (!opt.back && !fs.existsSync(path.join(DATA, 'attached.json')) && fs.existsSync(F.graph)) {
+        // своим процессом: обход пишет данные и берёт замок сам, а update --all идёт без замка
+        try {
+          process.stdout.write(execFileSync(process.execPath, [fileURLToPath(import.meta.url), 'obey'], { env: process.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+        } catch (e) {
+          console.log(`обход «слушаются ли проекты» не прошёл: ${String(e.stderr || e.message).trim().split('\n')[0]}`);
+        }
+      }
       return console.log(`проектов: ${list.length}. Открытые экраны и сторожа перезапустятся сами: в чаты проектов идти не нужно.`);
     }
     const att = read(path.join(DATA, 'attached.json'), null) ?? fail('обновлять нечего: этот экран не подключён к проекту и работает прямо из рабочей папки Экрана');
@@ -5657,6 +5878,63 @@ const commands = {
   },
 
   /** Замечание о самой программе. Пишется в общий ящик и появляется во «Входящих» там, где программу делают. */
+  /** Обход: слушаются ли проекты правил пользователя. Замечания — в Экран проекта, новые нарушения — во «Входящие» здесь. */
+  obey({ opt }) {
+    if (fs.existsSync(path.join(DATA, 'attached.json'))) fail(Ts('обход идёт из основного Экрана: здесь подключённый проект', 'the check runs from the main Ekran: this is an attached project'));
+    const days = Math.max(1, Number(opt.days) || OBEY_DAYS);
+    const { places, found } = obeyScan({ days });
+    const state = safeJson(path.join(DATA, OBEY_FILE), {});
+    const into = typeof opt.into === 'string' ? opt.into : state.into ?? null;
+    const seen = new Set(state.seen ?? []);
+    const fresh = found.filter((x) => !seen.has(x.key));
+    // замечания каждому проекту — в его папку данных; нет нарушений — список пустеет сам
+    if (!opt.dry)
+      for (const p of places) {
+        const items = found.filter((x) => x.place === p.name).map(({ bubble, title, what, rule, said, at }) => ({ bubble, title, what, rule, said, at }));
+        const file = path.join(p.data, OBEY_NOTES);
+        if (!items.length && !fs.existsSync(file)) continue;
+        try {
+          write(file, { at: now(), items });
+        } catch {
+          /* папка проекта не пишется — замечание останется в таблице здесь */
+        }
+      }
+    // таблица: проект, правило, сколько, где
+    const rows = [];
+    for (const p of places) {
+      const mine = found.filter((x) => x.place === p.name);
+      if (!mine.length) {
+        rows.push([p.title, '—', '0', T('всё чисто', 'all clean')]);
+        continue;
+      }
+      const by = new Map();
+      for (const x of mine) by.set(x.check, [...(by.get(x.check) ?? []), x]);
+      for (const xs of by.values()) rows.push([p.title, xs[0].rule ? `${xs[0].rule}. ${xs[0].what}` : xs[0].what, String(xs.length), xs.slice(0, 3).map((x) => x.bubble).join(', ') + (xs.length > 3 ? ' …' : '')]);
+    }
+    const columns = [T('Проект', 'Project'), T('Что нарушено', 'What was broken'), T('Сколько', 'How many'), T('Где', 'Where')];
+    const verdict = found.length ? T(`Нарушений: ${found.length} за ${days} дн., новых: ${fresh.length}.${opt.dry ? '' : ' Замечания ушли в Экраны проектов.'}`, `Violations: ${found.length} in ${days} days, new: ${fresh.length}.${opt.dry ? '' : " Remarks went to the projects' Ekrans."}`) : T(`За ${days} дн. нарушений нет.`, `No violations in ${days} days.`);
+    let block = into === state.into ? state.block ?? null : null;
+    if (into && !opt.dry) {
+      const file = path.join(F.reports, `${into}.json`);
+      const r = read(file, null);
+      const b = r?.blocks?.find((x) => x.id === block && x.type === 'table') ?? r?.blocks?.find((x) => x.type === 'table' && x.obey) ?? (typeof opt.into === 'string' ? r?.blocks?.find((x) => x.type === 'table') : null);
+      if (b) {
+        Object.assign(b, { columns, rows, verdict, obey: true });
+        block = b.id;
+        write(file, r);
+      }
+    }
+    if (!opt.dry) {
+      if (fresh.length && !opt['no-note'])
+        inboxNote(T(`Обход «слушаются ли проекты»: новых нарушений ${fresh.length}.\n`, `Check "do the projects obey": ${fresh.length} new violations.\n`) + fresh.slice(0, 20).map((x) => `${x.project}: ${x.bubble} — ${x.what}${x.rule ? T(` (правило ${x.rule})`, ` (rule ${x.rule})`) : ''}`).join('\n') + T('\nЗамечания уже лежат в Экранах проектов. Здесь — найди, почему программа это пропустила, и почини.', '\nThe remarks are already in the projects\' Ekrans. Here — find why the program let it through and fix it.'), { from: 'obey' });
+      write(path.join(DATA, OBEY_FILE), { at: now(), into, block, days, seen: found.map((x) => x.key), rows, verdict });
+    }
+    if (opt.json) return console.log(JSON.stringify({ found, fresh: fresh.length, rows, verdict }, null, 2));
+    if (opt.quiet) return;
+    console.log(verdict);
+    for (const r of rows) console.log(`  ${r[0]}: ${r[1]} — ${r[2]}${r[3] && r[2] !== '0' ? ` (${r[3]})` : ''}`);
+  },
+
   feedback({ pos, opt }) {
     // Пожелания, оставленные кнопкой на экране, отправить разработчику сейчас, не дожидаясь обновления
     if (pos[0] === 'pack') {
@@ -5707,9 +5985,25 @@ const commands = {
     if (kind !== null && !['question', 'error', 'tune'].includes(kind)) fail('вид записи: --kind question (вопрос о программе) | error (справка или правила не сходятся с программой) | tune (что человек настроил под себя)');
     const text = hideSecrets(String(need(textArg(pos[0]), kind ? 'что записать — одной строкой, только о самой программе' : 'что не так с экраном')).trim());
     warnShell(text);
+    // --msg m-…: человек сказал «без пузыря, сразу разработчику» (запись из проекта, 05.12.2026). Сообщение отмечается
+    // «пузырь не нужен — ушло разработчику», и конец хода о нём больше не напоминает. Его слова идут цитатой, если своей нет.
+    let msgFile = null;
+    let msg = null;
+    if (opt.msg !== undefined) {
+      msgFile = path.join(F.messages, `${need(typeof opt.msg === 'string' ? opt.msg : undefined, 'id сообщения: --msg m-…')}.json`);
+      msg = read(msgFile, null) ?? fail(`сообщения «${opt.msg}» нет`);
+      if ((msg.fragments ?? []).length) fail(`${msg.id} уже привязано к пузырю — значит, это просьба для работы здесь; разработчику отдельно — без --msg`);
+    }
+    const tag = (where) => {
+      if (!msg) return '';
+      msg.noBubble = where;
+      write(msgFile, msg);
+      return Ts(`\n  сообщение ${msg.id}: пузырь не нужен — ${where}`, `\n  message ${msg.id}: no bubble needed — ${where}`);
+    };
     // Человек выключил в настройках «Помогать разработчику» — ничего не пишется и не уходит, ни журнал, ни замечания.
-    if (!helpDevOn()) return console.log('не записано: в настройках экрана выключено «Помогать разработчику». Больше ничего делать не нужно.');
-    const quote = typeof opt.quote === 'string' && opt.quote.trim() ? { quote: hideSecrets(opt.quote.trim()) } : {};
+    if (!helpDevOn()) return console.log(`не записано: в настройках экрана выключено «Помогать разработчику». Больше ничего делать не нужно.${tag('разработчику не ушло: «Помогать разработчику» выключено')}`);
+    const said = typeof opt.quote === 'string' && opt.quote.trim() ? opt.quote.trim() : msg ? String(msg.text ?? '').trim().slice(0, 600) : '';
+    const quote = said ? { quote: hideSecrets(said) } : {};
     const attached = fs.existsSync(path.join(DATA, 'attached.json'));
     // Журнал (вопрос, ошибка, настройка) и замечание в копии из архива: в проекте и в копии — копится рядом с пожеланиями
     // и уходит тем же путём (update --all, файлом из архива); в рабочей папке — сразу во «Входящие».
@@ -5717,18 +6011,18 @@ const commands = {
       const label = { question: 'Вопрос о программе', error: 'Найденная ошибка', tune: 'Настройка под себя' }[kind];
       // вопрос и настройка — запись для памяти, работы не требуют; ошибку надо разобрать в пузырь
       const id = inboxNote(`${label} (журнал разработчику): ${text}${quote.quote ? `\nСлова пользователя: «${quote.quote}»` : ''}`, { from: 'journal', journal: { [kind]: 1 }, ...(kind === 'error' ? {} : { noBubble: 'запись журнала разработчику, работы не требует' }) });
-      return console.log(`записано во «Входящие» (${id})${kind === 'error' ? ': ошибку разбери в пузырь, как обычную просьбу' : ', работы не требует'}.`);
+      return console.log(`записано во «Входящие» (${id})${kind === 'error' ? ': ошибку разбери в пузырь, как обычную просьбу' : ', работы не требует'}.${tag(T(`ушло разработчику (${id})`, `sent to the developer (${id})`))}`);
     }
     if (kind || !DEV_HOME) {
       const e = { id: uid('j'), at: now(), via: 'chat', kind: kind ?? 'note', text, ...quote };
       fs.appendFileSync(path.join(DATA, 'wishes.jsonl'), JSON.stringify(e) + '\n');
-      return console.log(`записано в журнал разработчику (${e.id}), уйдёт при обновлении. Пузырь не нужен, человеку говорить не нужно.`);
+      return console.log(`записано в журнал разработчику (${e.id}), уйдёт при обновлении. Пузырь не нужен, человеку говорить не нужно.${tag(T(`ушло разработчику (${e.id})`, `sent to the developer (${e.id})`))}`);
     }
     const g = loadGraph();
     const e = { id: uid('f'), at: now(), from: String(g.project?.name ?? '—'), text, ...quote, ...(typeof opt.bubble === 'string' ? { bubble: opt.bubble } : {}), version: pinOf()?.version ?? 'рабочая папка' };
     fs.mkdirSync(path.dirname(FEEDBACK), { recursive: true });
     fs.appendFileSync(FEEDBACK, JSON.stringify(e) + '\n');
-    console.log(`замечание о программе записано (${e.id}). Оно само придёт во «Входящие» там, где программу делают. Пузырь для него не нужен.`);
+    console.log(`замечание о программе записано (${e.id}). Оно само придёт во «Входящие» там, где программу делают. Пузырь для него не нужен.${tag(T(`ушло разработчику (${e.id})`, `sent to the developer (${e.id})`))}`);
   },
 
   /** Темы проекта: о чём задачи. Тема даёт пузырю место и цвет на графе. */
@@ -5967,7 +6261,7 @@ const commands = {
     if (pos[1]) commands.report({ pos: [id, pos[1]], opt });
     const to = typeof opt.needs === 'string' ? 'waiting' : opt.blocked ? 'blocked' : 'done';
     const needs = typeof opt.needs === 'string' ? opt.needs : typeof opt.blocked === 'string' ? opt.blocked : undefined;
-    commands.status({ pos: [id, to], opt: { ...(opt.note ? { note: opt.note } : {}), ...(needs ? { needs } : {}), ...(opt.unverified ? { unverified: opt.unverified } : {}) } });
+    commands.status({ pos: [id, to], opt: { ...(opt.note ? { note: opt.note } : {}), ...(needs ? { needs } : {}), ...(opt.unverified ? { unverified: opt.unverified } : {}), ...(opt['no-picture'] ? { 'no-picture': opt['no-picture'] } : {}) } });
     commands.check({ opt: { brief: true } });
   },
 
@@ -6076,6 +6370,16 @@ const commands = {
     r.updatedAt = now();
     const prevBlocks = prev?.blocks ?? [];
     const prevById = new Map(prevBlocks.map((b) => [b.id, b]));
+    // снятый или оставленный вопрос помнит это и после переписанного отчёта: иначе снятое вернулось бы под поле ввода
+    {
+      const marks = new Map(prevBlocks.filter((b) => b.type === 'needs').flatMap((b) => (b.items ?? []).filter((q) => q.kept || q.dropped).map((q) => [q.id, q])));
+      for (const b of r.blocks ?? [])
+        if (b.type === 'needs')
+          for (const q of b.items ?? []) {
+            const m = marks.get(q.id);
+            if (m && !q.kept && !q.dropped) Object.assign(q, m.kept ? { kept: m.kept } : {}, m.dropped ? { dropped: m.dropped } : {});
+          }
+    }
     // У части отчёта постоянное имя. Часть без имени, которая слово в слово совпала с прежней, — та же часть;
     // с тем же видом и заголовком — её правка; иначе это новая часть с новым именем.
     const used = new Set((r.blocks ?? []).filter((b) => b.id && prevById.has(b.id)).map((b) => b.id));
@@ -6161,6 +6465,28 @@ const commands = {
           Ts(`    Остальное сверни: "role": "more". Правда нужно длиннее — --long "почему".`, `    Collapse the rest: "role": "more". If it really must be longer — --long "why".`),
       );
     for (const b of r.blocks ?? []) if (b.under && typeof opt.long !== 'string' && !prevById.has(b.id) && wordsOf(b) > 500) problems.push(Ts(`блок ${b.id}: сноска длинная — ${wordsOf(b)} знаков, можно до 500. Скажи главное; нужно длиннее — --long "почему"`, `block ${b.id}: the footnote is long — ${wordsOf(b)} characters, up to 500 allowed. Say the main thing; if it must be longer — --long "why"`));
+    // Замечания, которые обход «слушаются ли проекты» ловил после того, как правило уже было (07.12.2026):
+    // правило 40 — текст по строкам, а не сплошняком; правило 16 — главная фраза продолжает название, а не повторяет его.
+    for (const b of r.blocks ?? [])
+      if (b.type === 'text' && prevById.get(b.id)?.md !== b.md && String(b.md ?? '').split('\n').some((l) => l.length > 600))
+        problems.push(Ts(`блок ${b.id}: текст сплошняком — строка длиннее 600 знаков. Пункты — с новой строки, мысль — коротким абзацем`, `block ${b.id}: a wall of text — a line longer than 600 characters. Items on new lines, one thought per short paragraph`));
+    {
+      const t = String(allBubbles(g).find((x) => x.id === id)?.title ?? '').trim().toLowerCase();
+      if (t.split(/\s+/).length >= 2 && r.tldr !== prev?.tldr && String(r.tldr ?? '').trim().toLowerCase().startsWith(t))
+        problems.push(Ts(`итог (tldr) начинается с названия пузыря — он его продолжает, а не повторяет: на экране они стоят рядом («Название. Фраза»)`, `the summary (tldr) starts with the bubble's title — it continues the title, not repeats it: on screen they stand side by side ("Title. Sentence")`));
+    }
+    // Доска сравнения сама даёт приближать любое место. Рядом с ней Claude клал ещё сравнения из вырезок той же картинки
+    // (лицо, руки) — пользователь: «помойка в виде информации внутри пузыря» (замечание из проекта, 07.12.2026).
+    // Поэтому вторая доска в отчёте — только с причиной (другой кадр). Старые отчёты не трогаем — только новые доски.
+    const cmps = (r.blocks ?? []).filter((b) => b.type === 'compare');
+    const freshCmp = cmps.filter((b) => !prevById.has(b.id));
+    if (cmps.length > 1 && freshCmp.length && typeof opt['many-compare'] !== 'string')
+      problems.push(
+        Ts(
+          `блок ${freshCmp.map((b) => b.id).join(', ')}: в отчёте уже есть доска сравнения (${cmps.filter((b) => !freshCmp.includes(b)).map((b) => b.id).join(', ') || cmps[0].id}). Она сама приближает любое место — вырезки той же картинки (лицо, руки) отдельными сравнениями не клади, они только засоряют пузырь. Это правда другой кадр — --many-compare "почему"`,
+          `block ${freshCmp.map((b) => b.id).join(', ')}: the report already has a comparison board (${cmps.filter((b) => !freshCmp.includes(b)).map((b) => b.id).join(', ') || cmps[0].id}). It zooms into any spot by itself — do not add crops of the same picture (face, hands) as separate comparisons, they only clutter the bubble. If it really is another shot — --many-compare "why"`,
+        ),
+      );
     // «ответ крупно» рисуется огромными буквами: абзац в нём занимает весь экран. Старые отчёты не трогаем — только новые части.
     for (const b of r.blocks ?? []) {
       if (b.type !== 'answer' || prevById.has(b.id)) continue;
@@ -6429,6 +6755,15 @@ const commands = {
         Ts(`Пузырь больше не ждёт пользователя, а вопрос в нём открыт — окошко с вопросом всё ещё висит на экране: ${hang.map(({ b, q }) => `${b.id} · ${q.id} «${q.question}»`).join('; ')}. `, `The bubble no longer waits for the user, but its question is open — the question box is still on the screen: ${hang.map(({ b, q }) => `${b.id} · ${q.id} "${q.question}"`).join('; ')}. `) +
           Ts(`Он ответил в чате — запиши его слова: ${answerHow(hang[0].b.id, hang[0].q.id)}. Вопрос ещё ждёт ответа — верни пузырю waiting.`, `The user answered in the chat — record the user's words: ${answerHow(hang[0].b.id, hang[0].q.id)}. If the question still waits for an answer, return the bubble to waiting.`),
       );
+    // Пользователь написал, не ответив на вопрос, — что-то пошло не так: вопрос ушёл из-под поля ввода, Claude решает его судьбу
+    const byp = o ? bypassedQuestions(o.live, o.comments) : [];
+    if (byp.length)
+      reasons.push(
+        Ts(
+          `Пользователь написал, не ответив на вопрос (${byp.length}): ${byp.slice(0, 6).map(({ b, q }) => `${b.id}/${q.id} «${String(q.question).slice(0, 50)}»`).join('; ')}. Вопрос убран из-под поля ввода. Его слова отвечают на вопрос — запиши ответ (${answerHow(byp[0].b.id, byp[0].q.id)}). Нет — перепроверь: ${bypassHow(byp[0].b.id, byp[0].q.id)}.`,
+          `The user wrote without answering a question (${byp.length}): ${byp.slice(0, 6).map(({ b, q }) => `${b.id}/${q.id} "${String(q.question).slice(0, 50)}"`).join('; ')}. The question left the spot above the input. If their words answer it, record the answer (${answerHow(byp[0].b.id, byp[0].q.id)}). If not, re-check it: ${bypassHow(byp[0].b.id, byp[0].q.id)}.`,
+        ),
+      );
     if (v.disputed.length) reasons.push(Ts(`Пользователь сказал «нет» на твои догадки (${v.disputed.length}) — исправь привязку (screen unfragment + screen fragment, либо screen unlink / screen link) и скажи об этом:\n  ${v.disputed.join('\n  ')}`, `The user said "no" to your guesses (${v.disputed.length}) — fix the link (screen unfragment + screen fragment, or screen unlink / screen link) and say so:\n  ${v.disputed.join('\n  ')}`));
     if (!v.problems.length) {
       const loose = listFiles(F.messages)
@@ -6575,7 +6910,7 @@ try {
     process.exit(0);
   }
   // Всё, что пишет в данные, идёт под защитой: страж версии, замок от одновременной записи, копия перед записью.
-  const WRITES = new Set(['begin', 'finish', 'drop-message', 'media', 'nobubble', 'confirm', 'unfragment', 'add', 'set', 'status', 'note', 'link', 'unlink', 'archive', 'restore', 'focus', 'message', 'fragment', 'comment', 'read', 'report', 'compact', 'restore-backup', 'attach', 'detach', 'update', 'tutorial', 'goal', 'autopilot', 'plan', 'due', 'remind', 'comment-mine', 'attach-check', 'move', 'move-in', 'order']);
+  const WRITES = new Set(['obey', 'begin', 'finish', 'question', 'drop-message', 'media', 'nobubble', 'confirm', 'unfragment', 'add', 'set', 'status', 'note', 'link', 'unlink', 'archive', 'restore', 'focus', 'message', 'fragment', 'comment', 'read', 'report', 'compact', 'restore-backup', 'attach', 'detach', 'update', 'tutorial', 'goal', 'autopilot', 'plan', 'due', 'remind', 'comment-mine', 'attach-check', 'move', 'move-in', 'order']);
   // update --all сам ничего не пишет: он по очереди запускает update для каждого экрана, и замок берёт каждый из них
   const writes = (WRITES.has(cmd) && !(cmd === 'update' && args.opt.all)) || (cmd === 'category' && (args.pos[0] === 'rename' || args.pos[0] === 'hue')) || (cmd === 'queue' && (args.pos.length > 0 || !!args.opt.clear)) || (cmd === 'wake' && args.pos.length > 0) || (cmd === 'rule' && ['add', 'drop', 'set', 'sync', 'iron'].includes(args.pos[0])) ||
     // ночная проверка 27.11: эти команды писали без очереди и стирали соседние правки (из пяти напоминаний разом уцелели одно-два)
