@@ -1180,9 +1180,9 @@ export function GraphView({ side }: { side: Side }) {
   const baseLines = useMemo(() => {
     const m = new Map<string, TurnLine | null>();
     if (side !== 'front' || time != null) return m;
-    for (const b of bubbles) if (b.status !== 'working') m.set(b.id, turnLineOf(graph, b, { turn: turn.has(b.id), lang, queue, helpers: helpersOn(b.id).filter((h) => !h.chat).length, result: reports[b.id]?.tldr || b.summary, brief: true }));
+    for (const b of bubbles) if (b.status !== 'working') m.set(b.id, turnLineOf(graph, b, { turn: turn.has(b.id), awake, lang, queue, helpers: helpersOn(b.id).filter((h) => !h.chat).length, result: reports[b.id]?.tldr || b.summary, brief: true }));
     return m;
-  }, [bubbles, graph, side, time, turn, lang, queue, helpersOn, reports]);
+  }, [bubbles, graph, side, time, turn, awake, lang, queue, helpersOn, reports]);
 
   const now = Date.now();
   const rangeFrom = range === 'today' ? new Date().setHours(0, 0, 0, 0) : range === 'week' ? now - 7 * 864e5 : 0;
@@ -1242,7 +1242,7 @@ export function GraphView({ side }: { side: Side }) {
           const hsAll = helpersOn(b.id);
           const hs = hsAll.filter((h) => !h.chat).length;
           const chatH = hsAll.find((h) => h.chat);
-          const line = side === 'front' && time == null ? (b.status === 'working' ? turnLineOf(graph, b, { turn: turn.has(b.id), lang, now: nowLine, queue, helpers: hs, result: reports[b.id]?.tldr || b.summary, brief: true }) : (baseLines.get(b.id) ?? null)) : null;
+          const line = side === 'front' && time == null ? (b.status === 'working' ? turnLineOf(graph, b, { turn: turn.has(b.id), awake, lang, now: nowLine, queue, helpers: hs, result: reports[b.id]?.tldr || b.summary, brief: true }) : (baseLines.get(b.id) ?? null)) : null;
           // на Изнанке и в прошлом подпись — то, чем задача была: её итог или описание
           const caption = side === 'front' && time == null ? (line?.text ?? '') : reports[b.id]?.tldr || b.summary;
           return (

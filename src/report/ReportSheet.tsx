@@ -325,7 +325,8 @@ function Sheet({ bubble }: { bubble: Bubble }) {
   // Одна строка наверху отчёта: чей ход и что именно нужно. Чаще всего пользователь спрашивал именно это:
   // «Что мне здесь делать? Что от меня ждётся? Или ты сейчас сам над этим работаешь?»
   const nowLine = useStore((s) => s.data.now);
-  const turnLine = useMemo(() => turnLineOf(graph, bubble, { turn, lang, now: nowLine, openQs: openQs.length }), [bubble, graph, turn, openQs.length, nowLine, lang]);
+  const awake = useStore((st) => !!st.data.watch?.alive);
+  const turnLine = useMemo(() => turnLineOf(graph, bubble, { turn, awake, lang, now: nowLine, openQs: openQs.length }), [bubble, graph, turn, awake, openQs.length, nowLine, lang]);
   // главная фраза уже начинается с названия пузыря — второй раз его не ставим
   const leadHasTitle = (report?.tldr ?? bubble.summary).trim().toLowerCase().startsWith(bubble.title.trim().toLowerCase().replace(/[.!?:…]+$/, ''));
   const toBlock = (id: string) => {
@@ -1212,7 +1213,7 @@ function Talk({
         <div className="move-wrap">
           <div className={`move-card is-work${line.live ? ' is-live' : ''}`}>
             <div className="move-q">
-              <b>{turn ? t('Ответ у Claude', 'Claude has your answer') : line.live ? t('Claude работает', 'Claude is working') : t('В работе', 'In progress')}</b>
+              <b>{turn ? (awake ? t('Ответ у Claude', 'Claude has your answer') : t('Чат молчит', 'The chat is idle')) : line.live ? t('Claude работает', 'Claude is working') : t('В работе', 'In progress')}</b>
               <span className="selectable">
                 <Inline text={line.text} />
               </span>

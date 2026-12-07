@@ -4242,8 +4242,8 @@ const commands = {
     // всё остальное — тихий выход с кодом 0: хук запустит сторожа снова в конце следующего хода.
     const rewake = !!opt.rewake;
     if (rewake && (process.env.SCREEN_OFF === '1' || !wakeOn())) return;
+    let sid = process.env.CLAUDE_CODE_SESSION_ID || '';
     if (rewake) {
-      let sid = process.env.CLAUDE_CODE_SESSION_ID || '';
       if (!process.stdin.isTTY)
         try {
           sid = JSON.parse(stdin() || '{}')?.session_id || sid;
@@ -4269,7 +4269,8 @@ const commands = {
     // Сторож у экрана один. Новый не убивает прежнего по номеру процесса (номер мог достаться чужой программе),
     // а записывает себя хозяином: прежний увидит это и уйдёт сам.
     const token = `${process.pid}-${Date.now().toString(36)}`;
-    saveWatch({ owner: token, pid: process.pid, startedAt: new Date().toISOString() });
+    // relay: этот сторож умеет при обновлении передать место новой версии (см. relay ниже); старые сторожа уходили — их обновление не трогает
+    saveWatch({ owner: token, pid: process.pid, startedAt: new Date().toISOString(), relay: 1 });
     const beat = () => {
       try {
         fs.mkdirSync(path.dirname(BEAT), { recursive: true });
@@ -4294,8 +4295,23 @@ const commands = {
       if (msg) console.log(asCmd(msg));
       process.exit(0);
     };
+    // Программу обновили (screen update). Раньше сторож старой версии просто уходил, а нового запускал только сам чат —
+    // в конце своего хода. Чат молчал, и ответ пользователя на экране никто не слышал (07.12.2026, журнал проекта).
+    // Теперь сторож передаёт место сторожу новой версии и ждёт его: выход нового — его выход, «разбудить чат» — тоже.
+    let child = null;
+    const relay = () => {
+      const launcher = path.join(DATA, 'screen');
+      const [bin, args] = process.platform !== 'win32' && fs.existsSync(launcher) ? ['/bin/sh', [launcher, ...process.argv.slice(2)]] : [process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2)]];
+      try {
+        child = spawn(bin, args, { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, ...(sid ? { CLAUDE_CODE_SESSION_ID: sid } : {}) } });
+      } catch (e) {
+        return bye(Ts(`ЭКРАН: программу обновили, а сторож новой версии не запустился (${e.message}). ${watchHow()}.`, `EKRAN: the program was updated, and the new watcher did not start (${e.message}). ${watchHow()}.`), true);
+      }
+      child.on('error', (e) => bye(Ts(`ЭКРАН: программу обновили, а сторож новой версии не запустился (${e.message}). ${watchHow()}.`, `EKRAN: the program was updated, and the new watcher did not start (${e.message}). ${watchHow()}.`), true));
+      child.on('exit', (code) => process.exit(code ?? 0));
+    };
     for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'])
-      process.on(sig, () => bye(Ts(`сторожа остановили снаружи (${sig}): закрыли чат или фоновую команду. ${watchHow()}`, `the watcher was stopped from outside (${sig}): the chat or the background command was closed. ${watchHow()}`)));
+      process.on(sig, () => (child ? (child.kill(sig), process.exit(0)) : bye(Ts(`сторожа остановили снаружи (${sig}): закрыли чат или фоновую команду. ${watchHow()}`, `the watcher was stopped from outside (${sig}): the chat or the background command was closed. ${watchHow()}`))));
     let count = 0;
     let stableAt = 0;
     let badSince = 0;
@@ -4339,11 +4355,12 @@ const commands = {
       }
     };
     const tick = () => {
+      if (child) return;
       // --timeout считает по часам, а не по времени без сна: после сна компьютера он выходит сразу. Сторожу он не нужен
       if (Date.now() > until) return bye(Ts(`сторож: за отведённое время (--timeout) на экране ничего не случилось. Сторожу --timeout не нужен — ${watchHow().replace(/^Запусти/, 'запусти')}, он ждёт сколько нужно.`, `watcher: nothing happened on the screen in the given time (--timeout). The watcher needs no --timeout — ${watchHow().replace(/^Start/, 'start')}, it waits as long as needed.`));
       const w = watchFile();
       // программу обновили (screen update): сторож старой версии уходит сам, а чат, проснувшись, запускает нового
-      if (String(w.owner ?? '').startsWith('update-')) return bye(Ts(`ЭКРАН: программу обновили. ${watchHow()} — он начнёт работать по-новому. Больше ничего делать не нужно.`, `EKRAN: the program was updated. ${watchHow()} — it will start working the new way. Nothing else needs to be done.`));
+      if (String(w.owner ?? '').startsWith('update-')) return relay();
       if (w.owner && w.owner !== token) return bye(Ts('сторож сменён новым — делать ничего не нужно', 'the watcher was replaced by a new one — nothing needs to be done'));
       if (!wakeOn()) return bye(Ts('сторож выключен (screen wake on — включить)', 'the watcher is off (screen wake on — to turn it on)'));
       beat();
@@ -5426,8 +5443,10 @@ const commands = {
     const handOver = () => {
       if (!wakeOn()) return ' Сторож там выключен.';
       if (!watchAlive()) return ' Сторож там не запущен: чат проекта запустит его сам при первом же сообщении.';
+      // сторож старой версии при этой отметке ушёл бы и до следующего хода чата никого бы не будил — пусть работает по-старому
+      if (!watchFile().relay) return ' Сторож там работает по-старому и продолжит ждать; новая версия сменит его, когда он в следующий раз разбудит чат.';
       saveWatch({ owner: `update-${Date.now().toString(36)}` });
-      return ' Сторож старой версии уйдёт сам, и чат проекта запустит нового — идти в тот чат не нужно.';
+      return ' Сторож старой версии сам передаст место сторожу новой — идти в тот чат не нужно.';
     };
     const restart = `Команды и хуки уже работают по-новому. Открытый экран перезапустится сам за несколько секунд — обнови страницу. Если он был запущен до 19.11.2026, один раз перезапусти его руками: останови и запусти «${att.launchName ?? 'ekran'}».`;
     if (opt.live) {
@@ -6926,6 +6945,8 @@ const commands = {
       const fresh = (at, ms) => Date.now() - +new Date(at) < ms;
       // помощник, о конце которого не сообщили, через час уже не помощник (как в списке помощников)
       const helping = [read(F.helpers, [])].flat().filter((h) => h?.bubble && fresh(h.at, 3600e3)).map((h) => h.bubble);
+      // помощник (и фоновый тоже) недавно сделал шаг по задаче — она в работе по праву, даже если он запущен давно (журнал проекта, 07.12.2026)
+      helping.push(...Object.values(read(F.now, {})?.helpers ?? {}).filter((h) => h?.bubble && fresh(h.at, IDLE_MIN * 60e3)).map((h) => h.bubble));
       // пузыри, которые ведут отдельные чаты, — «в работе» по праву, пока тот чат действует; давно молчит — уже нет
       if (Array.isArray(chats)) helping.push(...chats.filter((c) => fresh(c.at, IDLE_MIN * 60e3)).map((c) => c.bubble));
       const idle = o.working.filter((b) => !helping.includes(b.id) && !b.autopilot?.on);

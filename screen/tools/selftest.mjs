@@ -1191,6 +1191,9 @@ try {
     put(hfileI, [{ id: 'h1', bubble: 'w', at: new Date().toISOString(), name: 'помощник' }]);
     t('над задачей ещё трудится помощник — она остаётся в работе по праву', !/осталась «в работе»/.test(ri(['stop-check'], '{}').out));
     fs.rmSync(hfileI, { force: true });
+    put(path.join(envI.SCREEN_DATA, 'attached.now.json'), { helpers: { 'a1b2c3': { text: 'Рисует кадр', at: new Date().toISOString(), bubble: 'w' } } });
+    t('фоновый помощник только что сделал шаг по задаче — она в работе по праву', !/осталась «в работе»/.test(ri(['stop-check'], '{}').out));
+    fs.rmSync(path.join(envI.SCREEN_DATA, 'attached.now.json'), { force: true });
     ri(['status', 'w', 'new']);
     t('вернул задачу в очередь — конец хода о ней молчит', !/осталась «в работе»/.test(ri(['stop-check'], '{}').out));
     // пузырь stale-work: экран не должен показывать работу, которой нет
@@ -1964,15 +1967,17 @@ try {
       t('у разработчика файл с журналом ложится во «Входящие» с числами по видам', msgs().length === nA + 1 && /вопросов о программе 1/.test(lastMsg().text) && /Замечания о программе/.test(lastMsg().text), lastMsg().text);
     }
     {
-      // сторож проекта работает по-старому; обновление само просит его уйти, а чат проекта — запустить нового
+      // сторож проекта работает по-старому; обновление не гасит его, а он сам передаёт место сторожу новой версии и ждёт его
+      // (07.12.2026: раньше он уходил, нового запускал только чат в конце хода — и ответ пользователя на экране повис)
       const eW = { ...e10 };
       delete eW.SCREEN_WATCH;
       const wOut = path.join(TMP, 'watch-update.txt');
       const uOut = path.join(TMP, 'update-watch.txt');
-      spawnSync('sh', ['-c', `node "${CLI}" watch --quiet 0 --timeout 25 > "${wOut}" 2>&1 & sleep 2; node "${CLI}" update v1 > "${uOut}" 2>&1; wait`], { env: eW, encoding: 'utf8', timeout: 40000 });
+      const t0 = Date.now();
+      spawnSync('sh', ['-c', `node "${CLI}" watch --quiet 0 --timeout 8 > "${wOut}" 2>&1 & sleep 2; node "${CLI}" update v1 > "${uOut}" 2>&1; wait`], { env: eW, encoding: 'utf8', timeout: 40000 });
       const wo = fs.existsSync(wOut) ? fs.readFileSync(wOut, 'utf8') : '';
       const uo = fs.existsSync(uOut) ? fs.readFileSync(uOut, 'utf8') : '';
-      t('после обновления сторож старой версии уходит сам и просит чат запустить нового', /программу обновили/.test(wo) && /run_in_background/.test(wo) && !/ничего не случилось/.test(wo), wo);
+      t('после обновления сторож не уходит: место занимает сторож новой версии и ждёт дальше', !/программу обновили/.test(wo) && /ничего не случилось/.test(wo) && Date.now() - t0 > 9000, wo);
       t('обновление говорит, что идти в чат проекта не нужно', /идти в тот чат не нужно/.test(uo), uo);
       const scW = spawnSync('node', [CLI, 'stop-check'], { env: eW, input: '{}', encoding: 'utf8' });
       t('и конец хода в том проекте попросит запустить сторожа', /Сторож экрана не запущен/.test(scW.stdout + scW.stderr), scW.stdout + scW.stderr);

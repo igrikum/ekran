@@ -499,11 +499,15 @@ export function turnLineOf(
     result?: string;
     /** Коротко, для подписи под пузырём: слово статуса там стоит отдельно, повторять его не нужно. */
     brief?: boolean;
+    /** Сторож жив: ответ на экране дойдёт до чата сам. false — дойдёт только с сообщением в чат, и так и надо сказать. */
+    awake?: boolean;
   },
 ): TurnLine | null {
   if (bubble.archived) return null;
   const ru = o.lang !== 'en';
   const titleOf = (id?: string | null) => graph.bubbles.find((b) => b.id === id)?.title;
+  // сторож не ждёт — «Claude продолжит сам» было бы неправдой: ответ висел, пока человек не написал в чат (07.12.2026)
+  if (o.turn && o.awake === false) return { who: 'you', text: o.brief ? (ru ? 'увижу, когда напишешь в чат' : "I'll see it when you write in the chat") : ru ? 'ты ответил — Claude увидит это, когда ты напишешь в чат' : "you answered — Claude will see it when you write in the chat" };
   if (o.turn) return { who: 'claude', text: o.brief ? (ru ? 'Claude продолжит сам' : 'Claude will carry on') : ru ? 'ты ответил — Claude продолжит сам' : 'you answered — Claude will carry on' };
   switch (bubble.status) {
     case 'waiting':
