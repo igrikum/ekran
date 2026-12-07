@@ -416,7 +416,7 @@ function leftUnanswered(live, comments) {
   const out = [];
   for (const b of live) {
     if (b.status === 'waiting' || b.status === 'blocked') continue;
-    const open = questions(b.id, comments).shown;
+    const open = questions(b.id, comments).shown.filter((q) => !q.later);
     if (!open.length) continue;
     const r = read(path.join(F.reports, `${b.id}.json`), null);
     for (const q of open) {
@@ -3344,7 +3344,7 @@ const commands = {
 
 Сообщения
   message <файл|-> [--source voice|text] [--attach "описание вложения"]   → печатает id (обычно не нужна: сообщение сохраняет хук)
-  question <пузырь> <id вопроса> keep|drop --why "…"   пользователь написал, не ответив на вопрос: keep — всё ещё нужен (снова над полем, с причиной), drop — неактуален
+  question <пузырь> <id вопроса> keep|drop|later --why "…"   пользователь написал, не ответив на вопрос: keep — всё ещё нужен (снова над полем, с причиной), drop — неактуален
   nobubble <id сообщения> "почему"      сообщению не нужен пузырь
   feedback "…" --msg <id сообщения>      «без пузыря, сразу разработчику»: записать разработчику и отметить сообщение
   obey [--into <пузырь>] [--days N] [--dry] [--json]   обход «слушаются ли проекты»: ищет в отчётах всех проектов нарушения правил пользователя; замечание — в Экран проекта (его сводка), новое — во «Входящие» здесь; --into — таблица в отчёт пузыря (запоминается)
@@ -3538,14 +3538,18 @@ const commands = {
     const [id, qid, act] = pos;
     need(id, 'пузырь');
     need(qid, 'id вопроса');
-    if (!['keep', 'drop'].includes(act)) fail(Ts('что сделать с вопросом: keep (всё ещё нужен — показать снова) или drop (неактуален — снять)', 'what to do with the question: keep (still needed — show again) or drop (no longer relevant — remove)'));
+    if (!['keep', 'drop', 'later'].includes(act)) fail(Ts('что сделать с вопросом: keep (всё ещё нужен — показать снова), drop (неактуален — снять) или later (открыт, но ответ пока не нужен: идёт работа над вариантами)', 'what to do with the question: keep (still needed — show again) or drop (no longer relevant — remove)'));
     const why = typeof opt.why === 'string' && opt.why.trim() ? opt.why.trim().replace(/\s+/g, ' ') : fail(Ts('скажи пользователю почему: --why "…" (одной фразой, до 160 знаков)', 'tell the user why: --why "…" (one phrase, up to 160 characters)'));
     if (why.length > 160) fail(Ts(`--why длинное: ${why.length} знаков, можно до 160`, `--why is too long: ${why.length} characters, up to 160 allowed`));
     const file = path.join(F.reports, `${id}.json`);
     const r = read(file, null) ?? fail(Ts(`у пузыря «${id}» нет отчёта`, `bubble "${id}" has no report`));
     const q = (r.blocks ?? []).filter((b) => b.type === 'needs').flatMap((b) => b.items ?? []).find((x) => x.id === qid) ?? fail(Ts(`в отчёте ${id} нет вопроса «${qid}»`, `report ${id} has no question "${qid}"`));
     if (loadComments().some((c) => c.bubbleId === id && c.author === 'user' && c.answerTo === qid)) fail(Ts(`на вопрос ${qid} уже есть ответ — снимать или показывать снова нечего`, `question ${qid} already has an answer — nothing to remove or show again`));
-    if (act === 'drop') {
+    if (act === 'later') {
+      // вопрос открыт, а ответ пока не нужен: чат готовит для него варианты получше (журнал из проекта, 07.12.2026) —
+      // конец хода не требует вернуть «ждёт» и не выдумывает ответ в чате
+      q.later = { at: now(), why };
+    } else if (act === 'drop') {
       q.dropped = { at: now(), why };
       delete q.kept;
     } else {
@@ -3555,7 +3559,9 @@ const commands = {
     r.updatedAt = now();
     write(file, r);
     console.log(
-      act === 'drop'
+      act === 'later'
+        ? Ts(`${id}/${qid}: вопрос открыт, ответ пока не нужен — ${why}. Готов — поставь пузырю waiting`, `${id}/${qid}: the question stays open, no answer needed yet — ${why}. When ready, set the bubble to waiting`)
+        : act === 'drop'
         ? Ts(`${id}/${qid}: вопрос снят — ${why}`, `${id}/${qid}: question removed — ${why}`)
         : Ts(`${id}/${qid}: вопрос снова над полем ввода, с причиной — ${why}`, `${id}/${qid}: the question is back above the input, with the reason — ${why}`),
     );
@@ -3851,6 +3857,16 @@ const commands = {
     // Иначе карточка показывает старый вопрос, и человек не понимает, чего ждём (04.12.2026, журнал проекта).
     if ((to === 'waiting' || to === 'blocked') && to !== b.status && typeof opt.needs !== 'string') delete b.needs;
     if (typeof opt.needs === 'string') b.needs = opt.needs;
+    // снова ждёт ответа — отметка «ответ пока не нужен» снимается
+    if (to === 'waiting') {
+      const rf = path.join(F.reports, `${b.id}.json`);
+      const rr = read(rf, null);
+      const lq = (rr?.blocks ?? []).filter((x) => x.type === 'needs').flatMap((x) => x.items ?? []).filter((q) => q.later);
+      if (lq.length) {
+        for (const q of lq) delete q.later;
+        write(rf, rr);
+      }
+    }
     if ((to === 'waiting' || to === 'blocked') && !b.needs) fail(Ts('для waiting / blocked нужен --needs: что именно требуется от пользователя. Ждёт не пользователя, а другую задачу — это не waiting и не blocked: screen link <она> <кого ждёт> depends и статус new', 'waiting / blocked needs --needs: what exactly is required from the user. If the task waits for another task and not for the user, this is neither waiting nor blocked: screen link <it> <the one it waits for> depends and status new'));
     // «Жду тебя» — только с вопросом, на который можно ответить кнопкой (30.11.2026, журнал проекта: вопрос был задан
     // одними словами, и на пузыре стояло «Ход за Claude», хотя Claude ждал человека). Вопрос ставит блок needs в отчёте.
@@ -3913,7 +3929,7 @@ const commands = {
     console.log(Ts(`${b.id}: ${STATUS_RU[to]}${to === 'done' && !r ? '\n⚠ у готового пузыря нет отчёта — напиши: screen report ' + b.id + ' <файл>' : ''}`, `${b.id}: ${STATUS_EN[to]}${to === 'done' && !r ? '\n⚠ the done bubble has no report — write one: screen report ' + b.id + ' <file>' : ''}`));
     // пузырь больше не ждёт, а вопрос в нём открыт: значит, ответ прозвучал в чате и ещё не записан
     if (to !== 'waiting' && to !== 'blocked') {
-      const hang = questions(b.id, loadComments()).shown;
+      const hang = questions(b.id, loadComments()).shown.filter((q) => !q.later);
       if (hang.length) console.log(Ts(`⚠ в пузыре остался открытый вопрос: ${hang.map((q) => `${q.id} «${q.question}»`).join('; ')}. Пользователь ответил в чате — запиши его слова: ${answerHow(b.id, hang[0].id)}. Иначе окошко с вопросом останется на экране.`, `⚠ the bubble still has an open question: ${hang.map((q) => `${q.id} "${q.question}"`).join('; ')}. The user answered in the chat — record the user's words: ${answerHow(b.id, hang[0].id)}. Otherwise the question box will stay on the screen.`));
     }
     // Крупная задача — свой отдельный чат: главный чат раздаёт и проверяет (04.12.2026, журнал проекта: один чат
@@ -6770,7 +6786,7 @@ const commands = {
     if (hang.length)
       reasons.push(
         Ts(`Пузырь больше не ждёт пользователя, а вопрос в нём открыт — окошко с вопросом всё ещё висит на экране: ${hang.map(({ b, q }) => `${b.id} · ${q.id} «${q.question}»`).join('; ')}. `, `The bubble no longer waits for the user, but its question is open — the question box is still on the screen: ${hang.map(({ b, q }) => `${b.id} · ${q.id} "${q.question}"`).join('; ')}. `) +
-          Ts(`Он ответил в чате — запиши его слова: ${answerHow(hang[0].b.id, hang[0].q.id)}. Вопрос ещё ждёт ответа — верни пузырю waiting.`, `The user answered in the chat — record the user's words: ${answerHow(hang[0].b.id, hang[0].q.id)}. If the question still waits for an answer, return the bubble to waiting.`),
+          Ts(`Он ответил в чате — запиши его слова: ${answerHow(hang[0].b.id, hang[0].q.id)}. Не отвечал, и вопрос ждёт — верни пузырю waiting. Вопрос пока не нужен (готовишь варианты) — screen question ${hang[0].b.id} ${hang[0].q.id} later --why «почему».`, `If the user answered in the chat — record the user's words: ${answerHow(hang[0].b.id, hang[0].q.id)}. If the question still waits for an answer, return the bubble to waiting.`),
       );
     // Пользователь написал, не ответив на вопрос, — что-то пошло не так: вопрос ушёл из-под поля ввода, Claude решает его судьбу
     const byp = o ? bypassedQuestions(o.live, o.comments) : [];

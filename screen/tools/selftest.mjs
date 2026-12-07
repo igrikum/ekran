@@ -679,6 +679,19 @@ try {
     }
   }
 
+  /* ── вопрос открыт, ответ пока не нужен (later): конец хода не требует «ждёт» и не выдумывает ответ (журнал из проекта, 07.12.2026) ── */
+  {
+    run(['add', 'lt', '--title', 'Варианты кадра', '--summary', 'проба', '--category', 'work', '--status', 'working']);
+    report('lt', { form: 'choice', tldr: 'выбор', blocks: [{ type: 'text', md: 'кадры' }, { type: 'needs', items: [{ id: 'q-pick', question: 'Какой берём?', options: ['A', 'B'] }] }] }, '');
+    const w1 = run(['status', 'lt', 'working', '--note', 'готовлю варианты']);
+    const l1 = run(['question', 'lt', 'q-pick', 'later', '--why', 'готовлю варианты получше']);
+    const w2 = run(['status', 'lt', 'working', '--note', 'ещё готовлю']);
+    t('later: вопрос открыт без требования вернуть «ждёт»', /открытый вопрос/.test(w1.out) && l1.ok && !/открытый вопрос/.test(w2.out), w1.out + l1.out + w2.out);
+    run(['status', 'lt', 'waiting', '--needs', 'Какой берём?']);
+    t('later снимается, когда пузырь снова ждёт ответа', !rp('lt').blocks.find((b) => b.type === 'needs').items[0].later);
+    run(['archive', 'lt', '--reason', 'проба']);
+  }
+
   /* ── помощники Claude: значок на пузыре ── */
   const hk = (ev, extraEnv = {}) => spawnSync('node', [CLI, 'helper', '--hook'], { env: { ...env, ...extraEnv }, input: JSON.stringify(ev), encoding: 'utf8' });
   const hfile = path.join(DATA, 'attached.helpers.json');
