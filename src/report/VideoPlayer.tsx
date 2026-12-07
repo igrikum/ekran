@@ -226,11 +226,13 @@ export function VideoPlayer({ src, poster, tile, embed, startMuted }: { src: str
           </span>
         )}
 
-        {small ? (
+        {small && (
           <button type="button" className="videop-open" onClick={open} title={t('На всё окно', 'Fill the window')} aria-label={t('На всё окно', 'Fill the window')}>
             <Icon name="fit" size={15} />
           </button>
-        ) : (
+        )}
+        {/* пульт есть и у маленького видео в пузыре: полоса времени, пауза, звук (журнал из проекта, 06.12.2026) — скорость и шаги только на всё окно */}
+        {(
           <div className="videop-ui">
             <div
               ref={scrub}
@@ -268,11 +270,11 @@ export function VideoPlayer({ src, poster, tile, embed, startMuted }: { src: str
             </div>
             <div className="audiop-bar">
               <div className="audiop-transport">
-                <SkipButton onSkip={() => seek(now - 5)} />
+                {!small && <SkipButton onSkip={() => seek(now - 5)} />}
                 <button className="audiop-play" onClick={toggle} aria-label={playing ? t('Пауза', 'Pause') : t('Смотреть', 'Play')} title={playing ? t('Пауза  Пробел', 'Pause  Space') : t('Смотреть  Пробел', 'Play  Space')}>
                   <PlayGlyph playing={playing} />
                 </button>
-                <SkipButton forward onSkip={() => seek(now + 5)} />
+                {!small && <SkipButton forward onSkip={() => seek(now + 5)} />}
               </div>
               <span className="audiop-time">
                 <b>{fmt(now)}</b>
@@ -280,9 +282,9 @@ export function VideoPlayer({ src, poster, tile, embed, startMuted }: { src: str
               </span>
               <span className="audiop-gap" />
               <div className="audiop-tools">
-                <RateMenu rate={rate} onPick={setRate} />
+                {!small && <RateMenu rate={rate} onPick={setRate} />}
                 <VolumeControl volume={volume} muted={muted} quiet={quiet} onMute={() => setMuted((m) => !m)} onLoud={loud} />
-                {!embed && (
+                {!embed && !small && (
                   <button className="audiop-ic" onClick={() => (full ? close() : open())} title={full ? t('Свернуть  Esc', 'Exit  Esc') : t('На всё окно  F', 'Fill the window  F')} aria-label={full ? t('Свернуть видео', 'Exit') : t('На всё окно', 'Fill the window')}>
                     <Icon name={full ? 'close' : 'fit'} size={18} stroke={1.7} />
                   </button>

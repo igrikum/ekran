@@ -107,17 +107,15 @@ export interface UIState {
 
 const params = new URLSearchParams(location.search);
 /* Вид «посмотреть самому» (?shot=1) — для снимка и для чата: без движения и без отметок «прочитано».
-   Человек в нём оставаться не должен. Перезагрузил страницу — добавка снимается сразу;
+   Человек в нём оставаться не должен:
    повёл мышью (чат мышью не водит, он щёлкает) — страница открывается заново, обычной. */
 const plainUrl = () => {
   const u = new URL(location.href);
   u.searchParams.delete('shot');
   return u.pathname + u.search + u.hash;
 };
-if (params.has('shot') && (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload') {
-  params.delete('shot');
-  history.replaceState(history.state, '', plainUrl());
-}
+// Перезагрузка вид не снимает (журнал из проекта, 07.12.2026): Claude перезагружает страницу сам, и просмотр засчитывался
+// пользователю как прочитанный. Человека из этого вида выводит первое движение мыши — этого хватает.
 const mqDark = window.matchMedia('(prefers-color-scheme: dark)');
 const mqReduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 

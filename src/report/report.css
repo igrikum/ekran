@@ -62,13 +62,7 @@
 .block > h3, .sheet-links h3, .sheet-comments h3 { margin: 0 0 12px; font-size: 13px; font-weight: 650; letter-spacing: 0.01em; color: var(--ink-3); display: flex; align-items: center; gap: 7px; }
 .sheet-comments h3 em { font-style: normal; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--fill-2); display: inline-grid; place-items: center; font-size: 11.500px; }
 /* значок «написать про эту часть» стоит на поле справа от текста, а не поверх него (пользователь, 01.12.2026: «значок на текст залезает») */
-.block-comment { position: absolute; right: calc(100% + 4px); top: -2px; display: inline-flex; align-items: center; gap: 4px; height: 26px; min-width: 26px; justify-content: center; padding: 0 5px; border-radius: 14px; color: var(--ink-2); opacity: 0; transition: opacity 0.2s, background 0.2s, color 0.2s, transform 0.3s var(--spring); }
-.block:hover .block-comment, .block-comment.has, .block-comment:focus-visible { opacity: 1; }
-.block-comment:hover { background: var(--fill-2); color: var(--ink); transform: scale(1.06); }
-.block-comment.has { color: var(--accent-ink); }
-.block-comment em { font-style: normal; font-size: 12px; font-weight: 650; }
 .block-thread { margin-top: 12px; padding-left: 14px; border-left: 2px solid var(--fill-2); }
-@media (hover: none) { .block-comment { opacity: 0.7; } }
 
 .b-text p, .b-text ul, .b-text ol { margin: 0 0 10px; font-size: 16px; line-height: 1.52; color: var(--ink); text-wrap: pretty; }
 .b-text p:last-child, .b-text ul:last-child, .b-text ol:last-child { margin-bottom: 0; }
@@ -659,7 +653,6 @@ figcaption { margin-top: 9px; font-size: 13px; color: var(--ink-3); text-align: 
 .more-dot.ok { background: var(--ok); }
 .more-row.is-fresh .more-dot { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 22%, transparent); }
 .more-row > .block { margin: 0; padding: 2px 14px 16px; }
-.more-row > .block .block-comment { right: 8px; top: -34px; }
 /* правая колонка: заходы */
 .round { position: relative; padding: 0 0 6px 16px; display: flex; flex-direction: column; gap: 5px; }
 .round::before { content: ''; position: absolute; left: 3.5px; top: 12px; bottom: -6px; width: 1.5px; background: var(--hairline); }
@@ -1021,7 +1014,6 @@ button.sn-side.is-next:hover .sn-arrow { transform: translateX(2px); }
 .move-options.is-accept { flex-wrap: nowrap; }
 .move-options.is-accept > * { white-space: nowrap; }
 .b-tune-acts .btn.primary { background: var(--c-accent); box-shadow: 0 10px 20px -10px var(--c-glow); }
-@media (max-width: 700px) { .block-comment { right: calc(100% - 6px); } }
 .answer-ask.in-feed { margin: 0 0 8px; font-size: 14px; font-weight: 500; color: var(--ink-2); }
 .answer-ask.in-feed b { font-weight: 700; color: var(--ink); }
 

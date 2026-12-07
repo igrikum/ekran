@@ -21,7 +21,10 @@ if (!data?.graph) {
   console.log(`экран на порту ${port} не отвечает или без данных`);
   process.exit(1);
 }
-const live = data.graph.bubbles.filter((b) => !b.archived && b.status !== 'idea');
+// те, что граф рисует: без идей, закреплённых виджетов (они на полке) и отложенных «напомни мне» — иначе граф с одним
+// закреплённым пузырём считался пустым и перепроверка поднимала ложную тревогу (журнал из проекта, 06.12.2026)
+const sleeping = (b) => !!b.remind && b.remind.who === 'me' && !b.reminded && b.status !== 'done' && +new Date(b.remind.at) > Date.now();
+const live = data.graph.bubbles.filter((b) => !b.archived && b.status !== 'idea' && !b.pinned && !sleeping(b));
 const back = data.graph.bubbles.filter((b) => b.archived);
 const withReport = Object.keys(data.reports);
 const count = (html, cls) => (html.match(new RegExp(`class="[^"]*\\b${cls}\\b`, 'g')) ?? []).length;

@@ -3203,9 +3203,20 @@ const commands = {
     const b = allBubbles(g).find((x) => x.id === id);
     if (!b) fail(Ts(`пузыря «${id}» нет`, `there is no bubble "${id}"`));
     const prev = read(path.join(F.reports, `${id}.json`), null);
+    // правило 32: к «Одобрить план?» — сценка, как это будет выглядеть (обход «слушаются ли проекты» ловил планы без неё, 07.12.2026)
+    let scene = null;
+    if (typeof opt.scene === 'string') {
+      try {
+        scene = fs.readFileSync(path.resolve(opt.scene), 'utf8');
+      } catch (e) {
+        fail(Ts(`сценка не читается: ${e.message}`, `the scene cannot be read: ${e.message}`));
+      }
+    } else if (!(prev?.blocks ?? []).some((x) => ['art', 'play', 'piece', 'live', 'tune'].includes(x.type)))
+      fail(Ts('к плану нужна сценка, как это будет выглядеть: --scene <файл.html> (рисунок кодом в цветах экрана: <svg> или вёрстка). Уже есть в отчёте рисунок или живой кусок — сценка не нужна', 'a plan needs a scene of how it will look: --scene <file.html> (a drawing in code in the screen colours: <svg> or markup). If the report already has a drawing or a live piece, no scene is needed'));
     const qid = `q-plan-${Date.now().toString(36).slice(-4)}`;
     const tldr = typeof opt.tldr === 'string' ? opt.tldr : T(`план из ${steps.length} шагов — начну, когда одобришь.`, `a plan of ${steps.length} steps — I will start once you approve.`);
     const blocks = [
+      ...(scene ? [{ type: 'art', html: scene, caption: T('Как это будет выглядеть', 'How it will look') }] : []),
       { type: 'timeline', title: T('План', 'Plan'), items: steps.map(planStep) },
       { type: 'needs', items: [{ id: qid, question: T('Одобрить план?', 'Approve the plan?'), hint: [T('Что может пойти не так:', 'What could go wrong:'), ...risk.map((x) => `— ${x}`)].join('\n'), options: T(['Одобрить', 'Поправить'], ['Approve', 'Change it']) }] },
     ];
@@ -3299,7 +3310,7 @@ const commands = {
   path <откуда> <куда>         цепочка связей между двумя пузырями
   hubs [--n 8]                самые связанные пузыри
   chats [<id>] [--done] [--all] прошлые разговоры проекта с Claude — разложить их пузырями
-  plan <id> "шаг 1" "шаг 2" … --risk "что может пойти не так" [--tldr "…"]   план большой задачи на одобрение: шаги, строка риска и вопрос «Одобрить план?»
+  plan <id> "шаг 1" "шаг 2" … --risk "что может пойти не так" [--scene <файл.html>] [--tldr "…"]   план большой задачи на одобрение: шаги, строка риска и вопрос «Одобрить план?»
   remind <id> "завтра 10:00" [--claude] [--every week] [--note "…"] [--news] | --off   напоминание на пузыре (тебе или Claude себе); --news — вернуть раньше, если по нему будет новое
   goal <id> "Шаг: подробности" "…" … [--limit N] [--free 2,3]   цель для автопилота: 2–10 пузырей-шагов цепочкой и вопрос «Запустить автопилот?»; --free — шаги, которые не ждут предыдущего: их отдаёшь помощникам одновременно (до трёх)
   due <id> "пт" | --off        срок, к которому успеть: задачу не прячет, плашка считает дни
@@ -3856,6 +3867,8 @@ const commands = {
       if (open.length) fail(Ts(`${b.id} — цель: сначала шаги (${open.map((x) => x.id).join(', ')}). Цель закрывается последней`, `${b.id} is a goal: the steps come first (${open.map((x) => x.id).join(', ')}). The goal is closed last`));
     }
     const at = now();
+    // тот же статус с новой подписью «что нужно» — подпись меняется и пишется в историю (журнал из проекта, 06.12.2026: раньше команда отвечала «уже» и подпись на графе оставалась старой)
+    if (b.status === to && !opt.note && typeof opt.needs === 'string') opt = { ...opt, note: T(`нужно: ${opt.needs}`, `needed: ${opt.needs}`) };
     if (b.status === to && !opt.note) return console.log(Ts(`${b.id} уже «${STATUS_RU[to]}»`, `${b.id} is already "${STATUS_EN[to]}"`));
     // «Готово» — это проверено, а не обещано: нужен отчёт с блоком «что проверено и как».
     // Исключения: простой ответ на вопрос (форма answer) и явное --unverified "почему" — причина попадёт в историю.
@@ -6438,6 +6451,8 @@ const commands = {
       if (!par || par === b) problems.push(Ts(`блок ${b.id}: сноска ссылается на часть «${b.under}», а такой нет (части: ${(r.blocks ?? []).filter((x) => !x.under).map((x) => x.id).join(', ')})`, `block ${b.id}: the footnote refers to part "${b.under}", and there is no such part (parts: ${(r.blocks ?? []).filter((x) => !x.under).map((x) => x.id).join(', ')})`));
       else if (par.under) problems.push(Ts(`блок ${b.id}: сноска под сноской не ставится — поставь её под саму часть «${par.under}»`, `block ${b.id}: a footnote cannot go under a footnote — put it under the part "${par.under}" itself`));
       if (b.type === 'needs') problems.push(Ts(`блок ${b.id}: вопрос сноской не ставится`, `block ${b.id}: a question cannot be a footnote`));
+      // под вопросом сноска не видна: карточка вопроса живёт над полем ввода, а не в ленте (журнал из проекта, 05.12.2026)
+      else if (par?.type === 'needs') problems.push(Ts(`блок ${b.id}: под вопросом сноска не видна — вопрос показывается над полем ввода. Поставь её после него: "after": "${par.id}"`, `block ${b.id}: a footnote under a question is not shown — the question lives above the input field. Put it after it: "after": "${par.id}"`));
       if (b.ask != null && (typeof b.ask !== 'string' || b.ask.length > 200)) problems.push(Ts(`блок ${b.id}: ask — слова пользователя, до 200 знаков`, `block ${b.id}: ask is the user's words, up to 200 characters`));
     }
     // итог — одна-две короткие фразы: его читают первым и с первого взгляда
@@ -6630,6 +6645,8 @@ const commands = {
       for (const b of fresh) {
         const text = [b.md, b.note, b.text, ...(Array.isArray(b.items) ? b.items.flatMap((i) => [i?.text, i?.note, i?.path]) : [])].filter((v) => typeof v === 'string').join(' ');
         for (const m of text.matchAll(/[^\s"'`«»()<>]+\.(png|jpe?g|webp|gif|mp4|mov|webm|m4a|mp3|wav)\b/gi)) {
+          // голое имя без папки, которого нет ни в медиа, ни рядом, — просто слово в тексте («image.png»), а не файл (журнал из проекта, 07.12.2026)
+          if (!m[0].includes('/') && !fs.existsSync(path.join(F.media, m[0])) && !fs.existsSync(path.resolve(m[0]))) continue;
           const base = path.basename(m[0]).toLowerCase();
           if (!shown.has(base)) named.add(path.basename(m[0]));
         }

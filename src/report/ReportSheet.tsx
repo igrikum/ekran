@@ -470,7 +470,6 @@ function Sheet({ bubble }: { bubble: Bubble }) {
       markOf={markOf}
       roundOf={(bid) => roundAdded(rounds, bid)}
       onRound={pickRound}
-      onComment={() => setTarget({ blockId: b.id, label: b.title ?? ROLE_LABEL[roleOf(b)][lang === 'ru' ? 0 : 1] })}
     />
   );
   const nNew = markIds.filter((x) => marks.get(x) === 'new').length;
@@ -1384,7 +1383,6 @@ function BlockShell({
   markOf,
   roundOf,
   onRound,
-  onComment,
 }: {
   block: Block;
   index: number;
@@ -1400,7 +1398,6 @@ function BlockShell({
   markOf?: (id: string) => Mark | undefined;
   roundOf?: (id: string) => number | undefined;
   onRound?: (n: number) => void;
-  onComment?: () => void;
 }) {
   const t = useT();
   const lang = useStore((s) => s.settings.lang);
@@ -1424,7 +1421,6 @@ function BlockShell({
     io.observe(el);
     return () => io.disconnect();
   }, [mark, lit]);
-  const own = comments.filter((c) => c.blockId === block.id && !c.answerTo);
   const roundN = roundOf?.(block.id);
   return (
     <motion.section
@@ -1495,13 +1491,8 @@ function BlockShell({
           })}
         </div>
       )}
-      {/* Писать можно в одном месте — справа. Кнопка только говорит полю ввода, к какой части относится комментарий. */}
-      {onComment && (
-        <button className={`block-comment${own.length ? ' has' : ''}`} onClick={onComment} title={t('Написать про эту часть — поле справа', 'Write about this part — the box on the right')}>
-          <Icon name="comment" size={15} />
-          {own.length > 0 && <em>{own.length}</em>}
-        </button>
-      )}
+      {/* Кнопки «написать про эту часть» в заголовке нет (07.12.2026, пользователь: «бери эту кнопку… она нам не нужна»): она вылезала
+          поверх стрелки сворачивания. Про часть пишут в поле справа или выделив её текст. */}
     </motion.section>
   );
 }

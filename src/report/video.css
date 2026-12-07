@@ -44,6 +44,10 @@
 .videop[data-full] .videop-len { display: none; }
 .videop-len { position: absolute; right: 12px; bottom: 12px; z-index: 2; height: 22px; padding: 0 8px; border-radius: 8px; display: grid; place-items: center; font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; color: #fff; background: rgba(16, 18, 26, 0.62); pointer-events: none; }
 .videop.is-tile .videop-len { right: 8px; bottom: 8px; height: 20px; font-size: 11.5px; }
+/* маленькое видео в пузыре: тонкий пульт снизу — полоса времени, пауза, время, звук; «раскрыть» остаётся в углу */
+.videop.is-tile .videop-ui { padding: 24px 8px 2px; border-bottom-left-radius: inherit; border-bottom-right-radius: inherit; }
+.videop.is-tile.is-started .videop-big { display: none; }
+@container (max-width: 230px) { .videop-ui .audiop-time { display: none; } }
 .videop-ui .audiop-bar { margin-top: 0; }
 .videop-ui .audiop-ic:hover, .videop-ui .audiop-rate:hover, .videop-ui .audiop-rate[aria-expanded='true'] { background: rgba(255, 255, 255, 0.16); }
 .videop-ui .audiop-rates { box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.18), 0 14px 30px -12px rgba(0, 0, 0, 0.7); }

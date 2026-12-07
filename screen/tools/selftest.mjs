@@ -566,8 +566,9 @@ try {
       t('данные с файлами в комментариях проходят проверку', rf(['check']).ok, rf(['check']).out);
 
       // 21C: пути к файлам
-      const exists = await send('/api/file/exists', JSON.stringify({ paths: ['src/app.ts', 'src/app.ts:12', 'src/net.ts', path.join(PROJ, 'src', 'app.ts'), '../outside.txt', path.join(TMP, 'outside.txt'), '/etc/hosts'] }), { 'Content-Type': 'application/json' });
+      const exists = await send('/api/file/exists', JSON.stringify({ paths: ['src/', 'src/app.ts', 'src/app.ts:12', 'src/net.ts', path.join(PROJ, 'src', 'app.ts'), '../outside.txt', path.join(TMP, 'outside.txt'), '/etc/hosts'] }), { 'Content-Type': 'application/json' });
       const ex = exists.result ?? {};
+      t('папка проекта (с косой чертой на конце) — есть, а не «файла нет»', ex['src/'] === true, JSON.stringify(ex));
       t('путь от корня проекта и абсолютный внутри него — файл есть; строка после двоеточия не мешает', ex['src/app.ts'] === true && ex['src/app.ts:12'] === true && ex[path.join(PROJ, 'src', 'app.ts')] === true, JSON.stringify(exists));
       t('файл вне корня проекта считается несуществующим', ex['src/net.ts'] === false && ex['../outside.txt'] === false && ex[path.join(TMP, 'outside.txt')] === false && ex['/etc/hosts'] === false, JSON.stringify(ex));
       const openFile = (p, how) => send('/api/file/open', JSON.stringify({ path: p, how }), { 'Content-Type': 'application/json' });
@@ -916,7 +917,11 @@ try {
       const pn = rf(['plan', 'trip', 'Pick the city', 'Book the train']);
       t('план без --risk отклонён, отказ по-английски и объясняет проверку, отчёта нет', !pn.ok && /reread it as a reviewer/.test(pn.out) && /--risk/.test(pn.out) && !/[а-яё]/i.test(pn.out) && !fs.existsSync(path.join(APP, 'screen', 'data', 'reports', 'trip.json')), pn.out);
       t('риск длиннее двух строк отклонён', !rf(['plan', 'trip', 'Pick the city', 'Book the train', '--risk', 'a | b | c']).ok);
-      const pe = rf(['plan', 'trip', 'Pick the city', 'Book the train', '--risk', 'Trains may be sold out | The dates are not agreed yet']);
+      const ps = rf(['plan', 'trip', 'Pick the city', 'Book the train', '--risk', 'Trains may be sold out']);
+      t('план без сценки отклонён и называет --scene', !ps.ok && /--scene/.test(ps.out), ps.out);
+      put(path.join(TMP, 'trip-scene.html'), '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="var(--accent)"/></svg>');
+      const pe = rf(['plan', 'trip', 'Pick the city', 'Book the train', '--risk', 'Trains may be sold out | The dates are not agreed yet', '--scene', path.join(TMP, 'trip-scene.html')]);
+      t('сценка встаёт в план рисунком', pe.ok && json(path.join(APP, 'screen', 'data', 'reports', 'trip.json')).blocks.some((b) => b.type === 'art'), pe.out);
       const tq = pe.ok ? json(path.join(APP, 'screen', 'data', 'reports', 'trip.json')).blocks.find((b) => b.type === 'needs')?.items[0] : null;
       t('строка риска встаёт подсказкой под «Approve the plan?», по строке на риск', tq?.hint === 'What could go wrong:\n— Trains may be sold out\n— The dates are not agreed yet', JSON.stringify(tq));
       rf(['add', 'site', '--title', 'Build a page', '--summary', 'A landing page', '--category', 'build', '--weight', '4']);

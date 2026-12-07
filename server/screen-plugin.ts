@@ -1967,7 +1967,9 @@ export function screenData(): Plugin {
           const f = resolveFile(p);
           const abs = f.abs ?? (f.inside ? null : resolveOutside(p));
           try {
-            return !!abs && fs.statSync(abs).isFile();
+            // папка (study/notes/) — тоже есть: в списке файлов её показывают в Finder, а не пишут «файла нет»
+            const st = abs ? fs.statSync(abs) : null;
+            return !!st && (st.isFile() || st.isDirectory());
           } catch {
             return false;
           }
