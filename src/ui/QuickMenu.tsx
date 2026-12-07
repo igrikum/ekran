@@ -151,7 +151,7 @@ function Menu({ id, x, y, at }: { id: string; x: number; y: number; at?: boolean
           <div className="qmenu-row">
             <button role="menuitem" data-hint={t('Пузырь уйдёт с графа и вернётся в выбранный день — или раньше, если Claude допишет отчёт, ответит или сменит статус. Там же — срок: задача останется на графе и будет считать дни.', 'The bubble leaves the graph and comes back on the chosen day, or sooner if Claude updates the report, replies or changes the status. A deadline is there too: the task stays on the graph and counts the days.')} onClick={() => set({ menu: null, remindAt: { id: b.id, x: pos.x, y: pos.y } })}>
               <Icon name="clock" size={16} />
-              <span className="qmenu-label">{b.remind ? `${b.remind.who === 'me' ? t('Спрятан до', 'Hidden until') : t('Напомню', 'Reminder')}: ${remindWhen(b.remind.at, lang)}` : b.due ? `${t('Срок', 'Due')}: ${dueInfo(b.due, lang).text}` : t('Спрятать до…', 'Hide until…')}</span>
+              <span className="qmenu-label">{b.remind ? `${b.remind.who === 'me' ? t('Спрятан до', 'Hidden until') : t('Claude вернётся', 'Claude comes back')}: ${remindWhen(b.remind.at, lang)}` : b.due ? `${t('Срок', 'Due')}: ${dueInfo(b.due, lang).text}` : t('Спрятать до…', 'Hide until…')}</span>
               <span className="qmenu-hint">{t('или раньше, если будет новое', 'or sooner if there is news')}</span>
             </button>
             {/* сказать голосом, когда и о чём: «завтра в 10 позвонить клиенту» — напоминание ставится сразу, внизу «Отменить» */}

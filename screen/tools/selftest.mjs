@@ -1193,6 +1193,48 @@ try {
     fs.rmSync(hfileI, { force: true });
     ri(['status', 'w', 'new']);
     t('вернул задачу в очередь — конец хода о ней молчит', !/осталась «в работе»/.test(ri(['stop-check'], '{}').out));
+    // пузырь stale-work: экран не должен показывать работу, которой нет
+    const gI = () => json(path.join(envI.SCREEN_DATA, 'graph.json')).bubbles;
+    ri(['status', 'w', 'working']);
+    const soft = ri(['stop-check', '--soft'], '{}');
+    t('и в подключённом проекте (мягкий конец хода) задача «в работе» без дела замечена', /осталась «в работе»/.test(soft.out), soft.out);
+    const sec = ri(['stop-check', '--soft'], '{"stop_hook_active":true}');
+    t('второй раз ход проходит, но брошенная задача сама уходит в очередь', gI().find((b) => b.id === 'w').status === 'new' && /вернул в очередь/.test(gI().find((b) => b.id === 'w').history.at(-1).note ?? ''), sec.out);
+    ri(['status', 'w', 'working']);
+    const cfile = path.join(envI.SCREEN_DATA, 'attached.chats.json');
+    put(cfile, [{ session: 'old-chat', bubble: 'w', title: 'отдельный чат', since: '2026-12-01T10:00:00Z', at: '2026-12-01T10:00:00Z' }]);
+    t('отдельный чат давно молчит — его задача не считается занятой', /осталась «в работе»/.test(ri(['stop-check'], '{}').out));
+    put(cfile, [{ session: 'side-1', bubble: 'w', title: 'отдельный чат', since: new Date().toISOString(), at: new Date().toISOString() }]);
+    t('отдельный чат только что действовал — задача в работе по праву', !/осталась «в работе»/.test(ri(['stop-check'], '{}').out));
+    const own1 = ri(['stop-check'], '{"session_id":"side-1"}');
+    t('отдельный чат кончает ход, а его задача «в работе» — один раз остановлен', /"decision":"block"/.test(own1.out) && /твоя задача w/.test(own1.out), own1.out);
+    ri(['stop-check'], '{"session_id":"side-1","stop_hook_active":true}');
+    t('второй раз отдельный чат проходит, задача уходит в очередь', gI().find((b) => b.id === 'w').status === 'new');
+    fs.rmSync(cfile, { force: true });
+    // ход оборвался без конца хода: строка «сейчас» осталась, а действий больше нет
+    ri(['status', 'w', 'working']);
+    const old = new Date(Date.now() - 45 * 60e3).toISOString();
+    const gf = path.join(envI.SCREEN_DATA, 'graph.json');
+    const gg = json(gf);
+    gg.bubbles.find((b) => b.id === 'w').updatedAt = old;
+    put(gf, gg);
+    put(path.join(envI.SCREEN_DATA, 'attached.now.json'), { main: { text: 'Правит файл', at: new Date(Date.now() - 10 * 60e3).toISOString(), bubble: 'w' } });
+    t('чат действовал 10 минут назад — задачу не трогаем', /нет/.test(ri(['idle']).out) && gI().find((b) => b.id === 'w').status === 'working');
+    put(path.join(envI.SCREEN_DATA, 'attached.now.json'), { main: { text: 'Правит файл', at: old, bubble: 'w' } });
+    const idl = ri(['idle']);
+    t('ход оборвался: через полчаса тишины задача сама уходит в очередь', idl.ok && gI().find((b) => b.id === 'w').status === 'new' && /никто не работал/.test(gI().find((b) => b.id === 'w').history.at(-1).note ?? ''), idl.out);
+    fs.rmSync(path.join(envI.SCREEN_DATA, 'attached.now.json'), { force: true });
+    t('данные после этого в порядке', ri(['check']).ok);
+    // пузырь later-quiet: «Claude вернётся сам» — тоже «на потом», а «от тебя ничего» — не «нужно твоё действие»
+    ri(['add', 'z', '--title', 'Ждём лимит', '--summary', 'проба', '--category', 'work']);
+    const bl = ri(['status', 'z', 'blocked', '--needs', 'От тебя ничего: ждём недельный лимит']);
+    t('«нужно твоё действие» с подписью «от тебя ничего» не ставится, подсказка — new с заметкой', !bl.ok && /status z new --note/.test(bl.out), bl.out);
+    ri(['remind', 'z', 'завтра 10:00', '--claude']);
+    const pz = ri(['prime']).out;
+    t('«Claude вернётся сам» до срока — в отложенных, не в очереди', /ОТЛОЖЕНЫ ДО СРОКА \(1\)/.test(pz) && !/МОЖНО БРАТЬ[^\n]*\n[^\n]*\bz\b/.test(pz), pz.slice(0, 400));
+    ri(['status', 'z', 'working']);
+    t('взял отложенное в работу раньше срока — оно снова на виду', !/ОТЛОЖЕНЫ ДО СРОКА/.test(ri(['prime']).out));
+    ri(['status', 'z', 'new']);
   }
 
   /* ── правила пользователя: общие для всех проектов ── */
@@ -1466,9 +1508,16 @@ try {
   run(['add', 'qpass', '--title', 'Вопрос', '--summary', 'проба', '--category', 'work', '--weight', '1', '--status', 'working']);
   const rq = report('qpass', { form: 'answer', tldr: 'нужен ответ', blocks: [{ type: 'needs', items: [{ id: 'q-pass', question: 'Берём?', options: ['Да', 'Нет'] }] }] }, '');
   pause();
-  const hq1 = hook('А теперь совсем о другом');
+  const hq0 = hook('А теперь совсем о другом');
   run(['nobubble', lastMsg().id, 'проба']);
-  t('написал, не ответив: подсказка просит перепроверить вопрос', rq.ok && /не ответив на вопрос/.test(hq1.stdout) && /qpass\/q-pass/.test(hq1.stdout) && /question qpass q-pass|question <пузырь>/.test(hq1.stdout), hq1.stdout.slice(0, 600));
+  // письмо о другом чужих вопросов не снимает: «вопросы пропадают сразу во всех пузырях, а я пишу про один» (проект, 07.12.2026)
+  t('написал о другом — вопрос этого пузыря на месте', rq.ok && !/не ответив на вопрос/.test(hq0.stdout) && !/не ответив на вопрос/.test(run(['stop-check'], '{}').out), hq0.stdout.slice(0, 400));
+  pause();
+  hook('Про этот пузырь: давай пока без ответа');
+  run(['fragment', lastMsg().id, 'qpass', '--quote', 'Про этот пузырь: давай пока без ответа']);
+  const hq1 = hook('проба');
+  run(['nobubble', lastMsg().id, 'проба']);
+  t('написал про этот пузырь, не ответив: подсказка просит перепроверить вопрос', /не ответив на вопрос/.test(hq1.stdout) && /qpass\/q-pass/.test(hq1.stdout) && /question qpass q-pass|question <пузырь>/.test(hq1.stdout), hq1.stdout.slice(0, 600));
   const sc1 = run(['stop-check'], '{}');
   t('конец хода не пропускает обойдённый вопрос без решения', /не ответив на вопрос/.test(sc1.out), sc1.out.slice(0, 400));
   t('решение без причины не принимается', !run(['question', 'qpass', 'q-pass', 'keep']).ok);
@@ -1476,9 +1525,9 @@ try {
   const sc2 = run(['stop-check'], '{}');
   t('keep: вопрос снова открыт, с причиной, и больше не «обойдён»', kp.ok && rp('qpass').blocks[0].items[0].kept?.why === 'без ответа не начать' && !/не ответив на вопрос/.test(sc2.out), kp.out + sc2.out.slice(0, 300));
   pause();
-  hook('И ещё одно о другом');
-  run(['nobubble', lastMsg().id, 'проба']);
-  t('снова написал о другом — вопрос снова обойдён', /не ответив на вопрос/.test(run(['stop-check'], '{}').out));
+  hook('И ещё одно про этот вопрос');
+  run(['fragment', lastMsg().id, 'qpass', '--quote', 'И ещё одно про этот вопрос']);
+  t('снова написал про этот пузырь — вопрос снова обойдён', /не ответив на вопрос/.test(run(['stop-check'], '{}').out));
   const dp = run(['question', 'qpass', 'q-pass', 'drop', '--why', 'тема ушла']);
   const sc3 = run(['stop-check'], '{}');
   t('drop: вопрос снят — ни «обойдён», ни «открыт»', dp.ok && rp('qpass').blocks[0].items[0].dropped?.why === 'тема ушла' && !/q-pass/.test(sc3.out), dp.out + sc3.out.slice(0, 300));
@@ -1486,6 +1535,13 @@ try {
   report('qans', { form: 'answer', tldr: 'нужен ответ', blocks: [{ type: 'needs', items: [{ id: 'q-ans', question: 'Да?', options: ['Да'] }] }] }, '');
   run(['comment', 'qans', 'Да', '--user', '--via-chat', '--answer', 'q-ans']);
   t('на отвеченный вопрос keep/drop не ставится', !run(['question', 'qans', 'q-ans', 'drop', '--why', 'x']).ok);
+  // ответ уже лежит комментарием на экране — закрыть им вопрос, не переписывая слов (журнал проекта, 07.12.2026)
+  report('qans', { tldr: 'ещё вопрос', add: [{ type: 'needs', items: [{ id: 'q-from', question: 'Какой?', options: ['Левый', 'Правый'] }] }] }, '--what', 'новый вопрос');
+  run(['comment', 'qans', 'Правый, конечно', '--user']);
+  const cid = json(path.join(DATA, 'comments.json')).filter((c) => c.bubbleId === 'qans' && c.author === 'user').at(-1).id;
+  const frm = run(['comment', 'qans', '--from', cid, '--answer', 'q-from']);
+  t('comment --from: его комментарий на экране закрывает вопрос', frm.ok && json(path.join(DATA, 'comments.json')).find((c) => c.id === cid).answerTo === 'q-from' && !run(['question', 'qans', 'q-from', 'drop', '--why', 'x']).ok, frm.out);
+  t('comment --from без --answer и чужим комментарием — отказ', !run(['comment', 'qans', '--from', cid]).ok && !run(['comment', 'qpass', '--from', cid, '--answer', 'q-from']).ok);
   run(['archive', 'qpass', '--reason', 'проба']);
   run(['archive', 'qans', '--reason', 'проба']);
   const nYes = msgs().length;

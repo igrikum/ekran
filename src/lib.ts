@@ -287,7 +287,8 @@ export const answeredOf = (comments: Comment[], id: string) => new Set(commentsO
 export function passedOf(report: Report | undefined, comments: Comment[], bubbleId: string, messages: Message[]): Set<string> {
   const out = new Set<string>();
   let last = 0;
-  for (const m of messages) if (!(m as { foreign?: boolean }).foreign && !m.wish) last = Math.max(last, +new Date(m.at) || 0);
+  // в счёт — только сообщения, слова которых привязаны к этому пузырю: письмо про другое чужих вопросов не снимает (проект, 07.12.2026)
+  for (const m of messages) if (!(m as { foreign?: boolean }).foreign && !m.wish && (m.fragments ?? []).some((f) => f.bubble === bubbleId)) last = Math.max(last, +new Date(m.at) || 0);
   const mine = commentsOf(comments, bubbleId).filter((c) => c.author === 'user' && !c.answerTo).map((c) => +new Date(c.at));
   for (const bl of report?.blocks ?? []) {
     if (bl.type !== 'needs') continue;
@@ -768,7 +769,9 @@ export const ideaStale = (b: { status: string; archived?: unknown; updatedAt: st
  * в очередь Claude — он ждёт в «Позже». Сработало (reminded) — снова на графе, золотой.
  */
 export function asleep(b: { remind?: { at: string; who: string }; reminded?: unknown; status: string; archived?: unknown }, now = Date.now()) {
-  return !!b.remind && b.remind.who === 'me' && !b.reminded && !b.archived && b.status !== 'done' && b.status !== 'idea' && +new Date(b.remind.at) > now;
+  // «Claude вернётся сам» — тоже «на потом»: такая задача не висит на графе и не просит внимания (пузырь later-quiet, 07.12.2026)
+  // задачу взяли в работу раньше срока — она на виду: работа не прячется
+  return !!b.remind && !b.reminded && !b.archived && b.status !== 'working' && b.status !== 'done' && b.status !== 'idea' && +new Date(b.remind.at) > now;
 }
 
 /** Срок задачи словами и тоном (решение 248): сколько дней осталось; за день — жёлтый, просрочено — красный. */

@@ -358,10 +358,11 @@ function questions(id, comments) {
   const open = qs.filter((q) => !answers.some((a) => a.answerTo === q.id) && !q.dropped);
   return { qs, open, shown: open.filter((q) => !passed.has(q.id)), bypassed: open.filter((q) => passed.has(q.id)), answers, passed };
 }
-/** Время последнего сообщения пользователя (не записи из проектов и не пожелания кнопкой) — один раз за запуск команды. */
+/** Время последнего сообщения пользователя по каждому пузырю (не записи из проектов и не пожелания кнопкой) — один раз за запуск команды.
+    Сообщение относится к пузырю, к которому привязаны его слова: «вопросы пропадают сразу во всех пузырях, а я пишу про один» (проект, 07.12.2026). */
 let lastMsgAt = null;
-function lastOwnMessageAt() {
-  if (lastMsgAt != null) return lastMsgAt;
+function lastOwnMessageAt(id) {
+  if (lastMsgAt != null) return lastMsgAt.get(id) ?? 0;
   let names = [];
   try {
     names = fs.readdirSync(F.messages).filter((n) => n.endsWith('.json'));
@@ -370,22 +371,24 @@ function lastOwnMessageAt() {
   }
   // свежие — с большими номерами: хватает последних полусотни
   names.sort((a, b) => (parseInt(b.slice(2), 10) || 0) - (parseInt(a.slice(2), 10) || 0));
-  let at = 0;
+  lastMsgAt = new Map();
   for (const n of names.slice(0, 50)) {
     const m = read(path.join(F.messages, n), null);
-    if (m && !m.foreign && !m.wish) at = Math.max(at, +new Date(m.at) || 0);
+    if (!m || m.foreign || m.wish) continue;
+    const at = +new Date(m.at) || 0;
+    for (const f of m.fragments ?? []) if (f?.bubble && at > (lastMsgAt.get(f.bubble) ?? 0)) lastMsgAt.set(f.bubble, at);
   }
-  return (lastMsgAt = at);
+  return lastMsgAt.get(id) ?? 0;
 }
 /**
- * Вопросы, которые пользователь обошёл: после вопроса он написал — в чате или в этом пузыре своими словами, — а на вопрос не ответил.
+ * Вопросы, которые пользователь обошёл: после вопроса он написал про этот пузырь — в чате (слова привязаны к пузырю) или в самом пузыре, — а на вопрос не ответил.
  * Значит, что-то пошло не так: вопрос уходит из-под поля ввода, а Claude его перепроверяет — неактуален → снять (question drop),
  * всё ещё нужен → показать снова с причиной (question keep: время вопроса сдвигается на «сейчас»).
  * Та же мерка — на экране (src/lib.ts, passedOf). Замечания из проекта, 07.12.2026 (три за день).
  */
 function passedQs(id, r, comments) {
   const out = new Set();
-  const last = lastOwnMessageAt();
+  const last = lastOwnMessageAt(id);
   const mine = comments.filter((c) => c.bubbleId === id && c.author === 'user' && !c.answerTo).map((c) => +new Date(c.at));
   for (const bl of r?.blocks ?? []) {
     if (bl.type !== 'needs') continue;
@@ -2184,6 +2187,59 @@ const currentBubble = (g) => {
  * Действие Claude обычными словами — для строки «что я делаю сейчас». null — действие служебное, строку не трогаем.
  * У команд в терминале берём описание, которое Claude сам пишет к каждой команде: оно уже на языке пользователя.
  */
+/**
+ * «В работе» должно значить «чат делает это сейчас» (пузырь stale-work, 07.12.2026). Обход проектов нашёл задачи, которые
+ * часами и ночами стояли «в работе», хотя никто ничего не делал: ход прервали (конец хода тогда не срабатывает),
+ * в подключённых проектах конец хода вообще не смотрел на статус, отдельный чат давно молчал, а его пузырь считался занятым.
+ * Последнее действие по каждой задаче — из строки «сейчас», списка помощников и отдельных чатов.
+ */
+const IDLE_MIN = Math.max(1, Number(process.env.SCREEN_IDLE_MIN) || 30);
+function liveMarks() {
+  const t = Date.now();
+  const by = new Map();
+  let main = 0;
+  const bump = (id, at) => {
+    const v = +new Date(at) || 0;
+    if (id && v > (by.get(id) ?? 0)) by.set(id, v);
+  };
+  // «упёрся в лимит — продолжу в 18:05»: до сброса лимита задача не брошена, её продолжит сторож
+  const atOf = (x) => (Date.parse(x?.until ?? '') > t ? new Date(t).toISOString() : x?.at);
+  const cur = read(F.now, {}) ?? {};
+  if (cur.main) {
+    main = +new Date(atOf(cur.main)) || 0;
+    bump(cur.main.bubble, atOf(cur.main));
+  }
+  for (const h of Object.values(cur.helpers ?? {})) bump(h?.bubble, atOf(h));
+  for (const h of [read(F.helpers, [])].flat()) bump(h?.bubble, h?.at);
+  for (const c of [read(F.chats, [])].flat()) bump(c?.bubble, c?.at);
+  return { by, main };
+}
+/** Задачи «в работе», по которым никто ничего не делал IDLE_MIN минут. Пока главный чат действует — не трогаем: он разберётся в конце хода. */
+function staleWorking(g, minutes = IDLE_MIN) {
+  const { by, main } = liveMarks();
+  const t = Date.now();
+  const lim = minutes * 60e3;
+  if (t - main < lim) return [];
+  return g.bubbles.filter((b) => !b.archived && b.status === 'working' && !b.autopilot?.on && t - Math.max(+new Date(b.updatedAt) || 0, by.get(b.id) ?? 0) >= lim);
+}
+/** Вернуть брошенные задачи в очередь: статус «новая» и строка в истории, почему. */
+function resetIdle(g, ids, why) {
+  const at = now();
+  const out = [];
+  for (const b of g.bubbles) {
+    if (!ids.includes(b.id) || b.status !== 'working') continue;
+    (b.history ??= []).push({ at, type: 'status', from: 'working', to: 'new', by: 'screen', note: why });
+    b.status = 'new';
+    b.updatedAt = at;
+    out.push(b.id);
+  }
+  if (out.length) {
+    g.updatedAt = at;
+    write(F.graph, g);
+  }
+  return out;
+}
+
 const nowPhrase = (ev) => {
   const tool = String(ev.tool_name ?? '');
   const inp = ev.tool_input ?? {};
@@ -2785,7 +2841,8 @@ function chatSessions() {
 }
 
 /** Отложена до срока (решение 243): напоминание «мне» ещё не сработало — не на графе и не в очереди Claude. */
-const asleep = (b, now = Date.now()) => !!b.remind && b.remind.who === 'me' && !b.reminded && !b.archived && b.status !== 'done' && b.status !== 'idea' && +new Date(b.remind.at) > now;
+// «на потом» — и напоминание мне, и «Claude вернётся сам» (пузырь later-quiet): до срока задача не на графе и не в очереди
+const asleep = (b, now = Date.now()) => !!b.remind && !b.reminded && !b.archived && b.status !== 'working' && b.status !== 'done' && b.status !== 'idea' && +new Date(b.remind.at) > now;
 /** Автопилот (решение 239): шаги цели — пузыри с полем goal; у цели — autopilot { on, limit, ran }. */
 // Шаги цели (решение 257) — та же мера, что stepsOf в интерфейсе: все, кроме отменённых и отложенных в Копилку; принятый готовый
 // шаг остаётся в счёте. По порядку: поле step, иначе хвост id.
@@ -3357,6 +3414,7 @@ const commands = {
 Комментарии
   comment <пузырь> "текст" [--reply <id комментария>] [--block b1]        ответ Claude; --reply помечает исходный прочитанным
   comment <пузырь> "текст" --user --via-chat [--block b1] [--answer <id вопроса>]   слова пользователя, сказанные в чате
+  comment <пузырь> --from <id комментария> --answer <id вопроса>   его комментарий на экране и есть ответ: закрыть им вопрос
   comment-mine <id комментария> "почему"   исправить ошибку: записанное от пользователя по ошибке — на самом деле слова Claude
   read <id комментария…>      пометить прочитанными без ответа
 
@@ -3867,6 +3925,9 @@ const commands = {
         write(rf, rr);
       }
     }
+    // «Нужно твоё действие», а в подписи «от тебя ничего» — красная метка без дела (пузырь later-quiet, снимок из проекта 07.12.2026)
+    if ((to === 'waiting' || to === 'blocked') && /от\s+тебя\s+ничего|ничего\s+не\s+нужно|nothing\s+(is\s+)?needed\s+from\s+you|nothing\s+for\s+you/i.test(String(b.needs ?? '')))
+      fail(Ts(`в подписи «${b.needs}» сказано, что от пользователя ничего не нужно, — значит, это не ${to}. Ждёшь внешнего (лимит, очередь, чужую задачу) — статус new с заметкой: screen status ${b.id} new --note "…"; вернуться к сроку — screen remind ${b.id} "<когда>" --claude`, `the label "${b.needs}" says nothing is needed from the user, so this is not ${to}. Waiting for something external (a limit, a queue, another task) — status new with a note: screen status ${b.id} new --note "…"; to come back on a date — screen remind ${b.id} "<when>" --claude`));
     if ((to === 'waiting' || to === 'blocked') && !b.needs) fail(Ts('для waiting / blocked нужен --needs: что именно требуется от пользователя. Ждёт не пользователя, а другую задачу — это не waiting и не blocked: screen link <она> <кого ждёт> depends и статус new', 'waiting / blocked needs --needs: what exactly is required from the user. If the task waits for another task and not for the user, this is neither waiting nor blocked: screen link <it> <the one it waits for> depends and status new'));
     // «Жду тебя» — только с вопросом, на который можно ответить кнопкой (30.11.2026, журнал проекта: вопрос был задан
     // одними словами, и на пузыре стояло «Ход за Claude», хотя Claude ждал человека). Вопрос ставит блок needs в отчёте.
@@ -5556,6 +5617,21 @@ const commands = {
     }
   },
 
+  /**
+   * Брошенные «в работе» (пузырь stale-work): задачи, по которым никто ничего не делал полчаса, возвращаются в очередь.
+   * Зовёт сам Экран, пока он открыт, — так он показывает правду, даже если ход оборвался без конца хода.
+   *   idle            вернуть в очередь
+   *   idle --dry      только показать
+   */
+  idle({ opt }) {
+    const g = loadGraph();
+    const list = staleWorking(g, Number(opt.minutes) || IDLE_MIN);
+    if (!list.length) return opt.quiet ? undefined : console.log(Ts('брошенных задач «в работе» нет', 'no abandoned tasks "in progress"'));
+    if (opt.dry) return console.log(list.map((b) => `${b.id}  «${b.title}»  ${Ts('последнее движение', 'last move')} ${when(b.updatedAt)}`).join('\n'));
+    const done = resetIdle(g, list.map((b) => b.id), T(`никто не работал над задачей ${IDLE_MIN} мин — вернул в очередь`, `nobody worked on the task for ${IDLE_MIN} min — back to the queue`));
+    if (!opt.quiet) console.log(Ts(`вернул в очередь: ${done.join(', ')}`, `back to the queue: ${done.join(', ')}`));
+  },
+
   now({ pos, opt }) {
     const load = () => {
       try {
@@ -5588,7 +5664,6 @@ const commands = {
       noteTouched(ev);
       wokeHelper(ev);
       const text = nowPhrase(ev);
-      if (!text) return;
       const cur = load();
       const at = now();
       const helpers = Object.fromEntries(Object.entries(cur.helpers ?? {}).filter(([, h]) => Date.now() - +new Date(h?.at) < 15 * 60 * 1000 || Date.parse(h?.until ?? '') > Date.now()));
@@ -5600,6 +5675,18 @@ const commands = {
         chats = [];
       }
       const mine = !ev.agent_id && ev.session_id && Array.isArray(chats) ? chats.find((c) => c.session === ev.session_id) : null;
+      // действие без своей строки (поиск инструментов, окна приложения): строку не меняем, но отмечаем, что чат жив —
+      // иначе через 15 минут экран решит, что работа встала (пузырь stale-work)
+      if (!text) {
+        const key = mine ? `chat:${mine.session}` : ev.agent_id;
+        if (key && helpers[key]) write(F.now, { ...cur, helpers: { ...helpers, [key]: { ...helpers[key], at } } });
+        else if (!key && cur.main && !cur.main.until) write(F.now, { ...cur, helpers, main: { ...cur.main, at } });
+        if (mine) {
+          mine.at = at;
+          write(F.chats, chats);
+        }
+        return;
+      }
       if (mine) {
         helpers[`chat:${mine.session}`] = { text, at, bubble: mine.bubble };
         write(F.now, { ...cur, helpers });
@@ -6338,7 +6425,20 @@ const commands = {
   },
   comment({ pos, opt }) {
     const bubbleId = need(pos[0], 'id пузыря');
-    const text = hideSecrets(String(need(textArg(pos[1]), 'текст комментария')).trim());
+    // ответ на вопрос уже лежит комментарием пользователя на экране — закрыть вопрос им, не переписывая его слов (журнал проекта, 07.12.2026)
+    //   comment <пузырь> --from <id комментария> --answer <id вопроса>
+    if (typeof opt.from === 'string') {
+      if (typeof opt.answer !== 'string') fail(Ts('с --from нужен --answer <id вопроса>', '--from needs --answer <question id>'));
+      const cs0 = loadComments();
+      const src = cs0.find((x) => x.id === opt.from) ?? fail(Ts(`комментария «${opt.from}» нет`, `there is no comment "${opt.from}"`));
+      if (src.bubbleId !== bubbleId) fail(Ts(`комментарий ${src.id} относится к пузырю ${src.bubbleId}, а не ${bubbleId}`, `comment ${src.id} belongs to bubble ${src.bubbleId}, not ${bubbleId}`));
+      if (src.author !== 'user') fail(Ts(`${src.id} написал не пользователь — ответом на вопрос он быть не может`, `${src.id} was not written by the user, so it cannot answer a question`));
+      src.answerTo = opt.answer;
+      src.read = true;
+      write(F.comments, cs0);
+      return console.log(Ts(`${src.id} записан ответом на ${opt.answer}`, `${src.id} is recorded as the answer to ${opt.answer}`));
+    }
+    const text =hideSecrets(String(need(textArg(pos[1]), 'текст комментария')).trim());
     warnShell(text);
     const g = loadGraph();
     if (!allBubbles(g).some((b) => b.id === bubbleId)) fail(Ts(`пузыря «${bubbleId}» нет`, `there is no bubble "${bubbleId}"`));
@@ -6770,6 +6870,19 @@ const commands = {
       const v0 = validate();
       if (v0.problems.length && input.stop_hook_active !== true) {
         console.log(JSON.stringify({ decision: 'block', reason: Ts(`Данные экрана повреждены (${v0.problems.length}):\n  ${v0.problems.slice(0, 8).join('\n  ')}`, `The screen data is damaged (${v0.problems.length}):\n  ${v0.problems.slice(0, 8).join('\n  ')}`) }));
+        return;
+      }
+      // отдельный чат кончил ход, а его задача «в работе»: на экране бежит кольцо, хотя чат молчит (пузырь stale-work)
+      const own = v0.problems.length ? null : loadGraph().bubbles.find((b) => b.id === mineChat.bubble && !b.archived && b.status === 'working' && !b.autopilot?.on);
+      if (own && process.env.SCREEN_IDLE_WORK !== '0') {
+        if (input.stop_hook_active !== true)
+          return console.log(JSON.stringify({ decision: 'block', reason: asCmd(Ts(`Ход кончается, а твоя задача ${own.id} «${own.title}» осталась «в работе»: на экране бежит кольцо, хотя ты молчишь. Сделал — screen status ${own.id} done (с отчётом). Нужен ответ пользователя — waiting с вопросом. Отложил — screen status ${own.id} new.`, `The turn is ending, but your task ${own.id} "${own.title}" is still "in progress": its ring runs on the screen while you are silent. Finished — screen status ${own.id} done (with a report). The user's answer is needed — waiting with a question. Put aside — screen status ${own.id} new.`)) }));
+        const release = acquire(DATA, 'конец хода', 3000);
+        try {
+          resetIdle(loadGraph(), [own.id], T('отдельный чат кончил ход, а задача осталась «в работе» — вернул в очередь', 'the separate chat ended its turn with the task still "in progress" — back to the queue'));
+        } finally {
+          release();
+        }
       }
       return;
     }
@@ -6808,16 +6921,23 @@ const commands = {
     }
     // «В работе» значит «чат делает это сейчас». Ход кончается — задача должна стать готовой, ждать пользователя или вернуться в очередь:
     // иначе на пузыре бежит кольцо, хотя никто не работает. Задачи, над которыми ещё трудятся помощники, остаются в работе по праву.
-    if (o && !opt.soft && process.env.SCREEN_IDLE_WORK !== '0') {
-      let helping = [];
-      try {
-        helping = JSON.parse(fs.readFileSync(F.helpers, 'utf8')).map((h) => h.bubble);
-      } catch {
-        /* помощников нет */
-      }
-      // пузыри, которые ведут отдельные чаты, — тоже «в работе» по праву
-      if (Array.isArray(chats)) helping.push(...chats.map((c) => c.bubble));
+    // В подключённом проекте (--soft) — тоже: обход 07.12.2026 нашёл там задачи «в работе» ночами напролёт (пузырь stale-work).
+    if (o && process.env.SCREEN_IDLE_WORK !== '0') {
+      const fresh = (at, ms) => Date.now() - +new Date(at) < ms;
+      // помощник, о конце которого не сообщили, через час уже не помощник (как в списке помощников)
+      const helping = [read(F.helpers, [])].flat().filter((h) => h?.bubble && fresh(h.at, 3600e3)).map((h) => h.bubble);
+      // пузыри, которые ведут отдельные чаты, — «в работе» по праву, пока тот чат действует; давно молчит — уже нет
+      if (Array.isArray(chats)) helping.push(...chats.filter((c) => fresh(c.at, IDLE_MIN * 60e3)).map((c) => c.bubble));
       const idle = o.working.filter((b) => !helping.includes(b.id) && !b.autopilot?.on);
+      // второй раз подряд ход не держим — но и экран не врёт: брошенное само уходит в очередь
+      if (idle.length && second) {
+        const release = acquire(DATA, 'конец хода', 3000);
+        try {
+          resetIdle(loadGraph(), idle.map((b) => b.id), T('ход кончился, а задача осталась «в работе» — вернул в очередь', 'the turn ended with the task still "in progress" — back to the queue'));
+        } finally {
+          release();
+        }
+      }
       if (idle.length)
         reasons.push(
           Ts(`Ход кончается, а задача осталась «в работе»: ${idle.map((b) => `${b.id} «${b.title}»`).join('; ')}. На экране у неё бежит кольцо, хотя никто не работает. `, `The turn is ending, but a task is still "in progress": ${idle.map((b) => `${b.id} "${b.title}"`).join('; ')}. Its ring is running on the screen though nobody is working. `) +
@@ -6943,7 +7063,7 @@ try {
     process.exit(0);
   }
   // Всё, что пишет в данные, идёт под защитой: страж версии, замок от одновременной записи, копия перед записью.
-  const WRITES = new Set(['obey', 'begin', 'finish', 'question', 'drop-message', 'media', 'nobubble', 'confirm', 'unfragment', 'add', 'set', 'status', 'note', 'link', 'unlink', 'archive', 'restore', 'focus', 'message', 'fragment', 'comment', 'read', 'report', 'compact', 'restore-backup', 'attach', 'detach', 'update', 'tutorial', 'goal', 'autopilot', 'plan', 'due', 'remind', 'comment-mine', 'attach-check', 'move', 'move-in', 'order']);
+  const WRITES = new Set(['obey', 'idle', 'begin', 'finish', 'question', 'drop-message', 'media', 'nobubble', 'confirm', 'unfragment', 'add', 'set', 'status', 'note', 'link', 'unlink', 'archive', 'restore', 'focus', 'message', 'fragment', 'comment', 'read', 'report', 'compact', 'restore-backup', 'attach', 'detach', 'update', 'tutorial', 'goal', 'autopilot', 'plan', 'due', 'remind', 'comment-mine', 'attach-check', 'move', 'move-in', 'order']);
   // update --all сам ничего не пишет: он по очереди запускает update для каждого экрана, и замок берёт каждый из них
   const writes = (WRITES.has(cmd) && !(cmd === 'update' && args.opt.all)) || (cmd === 'category' && (args.pos[0] === 'rename' || args.pos[0] === 'hue')) || (cmd === 'queue' && (args.pos.length > 0 || !!args.opt.clear)) || (cmd === 'wake' && args.pos.length > 0) || (cmd === 'rule' && ['add', 'drop', 'set', 'sync', 'iron'].includes(args.pos[0])) ||
     // ночная проверка 27.11: эти команды писали без очереди и стирали соседние правки (из пяти напоминаний разом уцелели одно-два)

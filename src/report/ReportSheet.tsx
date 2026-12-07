@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import type { Block, Bubble, Comment, Report, Status } from '../types';
 import { BubbleActions } from '../ui/BubbleActions';
 import { actions, get, reducedMotion, set, useStore, useT } from '../store';
-import { type TurnLine, blockersOf, byTopic, commentsOf, chainOf, claudeTurn, fmtTime, fmtWhen, groupOf, isImageName, media, neighborsOf, newSwipe, passedOf, pinchOnEnd, queueOf, questionsOf, remindWhen, stepsOf, swipeFeed, turnLineOf, upload } from '../lib';
+import { type TurnLine, asleep, blockersOf, byTopic, commentsOf, chainOf, claudeTurn, fmtTime, fmtWhen, groupOf, isImageName, media, neighborsOf, newSwipe, passedOf, pinchOnEnd, queueOf, questionsOf, remindWhen, stepsOf, swipeFeed, turnLineOf, upload } from '../lib';
 
 /** Холст, которым поле ввода меряет ширину текста: один на всю страницу. */
 const measure: { canvas?: HTMLCanvasElement } = {};
@@ -1099,9 +1099,11 @@ function Talk({
   // пока открыт один вопрос, написанное в поле — ответ на него (пометку можно снять)
   // вопрос обойдён или снят — его «нужно от тебя» тоже не встаёт над полем ввода
   const quiet = useMemo(() => {
+    // задача отложена до срока: над полем ввода не просить ни действия, ни ответа (пузырь later-quiet)
+    if (asleep(bubble)) return true;
     const answered = new Set(comments.filter((c) => c.author === 'user' && c.answerTo).map((c) => c.answerTo));
     return (report?.blocks ?? []).some((b) => b.type === 'needs' && b.items.some((q) => !answered.has(q.id) && (q.dropped || passed.has(q.id))));
-  }, [report, comments, passed]);
+  }, [report, comments, passed, bubble]);
   // Написанное в поле — обычное сообщение, а не ответ на вопрос: раньше при одном открытом вопросе всё написанное
   // записывалось ответом, и Claude задавал вопрос заново по кругу (журнал проекта, 07.12.2026). Ответ — кнопкой или «Свой ответ».
   const auto: Target = null;

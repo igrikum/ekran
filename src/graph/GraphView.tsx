@@ -1251,6 +1251,7 @@ export function GraphView({ side }: { side: Side }) {
               b={b}
               hue={hueOf(b, status)}
               status={status}
+              stalled={side === 'front' && time == null && status === 'working' && !line?.live}
               turn={time == null && turn.has(b.id)}
               dim={dim}
               changed={changed.has(b.id)}
@@ -1443,6 +1444,8 @@ interface NodeProps {
   b: B;
   hue: number;
   status: Status;
+  /** «В работе», а никто не действует (пузырь stale-work): кольцо не бежит — экран не делает вид, что работа идёт. */
+  stalled?: boolean;
   /** Пользователь ответил на все вопросы — ход за Claude. */
   turn: boolean;
   dim: boolean;
@@ -1560,7 +1563,7 @@ function stepsByGoal(g: { bubbles: B[] }) {
   return m;
 }
 
-const BubbleNode = memo(function BubbleNode({ b, hue, status: real, turn, dim, changed, unread, helpers, chat, line, lineYou, queue, focus, open, back, lang, attach, r, was, latest }: NodeProps) {
+const BubbleNode = memo(function BubbleNode({ b, hue, status: real, stalled, turn, dim, changed, unread, helpers, chat, line, lineYou, queue, focus, open, back, lang, attach, r, was, latest }: NodeProps) {
   // Ответил на все вопросы — пузырь перестаёт просить внимания. Значок работы он не получает:
   // Claude за него ещё не взялся, и крутящееся кольцо читалось как «думает над этим».
   const status: Status = turn ? 'new' : real;
@@ -1592,7 +1595,7 @@ const BubbleNode = memo(function BubbleNode({ b, hue, status: real, turn, dim, c
   return (
     <div
       ref={ref}
-      className={`bubble hue${dim ? ' dim' : ''}${open ? ' is-open' : ''}${was ? ' was-here' : ''}${attention ? ' attention' : ''}${b.demo ? ' demo' : ''}${b.alarm && !back && status !== 'done' ? ' alarm' : ''}${latest && status === 'done' ? ' is-latest' : ''}${!back && asleep(b) ? ' is-later' : ''}${boiling ? ' is-boiling' : ''}${leavingMe ? ' is-leaving' : ''}${permWait ? ' perm-wait' : ''}`}
+      className={`bubble hue${dim ? ' dim' : ''}${open ? ' is-open' : ''}${was ? ' was-here' : ''}${attention ? ' attention' : ''}${b.demo ? ' demo' : ''}${b.alarm && !back && status !== 'done' ? ' alarm' : ''}${latest && status === 'done' ? ' is-latest' : ''}${!back && asleep(b) ? ' is-later' : ''}${boiling ? ' is-boiling' : ''}${leavingMe ? ' is-leaving' : ''}${permWait ? ' perm-wait' : ''}${stalled && status === 'working' && !back ? ' is-stalled' : ''}`}
       data-id={b.id}
       data-family={b.goal ?? (isGoal ? b.id : undefined)}
       data-step={b.goal ? '' : undefined}
@@ -1629,7 +1632,7 @@ const BubbleNode = memo(function BubbleNode({ b, hue, status: real, turn, dim, c
         {(attention || (b.alarm && !back && status !== 'done')) && <span className="bubble-pulse" />}
         <span className="bubble-glass" />
         {boiling && <span className="bubble-boil" aria-hidden="true" />}
-        {status === 'working' && !back && <span className="bubble-orbit" />}
+        {status === 'working' && !back && !stalled && <span className="bubble-orbit" />}
         {focus && !back && <span className="bubble-focus" />}
         <span className="bubble-title">{b.title}</span>
         {/* Новая задача стоит в очереди: вместо значка — её место. «1» — возьмусь следующей. Значок не кнопка: действия — в подсказке у пузыря (решение 250) */}

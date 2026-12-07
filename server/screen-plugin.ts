@@ -183,6 +183,19 @@ export function screenData(): Plugin {
       return null;
     }
   };
+  // Брошенные «в работе» (пузырь stale-work): пока страница открыта, раз в две минуты программа сама возвращает в очередь
+  // задачи, по которым полчаса никто ничего не делал, — даже если ход оборвался и конец хода не сработал
+  let idleAt = 0;
+  const sweepIdle = () => {
+    if (Date.now() - idleAt < 120_000) return;
+    idleAt = Date.now();
+    try {
+      if (!/"status":\s*"working"/.test(fs.readFileSync(path.join(dir(), 'graph.json'), 'utf8'))) return;
+    } catch {
+      return;
+    }
+    execFile(process.execPath, [path.join(root, 'screen', 'tools', 'screen.mjs'), 'idle', '--quiet'], { cwd: root, timeout: 30_000, env: process.env }, () => {});
+  };
   const refreshLimits = () => {
     if (limitsBusy) return;
     limitsBusy = true;
@@ -368,7 +381,8 @@ export function screenData(): Plugin {
       } catch {
         /* привязок нет */
       }
-      if (Array.isArray(raw)) for (const c of raw) if (c?.bubble && Date.now() - +new Date(c.at) < 3 * 60 * 60 * 1000) helpers.push({ id: `chat:${c.session}`, bubble: c.bubble, title: c.title, at: c.at, chat: true, app: side.find((x) => x.bubble === c.bubble)?.app });
+      // чат, который полчаса ничего не делал, не работает — значок «чат работает» гаснет (пузырь stale-work)
+      if (Array.isArray(raw)) for (const c of raw) if (c?.bubble && Date.now() - +new Date(c.at) < 30 * 60 * 1000) helpers.push({ id: `chat:${c.session}`, bubble: c.bubble, title: c.title, at: c.at, chat: true, app: side.find((x) => x.bubble === c.bubble)?.app });
     } catch {
       /* отдельных чатов нет */
     }
@@ -382,6 +396,7 @@ export function screenData(): Plugin {
     } catch {
       /* файла нет — сейчас ничего не идёт */
     }
+    sweepIdle();
     // Чат ждёт разрешения (perm-notice): плашка наверху и метка на задаче; старше 15 минут — уже неправда
     let perm: unknown = null;
     try {

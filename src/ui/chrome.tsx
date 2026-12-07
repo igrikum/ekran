@@ -19,18 +19,21 @@ import { AudioPlayer } from '../report/AudioPlayer';
 import '../views/morning.css';
 import './chrome.css';
 
-export function useMood(): Mood {
+export function useMood(): Mood | 'stalled' {
   const graph = useStore((s) => s.data.graph);
   const reports = useStore((s) => s.data.reports);
   const comments = useStore((s) => s.data.comments);
+  // кто-то действует прямо сейчас: строка «сейчас» главного чата, помощника или отдельного чата, запущенный помощник
+  const acting = useStore((s) => !!s.data.now?.main || (s.data.now?.helpers?.length ?? 0) > 0 || (s.data.helpers ?? []).some((h) => !h.chat));
   return useMemo(() => {
     const live = graph?.bubbles.filter((b) => !b.archived) ?? [];
     const turn = graph ? claudeTurn(graph, reports, comments) : new Set<string>();
     if (live.some((b) => b.status === 'waiting' && !turn.has(b.id))) return 'waiting';
     if (live.some((b) => b.status === 'blocked')) return 'problem';
-    if (live.some((b) => b.status === 'working')) return 'working';
+    // «Claude работает» — только когда кто-то правда действует; задача «в работе» при молчащем чате — не работа (пузырь stale-work)
+    if (live.some((b) => b.status === 'working')) return acting ? 'working' : 'stalled';
     return live.length ? 'done' : 'idle';
-  }, [graph, reports, comments]);
+  }, [graph, reports, comments, acting]);
 }
 
 /**
@@ -67,7 +70,7 @@ export function Brand() {
   const head =
     side === 'back'
       ? t('Изнанка', 'Underside')
-      : nowText ?? (mood === 'working' ? t('Claude работает', 'Claude is working') : mood === 'waiting' ? t('Claude ждёт тебя', 'Claude is waiting for you') : mood === 'problem' ? t('Есть заблокированное', 'Something is blocked') : t('Claude свободен', 'Claude is free'));
+      : nowText ?? (mood === 'working' ? t('Claude работает', 'Claude is working') : mood === 'stalled' ? t('Чат молчит', 'The chat is idle') : mood === 'waiting' ? t('Claude ждёт тебя', 'Claude is waiting for you') : mood === 'problem' ? t('Есть заблокированное', 'Something is blocked') : t('Claude свободен', 'Claude is free'));
   const sub =
     side === 'back'
       ? ru ? `архив, ${archived} ${plural(archived, 'задача', 'задачи', 'задач')}` : `archive, ${archived}`
@@ -84,7 +87,7 @@ export function Brand() {
   return (
     <button className={`brand glass${open ? ' on' : ''}`} data-my-toggle aria-expanded={open} onClick={() => set((s) => ({ myOpen: !s.myOpen, settingsOpen: false, viewOpen: false }))} title={tip}>
       <span className="brand-face">
-        <Persona mood={side === 'back' ? 'idle' : mood} size={32} still={shot} />
+        <Persona mood={side === 'back' || mood === 'stalled' ? 'idle' : mood} size={32} still={shot} />
       </span>
       <span className="brand-text">
         <span className={`brand-name${live ? ' is-now' : ''}`}>

@@ -23,7 +23,7 @@ if (!data?.graph) {
 }
 // те, что граф рисует: без идей, закреплённых виджетов (они на полке) и отложенных «напомни мне» — иначе граф с одним
 // закреплённым пузырём считался пустым и перепроверка поднимала ложную тревогу (журнал из проекта, 06.12.2026)
-const sleeping = (b) => !!b.remind && b.remind.who === 'me' && !b.reminded && b.status !== 'done' && +new Date(b.remind.at) > Date.now();
+const sleeping = (b) => !!b.remind && !b.reminded && b.status !== 'working' && b.status !== 'done' && b.status !== 'idea' && +new Date(b.remind.at) > Date.now();
 const live = data.graph.bubbles.filter((b) => !b.archived && b.status !== 'idea' && !b.pinned && !sleeping(b));
 const back = data.graph.bubbles.filter((b) => b.archived);
 const withReport = Object.keys(data.reports);

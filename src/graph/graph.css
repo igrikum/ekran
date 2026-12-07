@@ -163,6 +163,8 @@
 
 /* в работе — по ободку бежит дуга */
 .bubble-orbit { position: absolute; inset: -3px; border-radius: 50%; pointer-events: none; background: conic-gradient(from 0deg, transparent 0 72%, var(--c-accent) 96%, transparent 100%); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); animation: orbit 2.6s linear infinite; opacity: 0.9; }
+/* «в работе», а никто не действует (stale-work): значок не крутится — экран не делает вид, что работа идёт */
+.bubble.is-stalled .sg-spin { animation: none; }
 @keyframes orbit { to { transform: rotate(360deg); } }
 /* фокус дня — второе тонкое кольцо */
 .bubble-focus { position: absolute; inset: -9px; border-radius: 50%; border: 1.5px dashed color-mix(in oklab, var(--c-accent) 70%, transparent); pointer-events: none; animation: orbit 40s linear infinite; }
