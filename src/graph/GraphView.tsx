@@ -2,12 +2,20 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Bubble as B, Status } from '../types';
 import { actions, get, reducedMotion, resolvedTheme, set, track, useStore, useT, type Side } from '../store';
-import { answeredOf, passedOf, STATUS_HUE, byTopic, changesSince, clamp, claudeTurn, fmtDay, groupId, groupsAsTopics, groupsOf, radiusByLinks, radiusOf, shownAt, statusAt, queueOf, remindWhen, firedText, turnLineOf, type TurnLine, doneAt, agoShort, asleep, dueInfo, stepsOf } from '../lib';
+import { answeredOf, passedOf, STATUS_HUE, byTopic, changesSince, clamp, claudeTurn, fmtDay, groupId, groupsAsTopics, groupsOf, radiusByLinks, radiusOf, shownAt, statusAt, queueOf, remindWhen, firedText, turnLineOf, type TurnLine, doneAt, agoShort, asleep, dueInfo, stepsOf, tryOn } from '../lib';
 import { Engine, sizeScale, type ClusterIn, type NodeIn } from './engine';
 import { StatusGlyph, STATUS_META } from '../ui/status';
 import { Icon } from '../ui/Icon';
 import { Persona } from '../ui/Persona';
 import './graph.css';
+
+/** Памятки (решение 330): имя скилла → как назвать при наведении (screen/tools/memos.mjs). */
+const MEMO_NAMES: Record<string, [string, string]> = {
+  'find-cause': ['поиск причины', 'find the cause'],
+  'plan-steps': ['план по шагам', 'plan by steps'],
+  'helper-per-step': ['помощник на шаг', 'a helper per step'],
+  'check-before-done': ['проверка перед «готово»', 'check before done'],
+};
 
 const PAD = { airy: 30, normal: 18, dense: 8 } as const;
 
@@ -1672,6 +1680,23 @@ const BubbleNode = memo(function BubbleNode({ b, hue, status: real, stalled, tur
           <span className={`bubble-remind${b.remind.who === 'claude' ? ' is-claude' : ''}`} title={lang === 'ru' ? (b.remind.who === 'claude' ? 'Claude вернётся к задаче' : 'Напомню тебе') : b.remind.who === 'claude' ? 'Claude will come back to it' : 'Reminder for you'}>
             <Icon name="clock" size={11} stroke={2} />
             {remindWhen(b.remind.at, lang)}
+          </span>
+        )}
+        {/* памятка (решение 330, за флагом ?try=memo): какой скилл ведёт задачу и на каком шаге — мелко и серо, подробности при наведении */}
+        {b.memo && !back && status === 'working' && MEMO_NAMES[b.memo.name] && tryOn('memo') && (
+          <span
+            className="bubble-memo"
+            title={
+              lang === 'ru'
+                ? `Памятка: ${MEMO_NAMES[b.memo.name][0]}${b.memo.of ? `, шаг ${b.memo.step ?? 0} из ${b.memo.of}` : ''}`
+                : `Memo: ${MEMO_NAMES[b.memo.name][1]}${b.memo.of ? `, step ${b.memo.step ?? 0} of ${b.memo.of}` : ''}`
+            }
+          >
+            <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3.5 1.8h6.2l2.8 2.8v9.6H3.5z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+              <path d="M5.8 7.4h4.4M5.8 10.4h3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            </svg>
+            {b.memo.of ? `${b.memo.step ?? 0}/${b.memo.of}` : null}
           </span>
         )}
         {/* срок (решение 248): плашка внизу пузыря — сколько осталось; за день жёлтая, просрочено — красная */}

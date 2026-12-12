@@ -17,7 +17,7 @@ Then in any project — `/ekran:start` (or "turn on Ekran"). Ekran is on only wh
 
 The program folder itself is both the plugin and the marketplace (`.claude-plugin/plugin.json` and `marketplace.json`, the plugin has `"source": "./"`).
 
-- **Hooks** (`hooks/hooks.json`): the start of a chat — the summary, each message — saved, the end of a turn — a gentle check (as in attached projects). The summary prints the attached-project rules (`ekran guide`).
+- **Hooks** (`hooks/hooks.json`): the start of a chat — the summary, each message — saved, the end of a turn — a gentle check (as in attached projects). Before each action — the "doing now" line and the code lock for iron rules; helpers — a badge on the bubble; the permission window and the limit pause show on the screen. The same set as projects attached with `screen attach`. The summary prints the attached-project rules (`ekran guide`).
 - **Watcher** (`monitors/monitors.json`): a background process of the chat. The user did something on the screen — a line reaches Claude, and the watcher waits again right away. No need to start it by hand. Only for an install "for me" (`--scope user`, the default): plugins from project settings do not start watchers.
 - **The `ekran` command** (`bin/ekran` → `screen/tools/plugin.mjs`): on the Bash tool's PATH. `ekran <any Ekran command>` works on this project's data; its own: `start`, `open`, `status`, `hook`, `watch-loop`, `serve`.
 - **Skills** `/ekran:start` and `/ekran:open`.

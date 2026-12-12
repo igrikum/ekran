@@ -173,6 +173,8 @@ export function changesSince(
   const out: Change[] = [];
   const L = (ru: string, en: string) => (lang === 'ru' ? ru : en);
   for (const b of graph.bubbles) {
+    // отложенное до срока молчит везде: ни в сводке, ни во «Входящих» (пузырь later-hide)
+    if (asleep(b)) continue;
     // открыл пузырь — значит, видел всё, что было в нём до этого момента
     const t0 = Math.max(base, acks[b.id] ? +new Date(acks[b.id]) : 0);
     const events = (b.history ?? []).filter((e) => +new Date(e.at) > t0 && e.by !== 'user');
@@ -384,7 +386,7 @@ export type GuideWhy = 'answer' | 'accept' | 'fresh';
  */
 export function guideQueue(graph: Graph, reports: Record<string, Report>, comments: Comment[], since: string | null | undefined, acks: Record<string, string> = {}): { bubble: Bubble; why: GuideWhy }[] {
   const turn = claudeTurn(graph, reports, comments);
-  const live = graph.bubbles.filter((b) => !b.archived && b.status !== 'idea');
+  const live = graph.bubbles.filter((b) => !b.archived && b.status !== 'idea' && !asleep(b));
   const order = (a: Bubble, b: Bubble) => b.weight - a.weight || +new Date(b.updatedAt) - +new Date(a.updatedAt);
   const out: { bubble: Bubble; why: GuideWhy }[] = [];
   const seen = new Set<string>();
@@ -414,10 +416,12 @@ export function neighborsOf(graph: Graph, reports: Record<string, Report>, comme
   const byWeight = (a: Bubble, b: Bubble) => b.weight - a.weight || +new Date(b.updatedAt) - +new Date(a.updatedAt);
   if (cur.archived) return graph.bubbles.filter((b) => b.archived).sort((a, b) => +new Date(b.archived!.at) - +new Date(a.archived!.at)).map((b) => b.id);
   if (cur.status === 'idea') return graph.bubbles.filter((b) => !b.archived && b.status === 'idea').sort(byWeight).map((b) => b.id);
+  // отложенное до срока листается только среди отложенного — в точках под обычным отчётом его нет (пузырь later-hide)
+  if (asleep(cur)) return graph.bubbles.filter((b) => asleep(b)).sort((a, b) => +new Date(a.remind!.at) - +new Date(b.remind!.at)).map((b) => b.id);
   const turn = claudeTurn(graph, reports, comments);
   const rank = (b: Bubble) => (turn.has(b.id) ? 1 : b.status === 'waiting' || b.status === 'blocked' ? 0 : b.status === 'done' ? 2 : b.status === 'working' ? 3 : 4);
   return graph.bubbles
-    .filter((b) => !b.archived && b.status !== 'idea')
+    .filter((b) => !b.archived && b.status !== 'idea' && !asleep(b))
     .sort((a, b) => rank(a) - rank(b) || byWeight(a, b))
     .map((b) => b.id);
 }

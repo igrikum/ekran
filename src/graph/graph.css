@@ -511,3 +511,15 @@
 .cluster-label.is-folded::after { z-index: 0; }
 .cluster-label.is-folded::before { content: ''; position: absolute; inset: 0; z-index: 1; border-radius: inherit; background: inherit; box-shadow: inherit; pointer-events: none; }
 .cluster-label.is-folded > * { position: relative; z-index: 2; }
+
+/* памятка (решение 330, ?try=memo): какой скилл ведёт задачу и шаг — мелкая серая плашка справа внизу, как напоминание */
+.bubble-memo {
+  position: absolute; right: 6%; bottom: 4%; transform: translate(50%, 50%); z-index: 2;
+  display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px 0 6px; border-radius: 10px;
+  font-size: 10px; font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-3);
+  background: var(--glass-strong, var(--card)); -webkit-backdrop-filter: blur(14px) saturate(160%); backdrop-filter: blur(14px) saturate(160%);
+  box-shadow: 0 0 0 0.5px var(--glass-edge, var(--hairline)), 0 4px 12px -4px rgba(20, 24, 60, 0.22);
+  transition: opacity 0.25s var(--ease);
+}
+.bubble:has(.bubble-note) .bubble-memo { transform: translate(50%, calc(50% + 24px)); }
+.graph[data-level='0'] .bubble-memo { opacity: 0; }

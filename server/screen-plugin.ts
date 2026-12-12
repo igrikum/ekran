@@ -190,7 +190,8 @@ export function screenData(): Plugin {
     if (Date.now() - idleAt < 120_000) return;
     idleAt = Date.now();
     try {
-      if (!/"status":\s*"working"/.test(fs.readFileSync(path.join(dir(), 'graph.json'), 'utf8'))) return;
+      // уборка нужна, только если есть «в работе» или напоминание Claude себе (противоречие «вернётся сам» + «ждёт тебя»)
+      if (!/"status":\s*"working"|"who":\s*"claude"/.test(fs.readFileSync(path.join(dir(), 'graph.json'), 'utf8'))) return;
     } catch {
       return;
     }
@@ -382,7 +383,7 @@ export function screenData(): Plugin {
         /* привязок нет */
       }
       // чат, который полчаса ничего не делал, не работает — значок «чат работает» гаснет (пузырь stale-work)
-      if (Array.isArray(raw)) for (const c of raw) if (c?.bubble && Date.now() - +new Date(c.at) < 30 * 60 * 1000) helpers.push({ id: `chat:${c.session}`, bubble: c.bubble, title: c.title, at: c.at, chat: true, app: side.find((x) => x.bubble === c.bubble)?.app });
+      if (Array.isArray(raw)) for (const c of raw) if (c?.bubble && Date.now() - +new Date(c.at) < 30 * 60 * 1000 && !(c.idle && +new Date(c.idle) >= +new Date(c.at))) helpers.push({ id: `chat:${c.session}`, bubble: c.bubble, title: c.title, at: c.at, chat: true, app: side.find((x) => x.bubble === c.bubble)?.app });
     } catch {
       /* отдельных чатов нет */
     }
@@ -823,6 +824,8 @@ export function screenData(): Plugin {
           }
         }
         if (!text && !files.length) throw new Error('пустой комментарий');
+        // слова из отчёта, про которые спросили (выделил и нажал «Спросить»): без переносов, не длиннее 600 знаков
+        const quote = hideSecrets(String(a.quote ?? '').replace(/\s+/g, ' ').trim()).slice(0, 600);
         const file = path.join(dir(), 'comments.json');
         const list = readJson<any[]>(file, []);
         const c = {
@@ -834,6 +837,7 @@ export function screenData(): Plugin {
           ...(a.via === 'play' ? { via: 'play' } : {}),
           author: 'user',
           text,
+          ...(quote ? { quote } : {}),
           ...(files.length ? { files } : {}),
           at: now,
           read: false,

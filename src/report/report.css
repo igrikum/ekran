@@ -1068,3 +1068,17 @@ button.sn-side.is-next:hover .sn-arrow { transform: translateX(2px); }
 /* ровный ряд (01.12.2026: «не ровно ещё всё»): точки растут от середины, без подъёма; до стрелок одинаково с обеих сторон */
 .pager .pager-dots { padding: 0 6px; }
 .pager .pager-arrow { flex: none; }
+
+/* Выделил слова в отчёте — над ними полоска «Спросить | Цитировать» (пузырь ask-selected, за флагом ?try=ask-selected).
+   Мелко и серо, значки без подписей: подсказка — при наведении. */
+.sel-ask { position: absolute; z-index: 40; display: flex; align-items: center; gap: 1px; padding: 3px; border-radius: 12px; transform: translate(-50%, -100%); background: var(--glass-strong); -webkit-backdrop-filter: blur(16px) saturate(180%); backdrop-filter: blur(16px) saturate(180%); box-shadow: 0 0 0 0.5px var(--glass-edge), 0 6px 18px -8px rgba(20, 24, 60, 0.35); animation: sel-ask-in 0.16s ease-out; }
+.sel-ask.is-below { transform: translate(-50%, 0); }
+.sel-ask button { width: 30px; height: 26px; border-radius: 9px; display: grid; place-items: center; color: var(--ink-2); transition: background 0.15s, color 0.15s; }
+.sel-ask button:hover { background: var(--fill-2); color: var(--ink); }
+.sel-ask i { width: 1px; height: 14px; background: var(--hairline); }
+@keyframes sel-ask-in { from { opacity: 0; } }
+:root[data-motion='reduced'] .sel-ask { animation: none; }
+/* слова, про которые спросили: в поле ввода и в разговоре — серой строкой с чертой слева */
+.composer-quote, .talk-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding-left: 8px; border-left: 2px solid var(--ink-4); font-size: 12.5px; line-height: 1.4; color: var(--ink-3); quotes: '«' '»'; }
+.composer-quote { flex: 1 0 100%; margin: 1px 0 3px; }
+.talk-quote { margin: 0 0 4px; }

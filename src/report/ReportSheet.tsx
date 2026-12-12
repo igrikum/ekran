@@ -3,13 +3,27 @@ import { AnimatePresence, motion } from 'motion/react';
 import type { Block, Bubble, Comment, Report, Status } from '../types';
 import { BubbleActions } from '../ui/BubbleActions';
 import { actions, get, reducedMotion, set, useStore, useT } from '../store';
-import { type TurnLine, asleep, blockersOf, byTopic, commentsOf, chainOf, claudeTurn, fmtTime, fmtWhen, groupOf, isImageName, media, neighborsOf, newSwipe, passedOf, pinchOnEnd, queueOf, questionsOf, remindWhen, stepsOf, swipeFeed, turnLineOf, upload } from '../lib';
+import { type TurnLine, asleep, blockersOf, byTopic, commentsOf, chainOf, claudeTurn, fmtTime, fmtWhen, groupOf, isImageName, media, neighborsOf, newSwipe, passedOf, pinchOnEnd, queueOf, questionsOf, remindWhen, stepsOf, swipeFeed, tryOn, turnLineOf, upload } from '../lib';
 
 /** Холст, которым поле ввода меряет ширину текста: один на всю страницу. */
 const measure: { canvas?: HTMLCanvasElement } = {};
 
 /** Куда уйдёт то, что пользователь пишет в единственном поле справа: к части отчёта или ответом на вопрос. */
-type Target = { blockId?: string; answerTo?: string; label: string } | null;
+type Target = { blockId?: string; answerTo?: string; label: string; quote?: string } | null;
+
+/** Название части отчёта для пометки «к части: …» (сноска — по части, под которой стоит). */
+function partLabel(report: Report | null | undefined, id: string, lang: 'ru' | 'en') {
+  const L = lang === 'ru' ? 0 : 1;
+  const b = report?.blocks.find((x) => x.id === id);
+  if (!b) return id;
+  if (b.type === 'needs') return L ? 'question' : 'вопрос';
+  const par = b.under ? report?.blocks.find((x) => x.id === b.under) : undefined;
+  if (par) return `${L ? 'note on' : 'сноска к'} «${par.title ?? ROLE_LABEL[roleOf(par)][L]}»`;
+  return b.title ?? ROLE_LABEL[roleOf(b)][L];
+}
+
+/** «Цитировать» в полоске над выделенными словами: слова встают текстом в поле «Разговора» этого пузыря. */
+const QUOTE_EVENT = 'ekran:quote';
 import { Icon } from '../ui/Icon';
 import { MicButton } from '../ui/MicButton';
 import { Persona } from '../ui/Persona';
@@ -21,6 +35,7 @@ import '../views/morning.css';
 import '../views/pics.css';
 import './report.css';
 import { useDraft } from '../draft';
+import { SelectAsk } from './SelectAsk';
 
 
 /** Жест листания один на все отчёты: после перехода к соседу хвост того же взмаха не должен листнуть ещё раз. */
@@ -908,6 +923,14 @@ function Sheet({ bubble }: { bubble: Bubble }) {
           </div>
           {wide && talk}
           </div>
+          {/* выделил слова — «Спросить» или «Цитировать» (пузырь ask-selected); пока за флагом */}
+          {tryOn('ask-selected') && (
+            <SelectAsk
+              root={sheetRef}
+              onAsk={(quote, blockId) => setTarget({ blockId, quote, label: blockId ? partLabel(report, blockId, lang) : '' })}
+              onQuote={(quote) => window.dispatchEvent(new CustomEvent(QUOTE_EVENT, { detail: { bubbleId: bubble.id, text: quote } }))}
+            />
+          )}
         </motion.article>
       </div>
     </>
@@ -929,6 +952,7 @@ function useWide() {
 /** Часть «Твой ход»: чей сейчас ход и что именно нужно. Кнопок здесь нет — ответить и принять можно справа, в одном месте. */
 function TurnStrip({ bubble, turn, openQs }: { bubble: Bubble; turn: boolean; openQs: { id: string; question: string; blockId: string }[] }) {
   const t = useT();
+  const lang = useStore((s) => s.settings.lang);
   const graph = useStore((s) => s.data.graph);
   let tone: 'you' | 'claude' | 'done' | 'idle' = 'idle';
   let title: string;
@@ -939,6 +963,11 @@ function TurnStrip({ bubble, turn, openQs }: { bubble: Bubble; turn: boolean; op
   } else if (turn) {
     // ответил — об этом уже говорит значок статуса наверху; отдельная карточка «Ты ответил — я берусь» была лишней (01.12.2026)
     return null;
+  } else if (asleep(bubble) && bubble.remind) {
+    // отложено до срока: не «в очереди» и не «нужно действие» — просто молчит до своего дня (пузырь later-hide)
+    const when = remindWhen(bubble.remind.at, lang);
+    title = t(`Отложено до ${when}`, `Postponed until ${when}`);
+    text = bubble.remind.who === 'claude' ? t('Claude вернётся к задаче сам. От тебя ничего не нужно. Нужно раньше — напиши справа.', 'Claude comes back to it by itself. Nothing is needed from you. Need it sooner — say so on the right.') : t('В свой срок задача вернётся на граф сама.', 'On the date the task comes back to the graph by itself.');
   } else if (bubble.status === 'waiting' || bubble.status === 'blocked') {
     // Просить ответ без вопроса нельзя: человек не понимает, чего от него хотят.
     // Нет ни вопроса, ни слов «что нужно» — говорим, чего пузырь ждёт на деле: другую задачу или объяснения Claude.
@@ -1049,15 +1078,7 @@ function Talk({
   const [busy, setBusy] = useState<string | null>(null);
   const qs = useMemo(() => new Map(questionsOf(report).map((q) => [q.id, q.question])), [report]);
   const L = lang === 'ru' ? 0 : 1;
-  const blockLabel = (id: string) => {
-    const b = report?.blocks.find((x) => x.id === id);
-    if (!b) return id;
-    if (b.type === 'needs') return t('вопрос', 'question');
-    // сноска называется по части, под которой стоит
-    const par = b.under ? report?.blocks.find((x) => x.id === b.under) : undefined;
-    if (par) return `${t('сноска к', 'note on')} «${par.title ?? ROLE_LABEL[roleOf(par)][L]}»`;
-    return b.title ?? ROLE_LABEL[roleOf(b)][L];
-  };
+  const blockLabel = (id: string) => partLabel(report, id, lang);
   const isNew = (r: Round) => seenBefore > 0 && (+new Date(r.at) > seenBefore || r.replies.some((c) => +new Date(c.at) > seenBefore));
   const firstNew = rounds.findIndex(isNew);
   const events = useMemo(() => {
@@ -1148,6 +1169,7 @@ function Talk({
                       {sd.comment.answerTo ? (qs.get(sd.comment.answerTo) ? `${t('ответ на', 'answer to')}: ${qs.get(sd.comment.answerTo)}` : t('ответ на вопрос', 'answer to a question')) : `${t('к части', 'on')}: ${blockLabel(sd.comment.blockId!)}`}
                     </button>
                   )}
+                  {sd.comment?.quote && <q className="talk-quote">{sd.comment.quote}</q>}
                   {sd.text && <LongText text={sd.text} />}
                   {sd.comment?.files?.length ? <TalkFiles files={sd.comment.files} /> : null}
                   {sd.comment && !sd.comment.read && <span className="thread-meta">{awake ? t('Claude уже видит и ответит здесь', 'Claude already sees it and will answer here') : t('Claude увидит при следующем сообщении', 'Claude will see it with your next message')}</span>}
@@ -1592,7 +1614,7 @@ export function Composer({
   const previews = useRef<string[]>([]);
   useEffect(() => () => previews.current.forEach((u) => URL.revokeObjectURL(u)), []);
   // выбрали часть отчёта — курсор сразу в поле
-  const tkey = target ? `${target.blockId ?? ''}:${target.answerTo ?? ''}` : '';
+  const tkey = target ? `${target.blockId ?? ''}:${target.answerTo ?? ''}:${target.quote ?? ''}` : '';
   const first = useRef(true);
   useEffect(() => {
     if (first.current) {
@@ -1602,6 +1624,23 @@ export function Composer({
     if (tkey && !target?.answerTo) ref.current?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tkey]);
+  // «Цитировать» в полоске над выделенными словами: цитата встаёт в поле, дальше человек пишет сам
+  useEffect(() => {
+    const onQuote = (e: Event) => {
+      const d = (e as CustomEvent<{ bubbleId: string; text: string }>).detail;
+      if (!d || d.bubbleId !== bubbleId) return;
+      setText((v) => `${v.trim() ? `${v.replace(/\s*$/, '')}\n` : ''}«${d.text}» `);
+      window.setTimeout(() => {
+        const el = ref.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      }, 0);
+    };
+    window.addEventListener(QUOTE_EVENT, onQuote);
+    return () => window.removeEventListener(QUOTE_EVENT, onQuote);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bubbleId]);
   const attach = (list: File[]) => {
     for (const file of list.slice(0, 10)) {
       const key = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1631,7 +1670,7 @@ export function Composer({
     setText('');
     setFiles([]);
     try {
-      await actions.comment(bubbleId, sentText.trim(), { blockId: target?.blockId ?? blockId, answerTo: target?.answerTo, ...(ready.length ? { files: ready } : {}) });
+      await actions.comment(bubbleId, sentText.trim(), { blockId: target?.blockId ?? blockId, answerTo: target?.answerTo, ...(target?.quote ? { quote: target.quote } : {}), ...(ready.length ? { files: ready } : {}) });
       onSent?.();
     } catch (e) {
       setText((now) => (now ? `${sentText}\n${now}` : sentText));
@@ -1665,12 +1704,13 @@ export function Composer({
     >
       {target && (
         <span className="composer-target">
-          {target.answerTo ? target.label : `${t('к части', 'on')}: ${target.label}`}
+          {target.answerTo ? target.label : target.label ? `${t('к части', 'on')}: ${target.label}` : t('про слова', 'about the words')}
           <button onClick={onClearTarget} aria-label={t('Убрать пометку', 'Remove the tag')}>
             ×
           </button>
         </span>
       )}
+      {target?.quote && <q className="composer-quote">{target.quote}</q>}
       {files.length > 0 && (
         <div className="composer-files">
           {files.map((f) => (

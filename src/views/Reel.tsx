@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { actions, get, reducedMotion, set, useStore, useT } from '../store';
-import { answeredOf, bubbleHue, passedOf, changesSince, groupOf, media, queueOf } from '../lib';
+import { answeredOf, asleep, bubbleHue, passedOf, changesSince, groupOf, media, queueOf } from '../lib';
 import type { Block, Bubble, Comment, Message, Report } from '../types';
 import { Icon } from '../ui/Icon';
 import { Composer } from '../report/ReportSheet';
@@ -41,7 +41,7 @@ type Q = { blockId?: string; id?: string; question: string; hint?: string; optio
 
 /** Открытые вопросы пузыря: из блоков needs, на которые ещё нет его ответа. Вопросы с готовыми ответами — раньше. */
 function openQs(b: Bubble, report: Report | undefined, comments: Comment[]): Q[] {
-  if (b.archived || (b.status !== 'waiting' && b.status !== 'blocked')) return [];
+  if (b.archived || asleep(b) || (b.status !== 'waiting' && b.status !== 'blocked')) return [];
   const answered = answeredOf(comments, b.id);
   const passed = passedOf(report, comments, b.id, get().data.messages);
   const out: Q[] = [];

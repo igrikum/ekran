@@ -142,6 +142,7 @@ interface Comment {
   read: boolean;         // for author: user — whether Claude has read it
   replyTo?: string;      // the id of the comment Claude is replying to
   files?: string[];      // files attached in the bubble's conversation: media/<bubble id>/<name> (path from media)
+  quote?: string;        // words from the report the question is about (selected and pressed "Ask"), up to 600 characters
 }
 ```
 
@@ -158,7 +159,7 @@ interface Comment {
 
 ## Commands (`screen/tools/screen.mjs`)
 
-Claude changes the data only with them: `prime`, `ready`, `list`, `show`, `add`, `set`, `status`, `note`, `link`, `unlink`, `archive`, `restore`, `focus`, `message`, `fragment`, `comment`, `read`, `report`, `compact`, `check`. For hooks — `pulse` and `stop-check`. The description is in `screen help`.
+Claude changes the data only with them. The full list with descriptions is `screen help`: it is printed by the program itself and does not fall behind it (the list here went stale). A task starts with `begin` and ends with `finish`; for hooks — `prime`, `pulse`, `stop-check`, `now`, `helper`, `perm`, `limit`, `watch`.
 
 What is derived from the data and stored nowhere:
 - **"Claude's move"** — a bubble in status `waiting` where every question (`needs`) has a user comment with `answerTo`;
@@ -170,7 +171,9 @@ What is derived from the data and stored nowhere:
 
 - `GET /api/data` — all files as one snapshot;
 - `GET /media/<path>` — files from `screen/data/media/`;
-- `POST /api/action` with the body `{ type, … }`: `comment`, `status`, `archive`, `archiveDone`, `restore`, `pin`, `focus`, `visit`, `ack`, `replay`, `settings`.
+- `GET /api/events` — a live event stream: the data changed;
+- `POST /api/action` with the body `{ type, … }` — any action of the person on the screen (comment, answer, status, reminder, due date, pin, groups, queue, settings…). The full list is the `switch (a.type)` in `server/screen-plugin.ts`;
+- the rest (file upload, open a file or link, limits, "My Claude", voice) is there too, at `/api/…` addresses.
 
 The plugin watches the folder and sends the screen a `screen:data` event — after any file edit the interface updates without a reload. Writes are atomic: to a temporary file, then a rename.
 

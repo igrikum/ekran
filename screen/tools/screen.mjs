@@ -20,6 +20,9 @@ import { buildPage } from './build.mjs';
 import { packZip, unpackZip } from './zip.mjs';
 import { computeLimits, human as humanTokens, PARTS as LIMIT_PARTS } from './limits.mjs';
 import { ASK_MIN, readUsage, saveUsage, usageAge } from './claude-usage.mjs';
+import { SKILL_IDLE_DAYS, SKILL_MIN, SKILL_PREFIX, describeSkill, draftMistakes, draftSteps, timesRu, memberKey, mineSkills, mySkills, noteSkillUse, readyText, searchReady, shareOf, skillArt, skillWords, skillsUsed, tasksByKeys, tasksLike, webWords } from './skills.mjs';
+import { CHANGELOG_PAGE, RSS_PAGE, cmpVer, diskVersions, fetchNews, sectionsBetween } from './claude-news.mjs';
+import { MEMOS, memoExists, memoFor, memoLine, promiseInChecklist } from './memos.mjs';
 import { SCHEMA, stampSchema, acquire, nextMessageNumber, backupRoot, backupsSize, dataVersion, guardVersion, listBackups, lockInfo, restoreBackup, snapshot } from './safety.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -54,15 +57,21 @@ const F = {
   limits: path.join(DATA, 'attached.limits.json'),
   /** Ход оборвался на лимите Claude (пузырь find-limit-forecast): по чату — до какого времени ждём и над какой задачей. Пишет хук StopFailure. */
   pause: path.join(DATA, 'attached.pause.json'),
+  /** Внешние генерации (Higgsfield, fal, Venice…), которые чат запустил и ещё не проверил (пузырь ext-jobs). */
+  jobs: path.join(DATA, 'attached.jobs.json'),
   /** Уход за идеями (решение 293): когда старели и когда была карточка недели, какие идеи в ней были, какие пары «не повтор». */
   ideas: path.join(DATA, 'attached.ideas.json'),
   /** Подсказка на каждое сообщение: какие повторяющиеся куски и на каком сообщении она показала в последний раз (ревизия 02.12.2026). */
   pulse: path.join(DATA, 'attached.pulse.json'),
+  /** Что нового в Claude (решение 332): версии Claude на этом Mac при прошлой проверке, когда проверяли, открытый пузырь и предложения. Только этот компьютер. */
+  news: path.join(DATA, 'attached.claude-news.json'),
 };
 /** Адрес экрана в подсказках: у второго экрана свой порт (SCREEN_PORT). */
 const URL_BASE = `http://localhost:${process.env.SCREEN_PORT || 5199}`;
 /** Метка хуков, которые ставит screen attach: по ней screen detach находит и убирает только свои. У каждого экрана своя. */
 const MARK = '#ekran-screen';
+/** Хук «после шага» для внешних генераций: инструменты MCP и терминал; что из них генерация, решает jobNote. */
+const JOB_HOOK = '^(mcp__.*|Bash)$';
 const tagOf = (name) => `${MARK}:${name}#`;
 /** Хуки Экрана в подключённом проекте — один набор для attach и update: обновление приносит в проекты и новые хуки (ревизия 02.12.2026). */
 function ourHooks(q, strict, tag) {
@@ -71,6 +80,15 @@ return {
     UserPromptSubmit: { hooks: [{ type: 'command', command: `${q} pulse --hook UserPromptSubmit || true ${tag}`, timeout: 10 }] },
     // сторож в фоне (решение 305): без «|| true» — будит только код 2; сломанный Экран выходит с 1 и ничего не будит
     Stop: { hooks: [{ type: 'command', command: `${q} stop-check${strict ? '' : ' --soft'} || true ${tag}`, timeout: 15 }, { type: 'command', command: `${q} watch --rewake ${tag}`, asyncRewake: true, timeout: 604800 }] },
+    // Помощники, строка «что делается сейчас», отдельные чаты, лимит и окно разрешения — как в рабочей папке Экрана.
+    // Без них в проектах фоновый помощник был не виден: конец хода считал задачу брошенной и уводил её в очередь (журнал проекта, 10.12.2026).
+    // Каждая запись несёт метку: detach и update находят и меняют только свои.
+    PreToolUse: [{ hooks: [{ type: 'command', command: `${q} now --hook || true ${tag}`, timeout: 5 }] }, { matcher: 'Agent', hooks: [{ type: 'command', command: `${q} helper --hook || true ${tag}`, timeout: 5 }] }],
+    // после вызова сервиса генерации (MCP или curl): Экран сам ставит «проверить через пару минут» (пузырь ext-jobs)
+    PostToolUse: [{ matcher: 'Agent', hooks: [{ type: 'command', command: `${q} helper --hook || true ${tag}`, timeout: 5 }] }, { matcher: JOB_HOOK, hooks: [{ type: 'command', command: `${q} now --hook || true ${tag}`, timeout: 5 }] }],
+    SubagentStop: { hooks: [{ type: 'command', command: `${q} helper --hook || true ${tag}`, timeout: 5 }] },
+    Notification: { matcher: 'permission_prompt', hooks: [{ type: 'command', command: `${q} perm --hook || true ${tag}`, timeout: 5 }] },
+    StopFailure: { matcher: 'rate_limit', hooks: [{ type: 'command', command: `${q} limit --hook || true ${tag}`, timeout: 10 }] },
 };
 }
 const stripOurs = (hooks, tag) => {
@@ -105,6 +123,77 @@ const cleanHue = (h) => (h > 59 && h < 80 ? 55 : h > 92 && h < 118 ? 120 : Math.
 const freeHue = (g) => TOPIC_HUES.find((h) => !(g.topics ?? []).some((t) => t.hue === h)) ?? cleanHue(((g.topics ?? []).length * 47) % 360);
 const BLOCKS = ['text', 'answer', 'compare', 'gallery', 'video', 'audio', 'timeline', 'diagram', 'table', 'stats', 'chart', 'sources', 'files', 'diff', 'wasnow', 'checklist', 'needs', 'persona', 'art', 'tune', 'play', 'live', 'piece'];
 const FORMS = ['visual', 'process', 'choice', 'research', 'fix', 'numbers', 'answer', 'summary'];
+// Шаблон каждой формы (решение 327): во всех проектах отчёт одной формы раскладывается одинаково.
+// lead — часть, с которой отчёт начинается; need — без неё новый отчёт этой формы не записывается (её может дать только Claude);
+// more — части, которые программа сама уводит в «Подробнее». Порядок и «на виду» программа раскладывает сама, без отказов.
+const TEMPLATES = {
+  visual: { lead: ['compare', 'gallery', 'video', 'image', 'art', 'piece', 'play'], more: ['files', 'diff'] },
+  process: { lead: ['timeline', 'diagram', 'art', 'piece'], more: ['files'] },
+  // выбор — таблица вариантов или вопрос с кнопками; программа сама пишет такие отчёты и без них (черновик кандидата в скилл) — не отказываем
+  choice: { lead: ['table'], more: [] },
+  research: { lead: ['text'], need: ['sources'], more: ['sources', 'files'] },
+  fix: { lead: ['wasnow'], need: ['wasnow'], more: ['diff', 'files'] },
+  numbers: { lead: ['chart', 'stats'], more: ['files'] },
+  answer: { lead: ['answer'], more: [] },
+  summary: { lead: ['gallery', 'video', 'compare', 'art', 'piece', 'stats'], more: ['timeline', 'files', 'diff'] },
+};
+// форма по частям отчёта: когда Claude её не назвал или назвал не ту (отказ стоит целого шага)
+const formOf = (blocks) => {
+  const has = (...t) => (blocks ?? []).some((b) => t.includes(b.type));
+  if (has('answer')) return 'answer';
+  if (has('wasnow')) return 'fix';
+  if (has('sources')) return 'research';
+  if ((blocks ?? []).some((b) => b.type === 'table' && (b.pick != null || b.verdict))) return 'choice';
+  if (has('compare', 'gallery', 'video', 'image')) return 'visual';
+  if (has('chart', 'stats')) return 'numbers';
+  if (has('timeline', 'diagram')) return 'process';
+  return null;
+};
+// раскладка по шаблону: первой — главная часть формы, потом остальное, «Подробнее», проверка, вопрос; сноска — за своей частью
+function layoutByTemplate(r) {
+  const tpl = TEMPLATES[r.form];
+  if (!tpl || !Array.isArray(r.blocks)) return;
+  for (const b of r.blocks) if (b.role == null && tpl.more.includes(b.type)) b.role = 'more';
+  const top = r.blocks.filter((b) => !b.under);
+  const lead = top.find((b) => tpl.lead.includes(b.type) && b.role !== 'more');
+  const rank = (b) => (b === lead ? 0 : b.type === 'needs' ? 4 : b.type === 'checklist' ? 3 : b.role === 'more' ? 2 : 1);
+  const order = top.map((b, i) => [b, i]).sort((a, z) => rank(a[0]) - rank(z[0]) || a[1] - z[1]).map((x) => x[0]);
+  const out = [];
+  for (const b of order) out.push(b, ...r.blocks.filter((x) => x.under === b.id));
+  for (const b of r.blocks) if (!out.includes(b)) out.push(b);
+  r.blocks = out;
+}
+// Шаблоны учатся (решение 327): обход отчётов замечает форму, которой нет среди шаблонов, и шаблон, с которым задачи чаще возвращают.
+// days — сколько дней назад смотреть. Возврат — пользователь снял «готово» (история: from done, by user).
+function templateHints(g, days = 60) {
+  const since = Date.now() - days * 864e5;
+  const byId = new Map(allBubbles(g).map((b) => [b.id, b]));
+  const odd = new Map();
+  const per = {};
+  for (const f of listFiles(F.reports)) {
+    const r = read(f, null);
+    if (!r || !TEMPLATES[r.form] || !(+new Date(r.updatedAt ?? 0) >= since)) continue;
+    const b = byId.get(r.bubbleId ?? path.basename(f, '.json'));
+    if (!b) continue;
+    const first = (r.blocks ?? []).find((x) => !x.under && x.role !== 'more' && !['needs', 'checklist'].includes(x.type))?.type;
+    if (!first) continue;
+    const back = (b.history ?? []).some((h) => h.type === 'status' && h.from === 'done' && h.by === 'user' && h.to !== 'done');
+    const p = (per[r.form] ??= { all: 0, back: 0, okFirst: {} });
+    p.all++;
+    if (back) p.back++;
+    else if (b.status === 'done') p.okFirst[first] = (p.okFirst[first] ?? 0) + 1;
+    if (!Object.values(TEMPLATES).some((t) => t.lead.includes(first) || t.more.includes(first))) odd.set(first, [...(odd.get(first) ?? []), b.id]);
+  }
+  const out = [];
+  for (const [type, ids] of odd)
+    if (ids.length >= 3) out.push({ kind: 'new', type, ids, text: Ts(`отчёты ${ids.length} раз начинаются с «${type}» — такой формы в шаблонах нет (${ids.slice(0, 3).join(', ')}). Завести шаблон?`, `reports start with "${type}" ${ids.length} times — no template has this form (${ids.slice(0, 3).join(', ')}). Add a template?`) });
+  for (const [form, p] of Object.entries(per)) {
+    const best = Object.entries(p.okFirst).sort((a, z) => z[1] - a[1])[0];
+    if (p.all >= 5 && p.back / p.all >= 0.3 && best && best[0] !== TEMPLATES[form].lead[0] && best[1] >= 3)
+      out.push({ kind: 'better', form, type: best[0], text: Ts(`форма ${form}: ${p.back} из ${p.all} задач пользователь вернул; принятые чаще начинаются с «${best[0]}» (${best[1]}) — поставить её первой в шаблоне?`, `form ${form}: the user returned ${p.back} of ${p.all} tasks; accepted ones mostly start with "${best[0]}" (${best[1]}) — put it first in the template?`) });
+  }
+  return out;
+}
 
 /* ───────────── файлы ───────────── */
 
@@ -504,10 +593,48 @@ function queueText(g) {
   return out.join('\n');
 }
 /** Файлы, которые пользователь прикрепил в разговоре пузыря (решение 21A): полные пути, чтобы Claude мог их открыть. */
+// выделил слова в отчёте и нажал «Спросить» (пузырь ask-selected): вопрос — про эти слова
+const commentQuote = (c) => (c.quote ? Ts(` (про слова «${String(c.quote).slice(0, 300)}»)`, ` (about the words "${String(c.quote).slice(0, 300)}")`) : '');
 const commentFiles = (c) => (Array.isArray(c.files) && c.files.length ? Ts(` + файлы (открой их): ${c.files.map((f) => path.join(F.media, String(f))).join(' · ')}`, ` + files (open them): ${c.files.map((f) => path.join(F.media, String(f))).join(' · ')}`) : '');
 /** Старое сравнение «до / после» — те же две картинки на доске сравнения (решение 21D). */
+/** Ширина и высота картинки по её первым байтам (PNG, JPEG, WebP, GIF), без внешних пакетов. Не вышло — null. */
+function imgDims(file) {
+  let b;
+  try {
+    const fd = fs.openSync(file, 'r');
+    b = Buffer.alloc(Math.min(fs.fstatSync(fd).size, 256 * 1024));
+    fs.readSync(fd, b, 0, b.length, 0);
+    fs.closeSync(fd);
+  } catch {
+    return null;
+  }
+  if (b.length > 24 && b.readUInt32BE(0) === 0x89504e47) return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+  if (b.length > 10 && b.toString('ascii', 0, 3) === 'GIF') return { w: b.readUInt16LE(6), h: b.readUInt16LE(8) };
+  if (b.length > 30 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP') {
+    const k = b.toString('ascii', 12, 16);
+    if (k === 'VP8X') return { w: 1 + b.readUIntLE(24, 3), h: 1 + b.readUIntLE(27, 3) };
+    if (k === 'VP8L') {
+      const v = b.readUInt32LE(21);
+      return { w: 1 + (v & 0x3fff), h: 1 + ((v >> 14) & 0x3fff) };
+    }
+    if (k === 'VP8 ') return { w: b.readUInt16LE(26) & 0x3fff, h: b.readUInt16LE(28) & 0x3fff };
+  }
+  if (b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) {
+        i++;
+        continue;
+      }
+      const m = b[i + 1];
+      if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return { w: b.readUInt16BE(i + 7), h: b.readUInt16BE(i + 5) };
+      i += 2 + b.readUInt16BE(i + 2);
+    }
+  }
+  return null;
+}
 const compareItems = (b) => [b.before, b.after].map((x, k) => (x?.src ? { ...x, label: x.label ?? (k ? Ts('Стало', 'After') : Ts('Было', 'Before')) } : null)).filter(Boolean);
-const commentLine = (c) => Ts(`  ${c.id}  [${c.bubbleId}${c.blockId ? ' / ' + c.blockId : ''}${c.answerTo ? ' / ответ на ' + c.answerTo : ''}]  «${String(c.text ?? '').replace(/\s+/g, ' ').slice(0, 220)}»${commentFiles(c)}`, `  ${c.id}  [${c.bubbleId}${c.blockId ? ' / ' + c.blockId : ''}${c.answerTo ? ' / answer to ' + c.answerTo : ''}]  "${String(c.text ?? '').replace(/\s+/g, ' ').slice(0, 220)}"${commentFiles(c)}`);
+const commentLine = (c) => Ts(`  ${c.id}  [${c.bubbleId}${c.blockId ? ' / ' + c.blockId : ''}${c.answerTo ? ' / ответ на ' + c.answerTo : ''}]  «${String(c.text ?? '').replace(/\s+/g, ' ').slice(0, 220)}»${commentQuote(c)}${commentFiles(c)}`, `  ${c.id}  [${c.bubbleId}${c.blockId ? ' / ' + c.blockId : ''}${c.answerTo ? ' / answer to ' + c.answerTo : ''}]  "${String(c.text ?? '').replace(/\s+/g, ' ').slice(0, 220)}"${commentQuote(c)}${commentFiles(c)}`);
 
 function primeText() {
   const o = overview();
@@ -515,7 +642,7 @@ function primeText() {
   const state = read(F.state, {});
   const out = [];
   out.push(Ts(`ЭКРАН CLAUDE — сводка графа на ${when(now())}. Проект: ${o.g.project?.name ?? '—'}.`, `EKRAN — graph summary at ${when(now())}. Project: ${o.g.project?.name ?? '—'}.`));
-  out.push(Ts(`Подробность отчётов: ${settings.detail ?? 'normal'}. Пользователь заходил на экран: ${when(state.lastVisit)}.`, `Report detail: ${settings.detail ?? 'normal'}. The user last opened the screen: ${when(state.lastVisit)}.`));
+  out.push(Ts(`Пользователь заходил на экран: ${when(state.lastVisit)}.`, `The user last opened the screen: ${when(state.lastVisit)}.`));
   if (o.unread.length) {
     out.push('', Ts(`НЕПРОЧИТАННЫЕ КОММЕНТАРИИ (${o.unread.length}) — ответь на каждый: screen comment <пузырь> "…" --reply <id>, он пометится прочитанным:`, `UNREAD COMMENTS (${o.unread.length}) — answer each one: screen comment <bubble> "…" --reply <id>, it will be marked as read:`));
     o.unread.forEach((c) => out.push(commentLine(c)));
@@ -557,6 +684,15 @@ function primeText() {
         ...rv.slice(0, 6).map(reviewLine),
         ...(rv.length > 6 ? [Ts(`  …и ещё ${rv.length - 6}: screen ideas`, `  …and ${rv.length - 6} more: screen ideas`)] : []),
       );
+  }
+  {
+    let th = [];
+    try {
+      th = templateHints(o.g);
+    } catch {
+      /* совет — подсказка: не вышло — сводка без него */
+    }
+    if (th.length) out.push('', Ts(`ШАБЛОНЫ ОТЧЁТА (${th.length}) — спроси пользователя в пузыре, менять ли (screen templates):`, `REPORT TEMPLATES (${th.length}) — ask the user in a bubble whether to change them (screen templates):`), ...th.slice(0, 3).map((x) => `  ${x.text}`));
   }
   out.push('', Ts(`На Изнанке: ${o.back.length + o.arch.bubbles.length}${o.arch.bubbles.length ? ` (из них сжато в archive.json: ${o.arch.bubbles.length})` : ''}. Подробно о любом пузыре: screen show <id>.`, `On the Underside: ${o.back.length + o.arch.bubbles.length}${o.arch.bubbles.length ? ` (of them packed into archive.json: ${o.arch.bubbles.length})` : ''}. Details of any bubble: screen show <id>.`));
   if (o.g.focus?.id) out.push(Ts(`Фокус дня: ${o.g.focus.id}.`, `Focus of the day: ${o.g.focus.id}.`));
@@ -727,6 +863,85 @@ function clearPause(session) {
   }
 }
 const hm = (ms) => new Date(ms).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+
+/*
+ * Внешние генерации (пузырь ext-jobs, замечание из проекта 09.12.2026: видео на Higgsfield готово, а чат молчит).
+ * Чат запускает генерацию (MCP generate_video, gpu_job_start, curl в очередь fal…), сервис отвечает «принято, номер такой-то»,
+ * чат заканчивает ход — и о задании никто не помнит. Хук «после шага» видит такой ответ и сам ставит проверку
+ * через пару минут; сторож будит чат строкой «пора проверить генерацию …», когда время пришло и чат молчит.
+ * Чат сам проверил (любой вызов того же сервиса с номером задания или «покажи/жди/статус») — проверка снята,
+ * а если ответ всё ещё «в очереди» — переставлена ещё на пару минут. Готовый ответ сразу (картинка с адресом) — проверки нет.
+ */
+const GEN_HOSTS = /\b(?:queue\.fal\.run|fal\.run|api\.fal\.ai|api\.venice\.ai|civitai\.com\/api|orchestration\.civitai|higgsfield\.ai|api\.replicate\.com|api\.dev\.runwayml\.com|api\.runwayml\.com|api\.lumalabs\.ai|api\.klingai\.com|api\.minimax\.(?:io|chat)|api\.bfl\.(?:ml|ai)|api\.ideogram\.ai)/i;
+const GEN_TOOL = /(generat|job_start|run_model|run_tool|upscale|reframe|outpaint|inpaint|remove_background|motion_control|voice_change|separate_stems|render|submit|enqueue|create_(?:video|image|audio|task|job))/i;
+const GEN_READ = /^(get|list|show|search|estimate|describe|read|status|check|fetch|poll|wait|jobs?_|inspect|preview|cancel|quote|balance)/i;
+const JOB_PENDING = /\b(queued|pending|in_progress|in[ _-]queue|processing|running|submitted|starting|started|generating|scheduled|IN_QUEUE|IN_PROGRESS)\b/i;
+const JOB_DONE = /\b(completed?|succeeded|success|finished|ready|done)\b/i;
+const JOB_MEDIA = /https?:\/\/[^\s"'\\]+\.(?:mp4|mov|webm|png|jpe?g|webp|gif|wav|mp3|m4a|glb)\b/i;
+const JOB_ID = /\\?"?(?:request_id|requestId|job_id|jobId|generation_id|generationId|task_id|taskId|prediction_id|run_id|id)\\?"?\s*[:=]\s*\\?"?([A-Za-z0-9][A-Za-z0-9_-]{5,})/;
+const loadJobs = () => {
+  try {
+    const v = JSON.parse(fs.readFileSync(F.jobs, 'utf8'));
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+};
+const saveJobs = (all) => (Object.keys(all).length ? write(F.jobs, all) : fs.rmSync(F.jobs, { force: true }));
+/** Через сколько минут проверять: видео дольше, картинка и звук быстрее. */
+const jobWait = (s) => (/video|motion|3d|render|reframe|lipsync|animat/i.test(s) ? 4 : /image|picture|photo|audio|speech|voice|sound|music|background|stems/i.test(s) ? 2 : 3) * 60_000;
+function jobNote(ev) {
+  try {
+    if (ev.hook_event_name !== 'PostToolUse') return;
+    const tool = String(ev.tool_name ?? '');
+    const bash = tool === 'Bash';
+    const mcp = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(tool);
+    if (!bash && !mcp) return;
+    const inp = ev.tool_input ?? {};
+    const cmd = bash ? String(inp.command ?? '') : '';
+    if (bash && !GEN_HOSTS.test(cmd)) return;
+    const r = ev.tool_response;
+    const said = (typeof r === 'string' ? r : JSON.stringify(r ?? '')).slice(0, 60_000);
+    const asked = JSON.stringify(inp).slice(0, 20_000);
+    const server = bash ? (GEN_HOSTS.exec(cmd)?.[0] ?? 'curl').toLowerCase() : mcp[1];
+    const name = bash ? '' : mcp[2];
+    const t = Date.now();
+    const all = loadJobs();
+    for (const [k, j] of Object.entries(all)) if (t - Date.parse(j.at) > 24 * 3_600_000) delete all[k];
+    // 1) чат проверяет то, что уже запущено: тот же сервис, номер задания в вопросе или ответе (номера нет — любой «покажи/жди»)
+    const sid = String(ev.session_id ?? '');
+    const mine = Object.entries(all).filter(([, j]) => j.server === server && (j.id ? asked.includes(j.id) || (said.includes(j.id) && !GEN_TOOL.test(name)) : j.sid === sid && GEN_READ.test(name)));
+    if (mine.length) {
+      for (const [k, j] of mine) {
+        const still = JOB_PENDING.test(said) && !(JOB_DONE.test(said) && JOB_MEDIA.test(said));
+        if (still) all[k] = { ...j, due: new Date(t + jobWait(j.what)).toISOString(), checked: new Date(t).toISOString() };
+        else delete all[k];
+      }
+      return saveJobs(all);
+    }
+    // 2) новый запуск
+    if (!bash && (!GEN_TOOL.test(name) || GEN_READ.test(name))) return;
+    const id = JOB_ID.exec(said)?.[1] ?? null;
+    const pending = JOB_PENDING.test(said);
+    const finished = JOB_DONE.test(said) && JOB_MEDIA.test(said) && !pending;
+    if (finished || (!pending && !id) || /"is_?error"\s*:\s*true/i.test(said) && !id) return saveJobs(all);
+    let chats = [];
+    try {
+      chats = JSON.parse(fs.readFileSync(F.chats, 'utf8'));
+    } catch {
+      chats = [];
+    }
+    const side = Array.isArray(chats) ? chats.find((c) => c.session === sid) : null;
+    const prompt = String(inp.prompt ?? inp.text ?? inp.description ?? '').replace(/\s+/g, ' ').trim();
+    const model = String(inp.model ?? inp.model_id ?? inp.modelId ?? '').trim();
+    const what = `${bash ? server : `${server} ${name}`}${model ? ` (${model.slice(0, 40)})` : ''}${prompt ? ` «${prompt.slice(0, 60)}${prompt.length > 60 ? '…' : ''}»` : ''}`;
+    const key = String(ev.tool_use_id || `j-${t.toString(36)}`);
+    all[key] = { sid, side: !!side, bubble: side?.bubble ?? currentBubble(loadGraph()), server, what, id, at: new Date(t).toISOString(), due: new Date(t + jobWait(`${name} ${cmd} ${asked}`)).toISOString() };
+    saveJobs(all);
+  } catch {
+    /* хук не должен мешать работе */
+  }
+}
 /** «в 18:05», «завтра в 09:00», «в сб в 09:00» */
 function whenRu(ms, nowMs = Date.now()) {
   const d0 = new Date(nowMs);
@@ -752,16 +967,18 @@ function pauseLines() {
 /** Отдельные чаты, чей пузырь пользователь уже принял (ушёл на Изнанку): их пора убрать в архив приложения (слова пользователя 01.12.2026: «убирать в архив будем тогда, когда пузырёк уйдёт в изнанку»). */
 function chatsToArchive() {
   const list = read(F.sidechats, []);
-  if (!Array.isArray(list) || !list.length) return [];
   const g = read(F.graph, { bubbles: [] });
   const a = read(F.archive, { bubbles: [] });
   const gone = new Set([...(a.bubbles ?? []).map((b) => b.id), ...(g.bubbles ?? []).filter((b) => b.archived).map((b) => b.id)]);
-  return list.filter((c) => c && gone.has(c.bubble));
+  const out = (Array.isArray(list) ? list : []).filter((c) => c && gone.has(c.bubble));
+  // чат записался сам (screen chat), а в списке запущенных его нет — тоже напомнить: его ищут по названию
+  for (const c of [read(F.chats, [])].flat()) if (c?.bubble && gone.has(c.bubble) && !out.some((x) => x.bubble === c.bubble)) out.push({ app: null, bubble: c.bubble, title: c.title, session: c.session });
+  return out;
 }
 const archiveChatsLine = (cs) =>
   Ts(
-    `Экран: пузырь принят — убери его отдельный чат в архив приложения (archive_session), потом screen chat forget <номер>:\n${cs.map((c) => `  • ${c.app}  «${c.title}» (пузырь ${c.bubble})`).join('\n')}`,
-    `Ekran: the bubble was accepted — archive its side chat in the app (archive_session), then screen chat forget <id>:\n${cs.map((c) => `  • ${c.app}  "${c.title}" (bubble ${c.bubble})`).join('\n')}`,
+    `Экран: пузырь принят — убери его отдельный чат в архив приложения (archive_session), потом screen chat forget <номер или название>. Номера нет — найди чат по названию: list_sessions {"linked": true}:\n${cs.map((c) => `  • ${c.app ?? 'номер не записан'}  «${c.title}» (пузырь ${c.bubble})`).join('\n')}`,
+    `Ekran: the bubble was accepted — archive its side chat in the app (archive_session), then screen chat forget <id or title>. No id — find the chat by its title: list_sessions {"linked": true}:\n${cs.map((c) => `  • ${c.app ?? 'no id recorded'}  "${c.title}" (bubble ${c.bubble})`).join('\n')}`,
   );
 
 /**
@@ -910,7 +1127,7 @@ function validate() {
       if (hasTopics(g) && !b.topic && !b.archived) warn.push(Ts(`пузырь ${b.id}: без темы — screen set ${b.id} --topic <тема>`, `bubble ${b.id}: no topic — screen set ${b.id} --topic <topic>`));
       if (!STATUS.includes(b.status)) problems.push(Ts(`пузырь ${b.id}: неизвестный статус «${b.status}»`, `bubble ${b.id}: unknown status "${b.status}"`));
       if (!(b.weight >= 1 && b.weight <= 5)) problems.push(Ts(`пузырь ${b.id}: вес должен быть 1–5`, `bubble ${b.id}: the weight must be 1–5`));
-      if ((b.title ?? '').split(/\s+/).length > 7) warn.push(Ts(`пузырь ${b.id}: заголовок длиннее ~6 слов`, `bubble ${b.id}: the title is longer than ~6 words`));
+      if (!b.archived && (b.title ?? '').split(/\s+/).length > 7) warn.push(Ts(`пузырь ${b.id}: заголовок длиннее ~6 слов`, `bubble ${b.id}: the title is longer than ~6 words`));
       if (!b.history?.length) warn.push(Ts(`пузырь ${b.id}: пустая история`, `bubble ${b.id}: empty history`));
       if ((b.status === 'waiting' || b.status === 'blocked') && !b.needs && !b.archived) warn.push(Ts(`пузырь ${b.id}: ждёт пользователя, но не сказано чего (--needs)`, `bubble ${b.id}: waiting for the user, but it is not said for what (--needs)`));
       // «ждёт тебя» без единого вопроса с кнопками в отчёте: на экране голая строка вместо карточки (04.12.2026)
@@ -961,7 +1178,7 @@ function validate() {
       if (b.type !== 'needs' || owner?.archived) continue;
       for (const q of b.items ?? [])
         for (const o of q.options ?? []) {
-          const m = /^\[[^\]]+\]\(#\/(?:back\/)?b\/([^)]+)\)$/.exec(o.trim());
+          const m = /^\[[^\]]+\]\(#\/(?:back\/)?b\/([^)]+)\)$/.exec(String(o?.label ?? o ?? '').trim());
           const target = m && g ? [...g.bubbles, ...arch.bubbles].find((x) => x.id === m[1]) : null;
           if (target?.archived) warn.push(Ts(`отчёт ${id}: вопрос ${q.id} предлагает вариант «${target.title}», а этот пузырь уже на Изнанке — обнови вопрос`, `report ${id}: question ${q.id} offers the option "${target.title}", but that bubble is already on the Underside — update the question`));
         }
@@ -1064,6 +1281,9 @@ function applyReportPatch(prev, p, problems) {
       continue;
     }
     const next = { ...blocks[i], ...e };
+    // рисунок берётся либо из html, либо из файла: новый источник заменяет старый, иначе старый html перекрывал новый файл (журнал проекта, 09.12.2026)
+    if (next.type === 'art' && e.src != null && e.html === undefined) delete next.html;
+    if (next.type === 'art' && e.html != null && e.src === undefined) delete next.src;
     for (const k of Object.keys(next)) if (next[k] === null) delete next[k];
     blocks[i] = next;
   }
@@ -1660,6 +1880,74 @@ const wishPlaces = (list = regLoad().filter((x) => fs.existsSync(path.join(x.dat
  * Ход идёт в отдельном чате, а не в главном. Отметка «ход идёт» нужна только главному: по ней сторож не будит его посреди работы.
  * Отдельные чаты получают сообщения каждые пару минут и, ставя её, глушили сторожа на 20 минут (журнал проекта, 04.12.2026).
  */
+/**
+ * Отдельный чат забыл первой командой сказать «screen chat <пузырь>» — тогда Экран считал его главным,
+ * и в конце хода тот возвращал в очередь чужие задачи «в работе», в том числе задачи других отдельных чатов
+ * (снимок из проекта 07.12.2026: автобус и ассеты «в очереди», хотя их чаты работают). Бриф главного чата начинается
+ * этой командой (docs/rules-more.md) — по нему чат записывается на пузырь сам, на первом же сообщении.
+ * Только первая строка: обычное сообщение пользователя так не начинается. Бриф — слова главного чата, во «Входящие» не идёт.
+ */
+/**
+ * Главный чат запускает отдельный чат (start_session) — Экран запоминает его сам, по названию, ещё до запуска.
+ * Раньше чат попадал в список только через «screen chat link», и главный чат это часто забывал: в проекте копились
+ * десятки отдельных чатов, о которых Экран не знал и не напоминал убрать (пузырь chats-archive, 08.12.2026).
+ * Номер local_… здесь ещё неизвестен — напоминание об архиве говорит найти чат по названию (list_sessions).
+ */
+function noteSideStart(ev) {
+  try {
+    if (ev.agent_id || (ev.hook_event_name ?? 'PreToolUse') !== 'PreToolUse' || !/start_session$/.test(String(ev.tool_name ?? ''))) return;
+    const inp = ev.tool_input ?? {};
+    const title = String(inp.title ?? '').replace(/\s+/g, ' ').trim();
+    if (!title || inp.initiation === 'offer' && !inp.prompt) return;
+    const g = loadGraph();
+    const m = /(?:screen\.mjs|\bscreen|npm run s --)\s+chat\s+([a-z0-9][a-z0-9-]*)/i.exec(String(inp.prompt ?? '').trim().split('\n')[0] ?? '');
+    const bid = (m && g.bubbles.some((b) => b.id === m[1]) && m[1]) || (g.focus?.id && g.bubbles.some((b) => b.id === g.focus.id) ? g.focus.id : null);
+    if (!bid) return;
+    let list = read(F.sidechats, []);
+    if (!Array.isArray(list)) list = [];
+    if (list.some((c) => c.bubble === bid && c.title === title)) return;
+    write(F.sidechats, [...list, { app: null, bubble: bid, title, since: now() }]);
+  } catch {
+    /* хук не должен мешать работе */
+  }
+}
+
+/** Как отдать задачу отдельному чату — один текст для begin и status (12.12.2026, пузырь screen-schema:
+ *  status советовал «offer» и «снизь вес до 2», а begin — «запусти сам», и вес 2 тоже уходил в отдельный чат). */
+function sideChatHow(id) {
+  const c = read(path.join(DATA, 'attached.json'), null)?.cmd ?? 'node screen/tools/screen.mjs';
+  return Ts(
+    `  Запусти: start_session, initiation "user_asked", первая строка брифа — ${c} chat ${id}; потом ${c} status ${id} working --note "Ведёт отдельный чат".\n` +
+      `  Делать здесь можно, только если правда нужно: --here "почему" (правит файлы, которые сейчас правит другой чат; дело на пару минут; инструмента отдельных чатов нет).`,
+    `  Start: start_session, initiation "user_asked", first line of the brief — ${c} chat ${id}; then ${c} status ${id} working --note "Run by a separate chat".\n` +
+      `  Doing it here only when truly needed: --here "why" (it edits files another chat is editing now; a couple of minutes of work; no tool for separate chats).`,
+  );
+}
+
+function chatFromBrief(input) {
+  try {
+    const sid = String(input?.session_id || process.env.CLAUDE_CODE_SESSION_ID || '');
+    if (!sid || typeof input?.prompt !== 'string') return null;
+    const head = input.prompt.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim().split('\n')[0] ?? '';
+    const m = /(?:screen\.mjs|\bscreen|npm run s --)\s+chat\s+([a-z0-9][a-z0-9-]*)/i.exec(head);
+    if (!m || ['list', 'off', 'link', 'forget'].includes(m[1])) return null;
+    const b = loadGraph().bubbles.find((x) => x.id === m[1] && !x.archived);
+    if (!b) return null;
+    let list = [];
+    try {
+      list = JSON.parse(fs.readFileSync(F.chats, 'utf8'));
+    } catch {
+      list = [];
+    }
+    if (!Array.isArray(list)) list = [];
+    const at = now();
+    write(F.chats, [...list.filter((c) => c.session !== sid), { session: sid, bubble: b.id, title: `отдельный чат: ${b.title}`, since: at, at }]);
+    return b.id;
+  } catch {
+    return null;
+  }
+}
+
 function sideTurn(input) {
   const sid = (input && typeof input === 'object' && input.session_id) || process.env.CLAUDE_CODE_SESSION_ID || '';
   if (!sid) return false;
@@ -1689,7 +1977,9 @@ function wakeItems() {
     if (!app) return '';
     return Ts(`\n    ↳ ПУЗЫРЬ ВЕДЁТ ОТДЕЛЬНЫЙ ЧАТ ${app}. Это твоя доставка, не чужое: перешли ему слова пользователя дословно (SendMessage, to: ${app}) — он проснётся и ответит в пузыре. Не доходит (чат закрыт, ошибка) — сделай сам и напиши в пузыре: «чат задачи спал, отвечаю из главного».`, `\n    ↳ A SIDE CHAT RUNS THIS BUBBLE: ${app}. Delivering is your job, not someone else's: forward the user's words verbatim (SendMessage, to: ${app}) — it wakes up and answers in the bubble. If it does not get through (the chat is closed, an error) — do it yourself and write in the bubble: "the task's chat was asleep, answering from the main one".`);
   };
-  for (const c of o.unread) if (c.via !== 'chat') items.push({ kind: 'comment', key: `c:${c.id}`, relay: relay(c.bubbleId), text: Ts(`${c.via === 'play' ? 'отправлено кнопкой из сценки в отчёте (не набрано руками): ' : ''}${c.answerTo ? 'ответ на вопрос' : 'комментарий'} в пузыре ${c.bubbleId}${c.blockId ? ` (часть ${c.blockId})` : ''}, id ${c.id}: «${cut(c.text)}»${commentFiles(c)}`, `${c.via === 'play' ? 'sent with a button from a scene in the report (not typed by hand): ' : ''}${c.answerTo ? 'an answer to a question' : 'a comment'} in bubble ${c.bubbleId}${c.blockId ? ` (part ${c.blockId})` : ''}, id ${c.id}: "${cut(c.text)}"${commentFiles(c)}`) });
+  // ответы на кнопки «Что нового в Claude» применяет сама программа (решение 332): чат ради них не будится
+  const newsOffers = newsState().offers ?? {};
+  for (const c of o.unread) if (c.via !== 'chat' && !newsOffers[c.answerTo]) items.push({ kind: 'comment', key: `c:${c.id}`, relay: relay(c.bubbleId), text: Ts(`${c.via === 'play' ? 'отправлено кнопкой из сценки в отчёте (не набрано руками): ' : ''}${c.answerTo ? 'ответ на вопрос' : 'комментарий'} в пузыре ${c.bubbleId}${c.blockId ? ` (часть ${c.blockId})` : ''}, id ${c.id}: «${cut(c.text)}»${commentQuote(c)}${commentFiles(c)}`, `${c.via === 'play' ? 'sent with a button from a scene in the report (not typed by hand): ' : ''}${c.answerTo ? 'an answer to a question' : 'a comment'} in bubble ${c.bubbleId}${c.blockId ? ` (part ${c.blockId})` : ''}, id ${c.id}: "${cut(c.text)}"${commentQuote(c)}${commentFiles(c)}`) });
   for (const f of listFiles(F.messages)) {
     let m = null;
     try {
@@ -1728,6 +2018,13 @@ function wakeItems() {
     if (!(Date.parse(p?.until) <= Date.now())) continue;
     const title = o.g.bubbles.find((b) => b.id === p.bubble)?.title;
     items.push({ kind: 'limit', key: `l:${sid}:${p.until}`, text: Ts(`лимит Claude сбросился (${hm(Date.parse(p.until))}): ход оборвался на задаче ${p.bubble ?? '—'}${title ? ` «${title}»` : ''}${p.side ? ' в отдельном чате — разбуди его сообщением «Лимит сбросился — продолжай» (screen chat list — его номер)' : ' — продолжи её с того места, где остановился'}`, `the Claude limit has reset (${new Date(p.until).toLocaleTimeString('en-GB')}): the turn ended on task ${p.bubble ?? '—'}${title ? ` “${title}”` : ''}${p.side ? ' in a side chat — wake it with the message “The limit has reset — carry on” (screen chat list — its number)' : ' — carry on from where it stopped'}`) });
+  }
+  // внешняя генерация: время проверки пришло, а чат молчит (пузырь ext-jobs)
+  for (const [k, j] of Object.entries(loadJobs())) {
+    if (!(Date.parse(j?.due) <= Date.now())) continue;
+    const title = o.g.bubbles.find((b) => b.id === j.bubble)?.title;
+    const run = hm(Date.parse(j.at));
+    items.push({ kind: 'job', key: `j:${k}:${j.due}`, text: Ts(`проверь генерацию ${j.what}${j.id ? `, задание ${j.id}` : ''} — запущена в ${run}${j.bubble ? ` для задачи ${j.bubble}${title ? ` «${title}»` : ''}` : ''}${j.side ? '. Её запускал отдельный чат — разбуди его сообщением «Проверь генерацию» (screen chat list — его номер)' : '. Готово — забери результат и продолжай задачу; ещё идёт — Экран напомнит снова'}`, `check the generation ${j.what}${j.id ? `, job ${j.id}` : ''} — started at ${new Date(j.at).toLocaleTimeString('en-GB')}${j.bubble ? ` for task ${j.bubble}${title ? ` “${title}”` : ''}` : ''}${j.side ? '. A side chat started it — wake it with the message “Check the generation” (screen chat list — its number)' : '. Ready — take the result and carry on with the task; still running — Ekran will remind you again'}`) });
   }
   for (const l of o.g.links) if (l.disputed) items.push({ kind: 'guess', key: `g:${l.from}:${l.to}`, text: Ts(`пользователь сказал «нет» на связь ${l.from} → ${l.to}`, `the user said "no" to the link ${l.from} → ${l.to}`) });
   return items;
@@ -1959,6 +2256,390 @@ const updateLimitsLine = (project) => {
     return '';
   }
 };
+/**
+ * Справка по частям (ek-budget, 12.12.2026): вся справка — 20 тысяч знаков, а Claude звал её, чтобы найти одну команду
+ * (help | grep …), — 34 раза за неделю, и каждый раз она оставалась в памяти разговора.
+ * help — названия команд по разделам; help <команда или слово> — только строки про неё; help all — всё.
+ */
+function helpText(full, arg) {
+  if (arg === 'all') return full;
+  const lines = full.split('\n');
+  const nameOf = (l) => l.slice(2).split(/[\s|,[]/)[0];
+  if (arg) {
+    const word = String(arg).toLowerCase();
+    const out = [];
+    let take = false;
+    for (const l of lines) {
+      if (/^ {2}\S/.test(l)) take = nameOf(l) === arg || (word.length > 2 && l.toLowerCase().includes(word));
+      else if (!/^ {3,}\S/.test(l)) take = false;
+      if (take || (/^ {3,}\S/.test(l) && word.length > 2 && l.toLowerCase().includes(word))) out.push(l);
+    }
+    return out.length ? out.join('\n') : Ts(`в справке нет «${arg}». Названия команд: screen help; вся справка: screen help all`, `"${arg}" is not in the help. Command names: screen help; the whole help: screen help all`);
+  }
+  const out = [lines[0], ''];
+  let sec = null;
+  let names = [];
+  const flush = () => sec && out.push(`${sec}: ${[...new Set(names)].join(' ')}`);
+  for (const l of lines.slice(1)) {
+    if (/^\S/.test(l)) {
+      flush();
+      sec = l.trim();
+      names = [];
+    } else if (/^ {2}\S/.test(l)) names.push(nameOf(l));
+  }
+  flush();
+  out.push('', Ts('Подробно: screen help <команда> или слово (help отчёт); вся справка — screen help all', 'Details: screen help <command> or a word (help report); the whole help — screen help all'));
+  return out.join('\n');
+}
+
+/** Пузыри разбора расхода: spend-ММДД. */
+const SPEND_PREFIX = 'spend-';
+/**
+ * Предел расхода Экрана (пузырь ek-budget, 12.12.2026). Доля Экрана в лимитах проекта за неделю (screen limits) выше меры
+ * weekShareMax из screen/tools/budget.json (15%) — Экран сам заводит пузырь с разбором, что съело. Не чаще раза в неделю
+ * и только когда прежний разбор закрыт. Счётчик тяжёлый, поэтому итог берётся из attached.limits.json, если ему меньше 6 часов.
+ * Вернёт строку для сводки, когда пузырь заведён; иначе пусто.
+ */
+function spendAlarm() {
+  if (process.env.SCREEN_SPEND === '0') return '';
+  const g0 = read(F.graph, null);
+  if (!g0 || !Array.isArray(g0.bubbles)) return '';
+  const t = Date.now();
+  const mine = (b) => String(b.id).startsWith(SPEND_PREFIX);
+  if ([...g0.bubbles, ...(read(F.archive, null)?.bubbles ?? [])].some((b) => mine(b) && (t - Date.parse(b.createdAt) < 7 * 864e5 || (!b.archived && b.status !== 'done')))) return '';
+  const max = Number(read(path.join(ROOT, 'screen', 'tools', 'budget.json'), null)?.weekShareMax) || 15;
+  const project = path.resolve(process.env.SCREEN_LIMITS_PROJECT || (read(path.join(DATA, 'attached.json'), null)?.project ?? ROOT));
+  let r = read(F.limits, null);
+  if (!r?.week?.stepsBy || r.project !== project || !(t - Date.parse(r.at) < 6 * 3600e3)) {
+    r = computeLimits(project, { home: process.env.SCREEN_LIMITS_HOME || undefined, now: process.env.SCREEN_LIMITS_NOW || undefined });
+    write(F.limits, r);
+  }
+  if (!r.files || r.week.steps < (Number(process.env.SCREEN_SPEND_MIN_STEPS) || 300) || !(r.week.pct > max)) return '';
+  const en = screenLang() === 'en';
+  const num = (v) => (en ? String(v) : String(v).replace('.', ','));
+  const part = (k) => (LIMIT_PARTS[k] ?? [k, k])[en ? 1 : 0];
+  let release = () => {};
+  try {
+    release = acquire(DATA, 'предел расхода', 3000);
+  } catch {
+    return '';
+  }
+  try {
+    const g = loadGraph();
+    const at = now();
+    const d = new Date();
+    const id = `${SPEND_PREFIX}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    if (g.bubbles.some((b) => b.id === id)) return '';
+    const cat = g.categories.find((c) => c.id === 'analysis')?.id ?? g.categories[0]?.id;
+    const title = Ts('Разобрать расход Экрана', "Review Ekran's spending");
+    const summary = Ts(`Экран взял ${num(r.week.pct)}% лимитов проекта за ${r.week.days} дн. — больше меры ${max}%: что съело и что можно убрать`, `Ekran took ${num(r.week.pct)}% of the project's limits in ${r.week.days} days — over the ${max}% limit: what ate it and what can go`);
+    g.bubbles.push({ id, title, summary, category: cat, status: 'new', weight: 2, createdAt: at, updatedAt: at, history: [{ at, type: 'created', by: 'screen', note: Ts('предел расхода', 'spending limit') }, { at, type: 'report', by: 'screen' }] });
+    g.updatedAt = at;
+    const rows = [...r.week.top.map((x) => ({ label: part(x.part), pct: x.pct })), ...(r.week.stepsBy ?? []).slice(0, 4).map((x) => ({ label: Ts(`  из них ${x.cmd} (${x.n} шаг.)`, `  of them ${x.cmd} (${x.n} steps)`), pct: x.pct }))];
+    const top = Math.max(...rows.map((x) => x.pct), 1);
+    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const art = `<style>.sp{font:13px/1.35 var(--font,system-ui);color:var(--ink);display:grid;gap:7px}.sp .r{display:grid;grid-template-columns:minmax(120px,38%) 1fr 48px;gap:10px;align-items:center}.sp .b{height:12px;border-radius:6px;background:var(--accent)}.sp .sub{opacity:.7;font-size:12px}.sp .v{text-align:right;font-variant-numeric:tabular-nums}.sp .h{font-weight:700}</style><div class=sp><div class=h>${esc(Ts(`Доля Экрана за ${r.week.days} дн.: ${num(r.week.pct)}% при мере ${max}%`, `Ekran's share in ${r.week.days} days: ${num(r.week.pct)}% with a ${max}% limit`))}</div>${rows.map((x) => `<div class="r${x.label.startsWith('  ') ? ' sub' : ''}"><span>${esc(x.label.trim())}</span><span class=b style="width:${Math.max(3, Math.round((100 * x.pct) / top))}%"></span><span class=v>${num(x.pct)}%</span></div>`).join('')}</div>`;
+    const blocks = [
+      { type: 'art', html: art },
+      {
+        type: 'text',
+        title: Ts('Что дальше', 'What next'),
+        md: Ts(
+          `Это завёл сам Экран: его доля за неделю выше меры.\nClaude разбирает, что из этого лишнее, и предлагает, что убрать.\nРешаешь ты: без твоего «да» ничего не режется.`,
+          `Ekran created this itself: its weekly share is over the limit.\nClaude works out what is extra here and suggests what to remove.\nYou decide: nothing is cut without your yes.`,
+        ),
+      },
+    ].map((b, i) => ({ id: `b${i + 1}`, ...b, addedAt: at, changedAt: at }));
+    write(path.join(F.reports, `${id}.json`), { bubbleId: id, form: 'numbers', tldr: Ts(`Экран взял ${num(r.week.pct)}% лимитов за неделю, мера — ${max}%.`, `Ekran took ${num(r.week.pct)}% of the limits this week; the limit is ${max}%.`), updatedAt: at, blocks, lastId: blocks.length, log: [{ at, what: Ts('Завёл сам Экран: доля выше меры', 'Created by Ekran: the share is over the limit'), changed: blocks.map((b) => b.id) }] });
+    write(F.graph, g);
+    return Ts(
+      `РАСХОД ЭКРАНА: ${num(r.week.pct)}% лимитов проекта за ${r.week.days} дн., мера — ${max}%. Экран завёл пузырь ${id} с разбором, что съело. В свою очередь разбери его: что лишнее, и предложи пользователю, что убрать (решает он).`,
+      `EKRAN'S SPENDING: ${num(r.week.pct)}% of the project's limits in ${r.week.days} days, the limit is ${max}%. Ekran created bubble ${id} with what ate it. In turn, work out what is extra and suggest to the user what to remove (the user decides).`,
+    );
+  } finally {
+    release();
+  }
+}
+/* ───────────── Что нового в Claude (пузырь claude-updates, решение 332) ─────────────
+   Только материнский Экран (рабочая папка программы; не подключённый проект, не плагин, не копия): в начале разговора,
+   не чаще раза в сутки, в фоне сверяет версии Claude на Mac с прошлыми. Новая — пузырь «Что нового в Claude» в очереди:
+   версии и полный список изменений с официальных страниц. Пока Claude его не разобрал, новое дописывается в тот же пузырь.
+   Разбор — одна команда claude-news digest: выжимка и предложения с кнопками «Берём / В идеи / Убрать»; ответы применяет
+   сама программа (как карточку «Три идеи недели») и разговор ради них не будит. В разговор проверка не пишет ничего;
+   одна строка в сводке — только пока пузырь ждёт разбора. */
+const NEWS_PREFIX = 'claude-news-';
+const NEWS_Q = 'q-cn-';
+const NEWS_OPTIONS = () => T('Берём|В идеи|Убрать', 'Take it|To ideas|Drop').split('|');
+const newsState = () => read(F.news, {}) ?? {};
+const saveNews = (patch) => write(F.news, { ...newsState(), ...patch });
+/** SCREEN_CLAUDE_NEWS=0 — выключить, =1 — включить где угодно (пробы). */
+const newsHome = () => process.env.SCREEN_CLAUDE_NEWS === '1' || (process.env.SCREEN_CLAUDE_NEWS !== '0' && DEV_HOME && !fs.existsSync(path.join(DATA, 'attached.json')) && obeyHome());
+/** Открытый, ещё не разобранный пузырь новостей (статус «новая»). */
+const newsOpen = (g) => {
+  const id = newsState().open?.id;
+  const b = id && g.bubbles.find((x) => x.id === id);
+  return b && !b.archived && b.status === 'new' ? b : null;
+};
+/** Начало разговора: пора — запустить проверку в фоне. Сводка её не ждёт и ничего от неё не получает. */
+function newsKick() {
+  if (!newsHome()) return;
+  const st = newsState();
+  const t = Date.now();
+  if (st.checkedAt && t - Date.parse(st.checkedAt) < 864e5) return;
+  if (st.tryAt && t - Date.parse(st.tryAt) < 30 * 60e3) return; // проверка уже идёт или только что не дошла до сети
+  saveNews({ tryAt: now() });
+  spawn(process.execPath, [fileURLToPath(import.meta.url), 'claude-news', 'check'], { detached: true, stdio: 'ignore', env: process.env }).unref();
+}
+const newsEsc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+/** Рисунок: версии на Mac, было → стало. */
+function newsArt(from, to, counts) {
+  const row = (name, icon, a, b) =>
+    b ? `<div class=cn-a><span class=cn-i>${icon}</span><b>${name}</b><span class=cn-v>${a && a !== b ? `<s>${newsEsc(a)}</s> → <em>${newsEsc(b)}</em>` : newsEsc(b)}</span></div>` : '';
+  return `<style>.cn{font:13px/1.4 system-ui,-apple-system,sans-serif;color:var(--ink);display:grid;gap:8px;max-width:440px}.cn-a{display:grid;grid-template-columns:26px 120px 1fr;gap:8px;align-items:center;padding:8px 10px;border-radius:12px;background:var(--card);box-shadow:inset 0 0 0 .5px var(--hairline)}.cn-i{width:26px;height:26px;border-radius:7px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800;font-size:12px}.cn-v{font-variant-numeric:tabular-nums;color:var(--ink-3)}.cn-v s{opacity:.6}.cn-v em{font-style:normal;font-weight:700;color:var(--ok)}.cn-n{font-size:12px;color:var(--ink-3)}</style><div class=cn>${row('Claude', 'C', from.app, to.app)}${row('Claude Code', '&gt;_', from.code, to.code)}<div class=cn-n>${newsEsc(counts)}</div></div>`;
+}
+/** Части отчёта, которые пишет сама программа: рисунок версий, что дальше, полный список изменений, источники. */
+function newsBlocks(o, at) {
+  const code = o.secs;
+  const n = code.reduce((k, s) => k + s.items.length, 0);
+  const counts = T(`Изменений в Claude Code: ${n}. Записей в ленте Claude: ${o.rss.length}.`, `Changes in Claude Code: ${n}. Entries in the Claude feed: ${o.rss.length}.`);
+  const CAP = 150;
+  let left = CAP;
+  const codeMd = code
+    .map((s) => {
+      const items = s.items.slice(0, Math.max(0, left));
+      left -= items.length;
+      return items.length ? `**${s.ver}**\n${items.map((x) => `- ${x}`).join('\n')}` : '';
+    })
+    .filter(Boolean)
+    .join('\n\n');
+  const blocks = [
+    { type: 'art', html: newsArt(o.from, o.to, counts), caption: T('Версии Claude на этом Mac', 'Claude versions on this Mac') },
+    { type: 'text', title: T('Что дальше', 'What next'), md: T('Это завёл сам Экран: на Mac новая версия Claude.\nClaude напишет простыми словами, что изменилось, и предложит, что взять в Экран.\nРешаешь ты — кнопками «Берём / В идеи / Убрать».', 'Ekran created this itself: there is a new Claude version on this Mac.\nClaude will say in plain words what changed and suggest what to take into Ekran.\nYou decide — with the buttons "Take it / To ideas / Drop".') },
+    ...(codeMd ? [{ type: 'text', role: 'more', title: T('Claude Code: что изменилось', 'Claude Code: what changed'), md: codeMd + (n > CAP ? T(`\n\n…и ещё ${n - CAP} — полный список по ссылке ниже.`, `\n\n…and ${n - CAP} more — the full list is at the link below.`) : '') }] : []),
+    ...(o.rss.length ? [{ type: 'text', role: 'more', title: T('Лента Claude', 'The Claude feed'), md: o.rss.map((x) => `- [${x.title}](${x.link})`).join('\n') }] : []),
+    { type: 'sources', role: 'more', items: [{ title: T('Список изменений Claude Code', 'Claude Code changelog'), url: CHANGELOG_PAGE, site: 'github.com' }, { title: T('Что нового в Claude', "What's new in Claude"), url: RSS_PAGE, site: 'claude.com' }] },
+  ];
+  return blocks.map((b, i) => ({ id: `b${i + 1}`, ...b, addedAt: at, changedAt: at }));
+}
+const newsWhat = (from, to) =>
+  [from.app !== to.app && to.app ? `Claude ${from.app ?? '—'} → ${to.app}` : '', from.code !== to.code && to.code ? `Claude Code ${from.code ?? '—'} → ${to.code}` : ''].filter(Boolean).join(', ');
+/** Проверка: версии на диске, при новой — пузырь. Возвращает, что вышло (для команды и проб). */
+async function newsCheck({ force = false } = {}) {
+  const st = newsState();
+  const disk = diskVersions();
+  const base = st.disk;
+  const at = now();
+  if (!base) {
+    // первый раз: только запомнить, что стоит сейчас, — рассказывать пока не о чем
+    saveNews({ checkedAt: at, disk, rssAt: at });
+    return { first: true, disk };
+  }
+  const newer = (k) => disk[k] && (!base[k] || cmpVer(disk[k], base[k]) > 0);
+  const keep = { app: disk.app ?? base.app ?? null, code: disk.code ?? base.code ?? null };
+  if (!newer('app') && !newer('code') && !force) {
+    saveNews({ checkedAt: at, disk: { app: [keep.app, base.app].filter(Boolean).sort(cmpVer).at(-1) ?? null, code: [keep.code, base.code].filter(Boolean).sort(cmpVer).at(-1) ?? null } });
+    return { same: true, disk };
+  }
+  const { secs, rss } = await fetchNews();
+  let release = () => {};
+  try {
+    release = acquire(DATA, 'что нового в Claude', 5000);
+  } catch {
+    return { busy: true }; // данные пишет другая команда: проверка повторится в следующем разговоре
+  }
+  try {
+    snapshot(DATA, { reason: 'перед «Что нового в Claude»' });
+    const g = loadGraph();
+    const open = newsOpen(g);
+    const from = open ? newsState().open.from : base;
+    const rssFrom = open ? newsState().open.rssFrom : (st.rssAt ?? at);
+    const to = keep; // что стоит сейчас (чего не нашлось на диске — как было)
+    const o = { from, to, secs: from.code !== to.code && to.code ? sectionsBetween(secs, from.code, to.code) : [], rss: rss.filter((x) => Date.parse(x.at) > Date.parse(rssFrom)).slice(0, 20) };
+    const what = newsWhat(from, to);
+    let b = open;
+    if (!b) {
+      const d = new Date();
+      const p2 = (n) => String(n).padStart(2, '0');
+      let id = `${NEWS_PREFIX}${p2(d.getMonth() + 1)}${p2(d.getDate())}`;
+      for (let i = 2; allBubbles(g).some((x) => x.id === id); i++) id = `${NEWS_PREFIX}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${i}`;
+      b = { id, title: T('Что нового в Claude', "What's new in Claude"), category: g.categories.some((c) => c.id === 'research') ? 'research' : g.categories[0]?.id, status: 'new', weight: 2, createdAt: at, history: [{ at, type: 'created', by: 'screen', note: T('новая версия Claude на Mac', 'a new Claude version on the Mac') }] };
+      const origin = g.bubbles.find((x) => x.id === 'claude-updates');
+      if (origin?.topic && hasTopics(g)) b.topic = origin.topic;
+      g.bubbles.push(b);
+      if (origin) g.links.push({ from: b.id, to: origin.id, kind: 'continues' });
+    } else (b.history ??= []).push({ at, type: 'note', by: 'screen', note: T(`дописано: ${what}`, `added: ${what}`) });
+    b.summary = T(`${what}: что изменилось и что взять в Экран — разберёт Claude`, `${what}: what changed and what to take into Ekran — Claude will sort it out`);
+    b.updatedAt = at;
+    g.updatedAt = at;
+    const blocks = newsBlocks(o, at);
+    write(path.join(F.reports, `${b.id}.json`), { bubbleId: b.id, form: 'research', tldr: T(`${what}: выжимку и что взять в Экран напишет Claude.`, `${what}: Claude will write the summary and what to take into Ekran.`), updatedAt: at, blocks, lastId: blocks.length, log: [{ at, what: T('Завёл сам Экран: новая версия Claude', 'Created by Ekran: a new Claude version'), changed: blocks.map((x) => x.id) }] });
+    write(F.graph, g);
+    saveNews({ checkedAt: at, disk: to, rssAt: at, open: { id: b.id, from, rssFrom } });
+    return { bubble: b.id, what, items: o.secs.reduce((k, s) => k + s.items.length, 0), rss: o.rss.length, merged: !!open };
+  } finally {
+    release();
+  }
+}
+/**
+ * Разбор Claude: JSON { tldr, points: ["…"], art?: "<html>", offers: [{ id, title, summary, question?, category?, weight? }] }.
+ * Пункты встают на место «Что дальше», свой рисунок — первым (рисунок версий уходит под «подробнее»), предложения —
+ * вопросами «Берём / В идеи / Убрать». Пузырь ждёт пользователя; ответы применит программа (newsApply).
+ */
+function newsDigest(id, raw) {
+  const g = loadGraph();
+  const b = g.bubbles.find((x) => x.id === id && String(x.id).startsWith(NEWS_PREFIX) && !x.archived) ?? fail(Ts(`нет открытого пузыря «Что нового в Claude» ${id}`, `no open "What's new in Claude" bubble ${id}`));
+  let d;
+  try {
+    d = JSON.parse(raw);
+  } catch (e) {
+    fail(Ts(`разбор — не JSON: ${e.message}`, `the digest is not JSON: ${e.message}`));
+  }
+  const tldr = String(d.tldr ?? '').trim();
+  const points = (Array.isArray(d.points) ? d.points : []).map((x) => String(x).trim()).filter(Boolean);
+  const offers = Array.isArray(d.offers) ? d.offers : [];
+  if (!tldr || tldr.length > 160) fail(Ts('нужен tldr — фраза-итог до 160 знаков', 'tldr is needed — a summary line up to 160 characters'));
+  if (!points.length || points.length > 3) fail(Ts('points — от одного до трёх пунктов простыми словами: что изменилось для пользователя', 'points — one to three items in plain words: what changed for the user'));
+  if (offers.length > 3) fail(Ts('предложений — не больше трёх: лучшее, что стоит взять в Экран', 'no more than three offers: the best of what is worth taking into Ekran'));
+  const every = allBubbles(g);
+  const st = newsState();
+  const known = { ...(st.offers ?? {}) };
+  for (const x of offers) {
+    if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(String(x.id ?? ''))) fail(Ts(`у предложения нужен id пузыря латиницей через дефис: ${JSON.stringify(x.id)}`, `an offer needs a bubble id in latin letters with hyphens: ${JSON.stringify(x.id)}`));
+    if (every.some((y) => y.id === x.id) || offers.filter((y) => y.id === x.id).length > 1) fail(Ts(`пузырь ${x.id} уже есть — дай другой id`, `bubble ${x.id} already exists — give another id`));
+    if (!String(x.title ?? '').trim() || !String(x.summary ?? '').trim()) fail(Ts(`у предложения ${x.id} нужны title (два-пять слов: что будет сделано) и summary`, `offer ${x.id} needs title (two to five words: what will be done) and summary`));
+    if (x.category && !g.categories.some((c) => c.id === x.category)) fail(Ts(`нет вида работы ${x.category}`, `no kind of work ${x.category}`));
+  }
+  const file = path.join(F.reports, `${id}.json`);
+  const r = read(file, null) ?? { bubbleId: id, blocks: [], lastId: 0, log: [] };
+  const at = now();
+  let last = r.lastId ?? r.blocks.length;
+  const nid = () => `b${++last}`;
+  // разбор можно повторить: прежние вопросы и прежний рисунок Claude заменяются, рисунок версий остаётся
+  const isVersions = (x) => x.type === 'art' && /^(Версии Claude на этом Mac|Claude versions on this Mac)$/.test(x.caption ?? '');
+  const newArt = typeof d.art === 'string' && d.art.trim();
+  const blocks = r.blocks.filter((x) => !(x.type === 'needs' && (x.items ?? []).some((q) => String(q.id).startsWith(NEWS_Q))) && !(newArt && x.type === 'art' && !isVersions(x)));
+  const nextI = blocks.findIndex((x) => x.type === 'text' && /^(Что дальше|What next|Главное|The main thing)$/.test(x.title ?? ''));
+  const pointsBlock = { id: nextI >= 0 ? blocks[nextI].id : nid(), type: 'text', title: T('Главное', 'The main thing'), md: points.map((x) => `- ${x}`).join('\n'), addedAt: at, changedAt: at };
+  if (nextI >= 0) blocks[nextI] = pointsBlock;
+  else blocks.unshift(pointsBlock);
+  if (newArt) {
+    const versions = blocks.find(isVersions);
+    if (versions) versions.role = 'more';
+    blocks.unshift({ id: nid(), type: 'art', html: d.art, addedAt: at, changedAt: at });
+  }
+  if (offers.length) {
+    const opts = NEWS_OPTIONS();
+    blocks.splice(blocks.findIndex((x) => x === pointsBlock) + 1, 0, {
+      id: nid(),
+      type: 'needs',
+      items: offers.map((x) => ({ id: `${NEWS_Q}${x.id}`, question: String(x.question ?? '').trim() || T(`«${x.title}» — берём?`, `“${x.title}” — take it?`), hint: String(x.summary).trim(), options: opts })),
+      addedAt: at,
+      changedAt: at,
+    });
+    for (const x of offers) known[`${NEWS_Q}${x.id}`] = { news: id, id: x.id, title: String(x.title).trim(), summary: String(x.summary).trim(), category: x.category ?? null, weight: Math.min(5, Math.max(1, Number(x.weight) || 2)) };
+  }
+  write(file, { ...r, tldr, form: offers.length ? 'choice' : 'summary', updatedAt: at, blocks, lastId: last, log: [...(r.log ?? []), { at, what: T('Выжимка Claude и что взять в Экран', "Claude's summary and what to take into Ekran"), changed: blocks.filter((x) => x.changedAt === at).map((x) => x.id) }] });
+  const was = b.status;
+  if (offers.length) {
+    b.status = 'waiting';
+    b.needs = T('Что из нового Claude берём в Экран?', 'What from the new Claude do we take into Ekran?');
+  } else {
+    b.status = 'done';
+    delete b.needs;
+  }
+  (b.history ??= []).push({ at, type: 'status', from: was, to: b.status, by: 'claude', note: T('выжимка написана', 'summary written') });
+  b.updatedAt = at;
+  g.updatedAt = at;
+  write(F.graph, g);
+  saveNews({ offers: known, ...(st.open?.id === id ? { open: null } : {}) });
+  return { offers: offers.length, status: b.status };
+}
+/** Ответы на кнопки разбора: Берём — задача в очередь, В идеи — на страницу «Идеи», Убрать — ничего. Все ответы есть — пузырь уходит на Изнанку. */
+function newsApply() {
+  const st = newsState();
+  const offers = st.offers ?? {};
+  if (!Object.keys(offers).length) return [];
+  const pending = (read(F.comments, []) ?? []).some((c) => c.author === 'user' && offers[c.answerTo] && !offers[c.answerTo].done);
+  if (!pending) return [];
+  let release = () => {};
+  try {
+    release = acquire(DATA, 'ответы «Что нового в Claude»', 3000);
+  } catch {
+    return []; // данные пишет другая команда: применим в следующий раз
+  }
+  try {
+    const g = loadGraph();
+    const comments = loadComments();
+    const at = now();
+    const opts = NEWS_OPTIONS();
+    const applied = [];
+    for (const [qid, x] of Object.entries(offers)) {
+      if (x.done) continue;
+      const a = comments.filter((c) => c.author === 'user' && c.answerTo === qid && c.bubbleId === x.news).at(-1);
+      if (!a) continue;
+      const i = opts.indexOf(String(a.text).trim());
+      const v = i >= 0 ? ['take', 'idea', 'drop'][i] : /^(бер|take)/i.test(a.text) ? 'take' : /^(в иде|to idea|idea)/i.test(a.text) ? 'idea' : /^(убра|drop)/i.test(a.text) ? 'drop' : null;
+      if (!v) continue;
+      a.read = true;
+      x.done = v;
+      const news = g.bubbles.find((y) => y.id === x.news);
+      if (v !== 'drop' && !allBubbles(g).some((y) => y.id === x.id)) {
+        const note = v === 'take' ? T('Берём — из «Что нового в Claude»', 'Take it — from "What\'s new in Claude"') : T('В идеи — из «Что нового в Claude»', 'To ideas — from "What\'s new in Claude"');
+        g.bubbles.push({ id: x.id, title: x.title, summary: x.summary, category: x.category && g.categories.some((c) => c.id === x.category) ? x.category : (g.categories.find((c) => c.id === 'build')?.id ?? g.categories[0]?.id), ...(news?.topic ? { topic: news.topic } : {}), status: v === 'take' ? 'new' : 'idea', weight: x.weight ?? 2, createdAt: at, updatedAt: at, history: [{ at, type: 'created', by: 'user', note }] });
+        g.links.push({ from: x.id, to: x.news, kind: 'continues' });
+      }
+      if (news) (news.history ??= []).push({ at, type: 'note', by: 'user', note: `${x.id}: ${a.text}` });
+      applied.push({ id: x.id, v });
+    }
+    // по пузырю новостей ответили на всё — он своё сделал: на Изнанку, как карточка недели
+    for (const news of g.bubbles.filter((y) => String(y.id).startsWith(NEWS_PREFIX) && !y.archived)) {
+      const mine = Object.values(offers).filter((x) => x.news === news.id);
+      if (!mine.length || mine.some((x) => !x.done)) continue;
+      const reason = T('разбор «Что нового в Claude» закончен: ответы применены', 'the "What\'s new in Claude" review is finished: answers applied');
+      if (news.status !== 'done') (news.history ??= []).push({ at, type: 'status', from: news.status, to: 'done', by: 'screen' }), (news.status = 'done');
+      news.archived = { at, by: 'claude', reason };
+      (news.history ??= []).push({ at, type: 'archived', by: 'screen', note: reason });
+      delete news.needs;
+      news.updatedAt = at;
+      for (const [q, x] of Object.entries(offers)) if (x.news === news.id) delete offers[q];
+    }
+    if (!applied.length) return [];
+    g.updatedAt = at;
+    write(F.graph, g);
+    write(F.comments, comments);
+    saveNews({ offers });
+    return applied;
+  } finally {
+    release();
+  }
+}
+/** Строка сводки — только пока пузырь новостей ждёт разбора. */
+function newsLine(g) {
+  if (!newsHome()) return '';
+  const b = newsOpen(g);
+  return b ? Ts(`ЧТО НОВОГО В CLAUDE: пузырь ${b.id} (${b.summary}). Разбери, когда дойдёт очередь: screen claude-news help.`, `WHAT'S NEW IN CLAUDE: bubble ${b.id} (${b.summary}). Sort it out when its turn comes: screen claude-news help.`) : '';
+}
+const NEWS_HELP = () =>
+  Ts(
+    `Что нового в Claude — только в материнском Экране.
+  claude-news check [--force]   проверить сейчас (сама идёт в фоне в начале разговора, раз в сутки)
+  claude-news digest <пузырь> <файл.json>|-   разбор: {"tldr":"…","points":["…"],"art":"<рисунок>","offers":[{"id":"…","title":"…","summary":"…","question":"…"}]}
+  claude-news apply             применить ответы на кнопки (сам делает сторож и начало разговора)
+Разбор: прочитай свёрнутый список (screen show <пузырь>, отчёт), выбери главное для пользователя.
+  points — до трёх пунктов простыми словами: что изменилось для него, без названий настроек.
+  art — свой рисунок кодом в цветах экрана: сама новая вещь, не плашки.
+  offers — до трёх предложений, что взять в Экран: id нового пузыря, title (два-пять слов), summary, question.
+Кнопки «Берём / В идеи / Убрать» под каждым применяет программа; разговор ради них не будится.`,
+    `What's new in Claude — only in the home Ekran.
+  claude-news check [--force]   check now (runs by itself in the background at the start of a conversation, once a day)
+  claude-news digest <bubble> <file.json>|-   the digest: {"tldr":"…","points":["…"],"art":"<drawing>","offers":[{"id":"…","title":"…","summary":"…","question":"…"}]}
+  claude-news apply             apply the button answers (the watcher and the conversation start do it themselves)
+Digest: read the folded list (screen show <bubble>, the report), pick what matters to the user.
+  points — up to three items in plain words: what changed for the user, no setting names.
+  art — your own drawing in code in the screen colours: the new thing itself, not boxes.
+  offers — up to three suggestions of what to take into Ekran: the new bubble's id, title (two to five words), summary, question.
+The program applies "Take it / To ideas / Drop" under each; the conversation is not woken for them.`,
+  );
 const T = (ru, en) => (screenLang() === 'en' ? en : ru);
 /**
  * То же для подсказок, которые программа печатает Claude (сводка, подсказка на сообщение, конец хода, ответы команд).
@@ -2212,6 +2893,8 @@ function liveMarks() {
   for (const h of Object.values(cur.helpers ?? {})) bump(h?.bubble, atOf(h));
   for (const h of [read(F.helpers, [])].flat()) bump(h?.bubble, h?.at);
   for (const c of [read(F.chats, [])].flat()) bump(c?.bubble, c?.at);
+  // отдельный чат только что запущен (chat link) и ещё не сделал шага — его задача не брошена
+  for (const c of [read(F.sidechats, [])].flat()) bump(c?.bubble, c?.since);
   return { by, main };
 }
 /** Задачи «в работе», по которым никто ничего не делал IDLE_MIN минут. Пока главный чат действует — не трогаем: он разберётся в конце хода. */
@@ -2223,6 +2906,26 @@ function staleWorking(g, minutes = IDLE_MIN) {
   return g.bubbles.filter((b) => !b.archived && b.status === 'working' && !b.autopilot?.on && t - Math.max(+new Date(b.updatedAt) || 0, by.get(b.id) ?? 0) >= lim);
 }
 /** Вернуть брошенные задачи в очередь: статус «новая» и строка в истории, почему. */
+// «Claude вернётся сам» и «нужно твоё действие» одновременно — противоречие: раз Claude вернётся к сроку сам,
+// от пользователя ничего не нужно (пузырь later-hide, снимок из проекта 07.12.2026). Такая задача — «новая» до срока.
+function laterClash(g, t = Date.now()) {
+  return g.bubbles.filter((b) => !b.archived && b.remind?.who === 'claude' && !b.reminded && +new Date(b.remind.at) > t && (b.status === 'waiting' || b.status === 'blocked'));
+}
+function healLater(g, list) {
+  const at = now();
+  for (const b of list) {
+    (b.history ??= []).push({ at, type: 'status', from: b.status, to: 'new', by: 'screen', note: T('Claude вернётся к задаче сам — от тебя ничего не нужно', 'Claude comes back to the task by itself — nothing is needed from you') });
+    b.status = 'new';
+    delete b.needs;
+    delete b.noButtons;
+    b.updatedAt = at;
+  }
+  if (list.length) {
+    g.updatedAt = at;
+    write(F.graph, g);
+  }
+  return list.map((b) => b.id);
+}
 function resetIdle(g, ids, why) {
   const at = now();
   const out = [];
@@ -2507,6 +3210,67 @@ const OBEY_CHECKS = [
       return last && Date.now() - last > 2 * 86400e3 ? T('висит «в работе» больше двух суток', 'stuck "in progress" for over two days') : null;
     } },
 ];
+/* ───────────── кандидаты в скиллы (пузырь skill-mining, 07.12.2026) ─────────────
+   Дело, которое повторилось три раза и больше в этом экране и подключённых проектах, — кандидат в свой скилл Claude.
+   Программа находит и рисует, Claude смотрит каждого: одно ли это дело, пишет черновик; пользователь решает кнопками. */
+const SKILLS_FILE = () => path.join(DATA, 'skills.json');
+/** Учёт пользования скиллами — один на все проекты, рядом с полкой версий (его пишет хук now --hook). */
+const SKILLS_USED = () => path.join(path.dirname(RELEASES), 'skills-used.json');
+const SKILLS_DIR = () => path.join(process.env.HOME || os.homedir(), '.claude', 'skills');
+const skillPlaces = () => [{ name: 'here', title: T('Этот Экран', 'This Ekran'), data: DATA }, ...moveTargets()];
+const skillState = () => {
+  const v = safeJson(SKILLS_FILE(), null);
+  return { cands: Array.isArray(v?.cands) ? v.cands : [], offered: v?.offered && typeof v.offered === 'object' ? v.offered : {} };
+};
+/** Запись о кандидате, если он уже встречался: те же задачи хотя бы наполовину. */
+const knownSkill = (st, c) => st.cands.find((r) => shareOf(r.members ?? [], c.members.map(memberKey)) >= 0.5) ?? null;
+const TRANSLIT = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
+const skillSlug = (s) =>
+  String(s)
+    .toLowerCase()
+    .replace(/[а-яё]/g, (c) => TRANSLIT[c] ?? '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .split('-')
+    .slice(0, 4)
+    .join('-') || 'skill';
+/** Строка кандидата для списка и для «Входящих». */
+const skillLine = (c, i, mark = '') => {
+  const by = new Map();
+  for (const x of c.members) by.set(x.placeTitle, (by.get(x.placeTitle) ?? 0) + 1);
+  return Ts(
+    `  ${i + 1}. «${c.label}» — ${timesRu(c.members.length)} (${[...by].map(([p, n]) => `${p} ${n}`).join(', ')})${c.mistakes.length ? `, ошибок без скилла: ${c.mistakes.length}` : ''}${mark}\n     ключ: ${c.key}; задачи: ${c.members.slice(-4).map((x) => x.title).join(' / ')}`,
+    `  ${i + 1}. "${c.label}" — ${c.members.length} times (${[...by].map(([p, n]) => `${p} ${n}`).join(', ')})${c.mistakes.length ? `, mistakes without a skill: ${c.mistakes.length}` : ''}${mark}\n     key: ${c.key}; tasks: ${c.members.slice(-4).map((x) => x.title).join(' / ')}`,
+  );
+};
+/** Свой скилл, которым месяц не пользовались и о котором ещё не спрашивали в этот месяц. */
+const idleSkills = (st = skillState()) => {
+  const t = Date.now();
+  return mySkills(SKILLS_DIR(), skillsUsed(SKILLS_USED()), t).filter((s) => s.idle && !(st.offered[s.name] && t - +new Date(st.offered[s.name]) < SKILL_IDLE_DAYS * 864e5));
+};
+/**
+ * Раздел для «Входящих» при update --all: новые кандидаты (не больше пяти) и скиллы без дела месяц.
+ * Названные запоминаются: в следующий раз их не повторяем. Пусто — null.
+ */
+function skillsAutoText() {
+  const st = skillState();
+  const fresh = mineSkills(skillPlaces()).filter((c) => !knownSkill(st, c)).slice(0, 5);
+  const idle = idleSkills(st);
+  if (!fresh.length && !idle.length) return null;
+  const at = now();
+  write(SKILLS_FILE(), { cands: [...st.cands, ...fresh.map((c) => ({ key: c.key, label: c.label, members: c.members.map(memberKey), at, state: 'listed' }))], offered: { ...st.offered, ...Object.fromEntries(idle.map((s) => [s.name, at])) } });
+  const out = [];
+  if (fresh.length)
+    out.push(
+      T(
+        `Кандидаты в скиллы — дела, которые повторились ${SKILL_MIN} раза и больше. Посмотри задачи каждого: одно ли это дело. Одно — сначала screen skills add <ключ> --web "2-3 английских слова": Экран сам ищет готовое (GitHub, маркетплейсы плагинов) и кладёт в пузырь; готовое лучше — пузырь спросит «Ставим готовое / Делаем своё / В идеи», черновик не пиши. Готового нет — screen skills draft <пузырь> <SKILL.md> (вопрос «Берём / В идеи / Убрать»). Не одно — screen skills skip <ключ> --why "…".\n`,
+        `Skill candidates — jobs repeated ${SKILL_MIN} times or more. Look at each one's tasks: is it really one job? Yes — first screen skills add <key> --web "2-3 English words": Ekran itself searches for a ready one (GitHub, plugin marketplaces) and puts it in the bubble; a better ready one — the bubble asks "Install it / Make our own / To ideas", write no draft. None — screen skills draft <bubble> <SKILL.md> (asks "Take it / To ideas / Drop"); no — screen skills skip <key> --why "…".\n`,
+      ) + fresh.map((c, i) => skillLine(c, i)).join('\n'),
+    );
+  if (idle.length) out.push(T(`Свои скиллы, которыми месяц не пользовались: ${idle.map((s) => s.name).join(', ')}. Предложи убрать — пузырь с вопросом «Убрать / Оставить»; «Убрать» — переложи папку скилла в ~/.claude/skills-off/, не удаляй.`, `Own skills unused for a month: ${idle.map((s) => s.name).join(', ')}. Offer to remove them — a bubble asking "Remove / Keep"; on "Remove" move the skill folder to ~/.claude/skills-off/, do not delete it.`));
+  return out.join('\n\n');
+}
+
 /** Обход сам идёт только у основного Экрана (того, что забирает замечания проектов), не в копии и не в пробной папке. */
 const obeyHome = () => {
   try {
@@ -2558,7 +3322,12 @@ function obeyText() {
   if (!notes?.items?.length) return '';
   return [
     Ts(`ЗАМЕЧАНИЯ ЭКРАНА (${notes.items.length}): обход нашёл, где ты нарушил правила пользователя. Почини эти отчёты дописью (screen report <id> … --what) и больше так не делай:`, `EKRAN'S REMARKS (${notes.items.length}): the check found where you broke the user's rules. Fix these reports with an addition (screen report <id> … --what) and don't do it again:`),
-    ...notes.items.slice(0, 8).map((x) => `  ${x.bubble}: ${x.what}${x.rule ? Ts(` (правило ${x.rule}: ${x.said})`, ` (rule ${x.rule}: ${x.said})`) : ` (${x.said})`}`),
+    // одинаковое замечание — одной строкой со списком пузырей: правило больше не повторяется восемь раз подряд (ek-budget, 12.12.2026)
+    ...[...notes.items.reduce((m, x) => m.set(`${x.what}\n${x.rule ?? ''}\n${x.said ?? ''}`, [...(m.get(`${x.what}\n${x.rule ?? ''}\n${x.said ?? ''}`) ?? []), x]), new Map()).values()].slice(0, 8).map((xs) => {
+      const x = xs[0];
+      const ids = xs.slice(0, 10).map((y) => y.bubble).join(', ') + (xs.length > 10 ? Ts(` и ещё ${xs.length - 10}`, ` and ${xs.length - 10} more`) : '');
+      return `  ${ids}: ${x.what}${x.rule ? Ts(` (правило ${x.rule}: ${x.said})`, ` (rule ${x.rule}: ${x.said})`) : ` (${x.said})`}`;
+    }),
   ].join('\n');
 }
 
@@ -2672,7 +3441,7 @@ async function selfcheckRun() {
       if (!b) {
         const p = (n) => String(n).padStart(2, '0');
         const d = new Date();
-        let id = `alarm-${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+        let id = `fail-${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
         while (allBubbles(g).some((x) => x.id === id)) id += 'x';
         b = { id, title: T('Сломалось: проверки не проходят', 'Broken: self-checks are failing'), summary, category: g.categories.find((c) => c.id === 'build')?.id ?? g.categories[0].id, status: 'new', weight: 5, alarm: true, createdAt: at, updatedAt: at, history: [{ at, type: 'created', by: 'screen' }] };
         g.bubbles.push(b);
@@ -3277,15 +4046,55 @@ const commands = {
       { type: 'timeline', title: T('План', 'Plan'), items: steps.map(planStep) },
       { type: 'needs', items: [{ id: qid, question: T('Одобрить план?', 'Approve the plan?'), hint: [T('Что может пойти не так:', 'What could go wrong:'), ...risk.map((x) => `— ${x}`)].join('\n'), options: T(['Одобрить', 'Поправить'], ['Approve', 'Change it']) }] },
     ];
-    const body = prev ? { tldr, add: blocks.map((x) => ({ first: true, ...x })).reverse() } : { form: 'process', tldr, blocks };
+    // новый план заменяет прежний: старая сценка, старая полоска плана и неотвеченный вопрос «Одобрить» уходят, а не копятся
+    // (сценка задвоилась в отчёте, пузырь superpowers-use, 11.12.2026)
+    const SCENE = ['Как это будет выглядеть', 'How it will look'];
+    const stale = (prev?.blocks ?? [])
+      .filter((x) => (scene && x.type === 'art' && SCENE.includes(x.caption)) || (x.type === 'timeline' && /^(План|Plan)$/.test(x.title ?? '')) || (x.type === 'needs' && x.items?.some((q) => /^q-plan-/.test(q.id ?? ''))))
+      .map((x) => x.id);
+    const body = prev ? { tldr, add: blocks.map((x) => ({ first: true, ...x })).reverse(), ...(stale.length ? { drop: stale } : {}) } : { form: 'process', tldr, blocks };
     const tmp = path.join(os.tmpdir(), `screen-plan-${process.pid}.json`);
     fs.writeFileSync(tmp, JSON.stringify(body));
     try {
-      commands.report({ pos: [id, tmp], opt: prev ? { what: T('План на одобрение', 'A plan for approval') } : {} });
+      commands.report({ pos: [id, tmp], opt: prev ? { what: T('План на одобрение', 'A plan for approval'), ...(stale.length ? { rewrite: T('новый план заменил прежний', 'a new plan replaced the old one') } : {}) } : {} });
     } finally {
       fs.rmSync(tmp, { force: true });
     }
     commands.status({ pos: [id, 'waiting'], opt: { needs: T('Одобрить план?', 'Approve the plan?') } });
+    if (memoExists('plan-steps'))
+      console.log(Ts('памятка ekran:plan-steps: у шага — «что получит — что меняем; проверка: как»; после «Одобрить» шаги веди помощниками (ekran:helper-per-step) и отмечай по мере работы', 'memo ekran:plan-steps: a step is "what the person gets — what changes; check: how"; after «Approve» run the steps through helpers (ekran:helper-per-step) and tick them as you go'));
+  },
+  /**
+   * Памятка на пузыре (решение 330): какая из четырёх памяток (skills/ плагина) ведёт задачу и на каком она шаге.
+   *   memo <id>                    подобрать самому по названию и весу (так делает begin)
+   *   memo <id> <имя> [--step N]   поставить памятку и шаг;   memo <id> --step N   только шаг;   memo <id> off   снять
+   */
+  memo({ pos, opt }) {
+    const [id, name] = pos ?? [];
+    if (!id) fail(Ts(`screen memo <id> [${Object.keys(MEMOS).join('|')}|off] [--step N]`, `screen memo <id> [${Object.keys(MEMOS).join('|')}|off] [--step N]`));
+    const g = loadGraph();
+    const b = find(g, id);
+    const cmd = read(path.join(DATA, 'attached.json'), null)?.cmd ?? 'node screen/tools/screen.mjs';
+    const at = now();
+    if (name === 'off') {
+      delete b.memo;
+      b.updatedAt = g.updatedAt = at;
+      write(F.graph, g);
+      return console.log(Ts(`${id}: памятка снята`, `${id}: memo removed`));
+    }
+    if (name && !MEMOS[name]) fail(Ts(`памятки «${name}» нет; есть: ${Object.keys(MEMOS).join(', ')}`, `there is no memo "${name}"; there are: ${Object.keys(MEMOS).join(', ')}`));
+    const pick = name ?? (opt.step != null ? b.memo?.name : null) ?? memoFor(b);
+    if (!pick || !memoExists(pick)) {
+      if (!opt.auto) console.log(Ts(`${id}: памятка не нужна — задача не про поломку и не большая`, `${id}: no memo needed — not a breakage and not a big task`));
+      return;
+    }
+    const of = MEMOS[pick].steps;
+    const step = opt.step != null ? Math.max(0, Math.min(of, Math.round(Number(opt.step)) || 0)) : b.memo?.name === pick ? (b.memo.step ?? 0) : 0;
+    const fresh = b.memo?.name !== pick;
+    b.memo = { name: pick, step, of, at };
+    b.updatedAt = g.updatedAt = at;
+    write(F.graph, g);
+    if (fresh || !opt.auto) console.log(opt.step != null && !fresh ? Ts(`${id}: памятка «${MEMOS[pick].ru}», шаг ${step} из ${of}`, `${id}: memo "${MEMOS[pick].en}", step ${step} of ${of}`) : memoLine(pick, id, cmd, screenLang() !== 'en'));
   },
   due({ pos, opt }) {
     // Срок (решение 248): screen due <id> "пт" | "2026-12-05" | --off. Задачу не прячет, только показывает, сколько осталось.
@@ -3323,10 +4132,18 @@ const commands = {
     const every = typeof opt.every === 'string' ? opt.every : undefined;
     if (every && !['day', 'weekdays', 'week', 'month'].includes(every)) fail('--every: day, weekdays, week или month');
     // --news — «Спрятать до…»: пузырь вернётся раньше, если по нему будет новое от Claude (отчёт, ответ, статус)
+    // Claude вернётся сам — значит, от пользователя ничего не нужно: «ждёт тебя» / «нужно действие» снимаются (пузырь later-hide)
+    const unwait = opt.claude && (b.status === 'waiting' || b.status === 'blocked');
+    if (unwait) {
+      (b.history ??= []).push({ at: now(), type: 'status', from: b.status, to: 'new', by: 'claude', note: T('Claude вернётся к задаче сам — от тебя ничего не нужно', 'Claude comes back to the task by itself — nothing is needed from you') });
+      b.status = 'new';
+      delete b.needs;
+      delete b.noButtons;
+    }
     b.remind = { at: when.toISOString(), who: opt.claude ? 'claude' : 'me', ...(every ? { every } : {}), ...(typeof opt.note === 'string' ? { note: opt.note.slice(0, 200) } : {}), ...(opt.news && !opt.claude ? { news: true } : {}), setAt: now() };
     b.updatedAt = g.updatedAt = now();
     write(F.graph, g);
-    console.log(`${id}: напомню ${opt.claude ? 'себе (Claude)' : 'тебе'} ${when.toLocaleString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${every ? `, потом ${{ day: 'каждый день', weekdays: 'по будням', week: 'каждую неделю', month: 'каждый месяц' }[every]}` : ''}${b.remind.news ? ' или раньше, если по нему будет новое' : ''}. Срабатывает, пока запущен экран.`);
+    console.log(`${id}: напомню ${opt.claude ? 'себе (Claude)' : 'тебе'} ${when.toLocaleString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${every ? `, потом ${{ day: 'каждый день', weekdays: 'по будням', week: 'каждую неделю', month: 'каждый месяц' }[every]}` : ''}${b.remind.news ? ' или раньше, если по нему будет новое' : ''}. Срабатывает, пока запущен экран.${unwait ? ' Статус — «новая»: от пользователя ничего не нужно, «ждёт» снято.' : ''}`);
   },
   chats({ pos, opt }) {
     // Прошлые разговоры этого проекта с Claude — чтобы разложить их пузырями (первый запуск или по просьбе).
@@ -3354,8 +4171,8 @@ const commands = {
     console.log(`${c.id} · ${String(c.first).slice(0, 16)} → ${String(c.last).slice(0, 16)} · ${c.prompts.length} ${plural(c.prompts.length, 'просьба', 'просьбы', 'просьб')}${c.prompts.length > max ? ` (первые ${max}; все — --all)` : ''}\n`);
     c.prompts.slice(0, max).forEach((p, i) => console.log(`${i + 1}. [${String(p.at).slice(5, 16).replace('T', ' ')}] ${p.text.length > 600 ? `${p.text.slice(0, 600)}…` : p.text}\n`));
   },
-  help() {
-    console.log(`screen — команды Экрана Claude
+  help({ pos } = { pos: [] }) {
+    const full = `screen — команды Экрана Claude
 
 Читать
   prime                       сводка графа для начала сессии
@@ -3368,6 +4185,7 @@ const commands = {
   hubs [--n 8]                самые связанные пузыри
   chats [<id>] [--done] [--all] прошлые разговоры проекта с Claude — разложить их пузырями
   plan <id> "шаг 1" "шаг 2" … --risk "что может пойти не так" [--scene <файл.html>] [--tldr "…"]   план большой задачи на одобрение: шаги, строка риска и вопрос «Одобрить план?»
+  memo <id> [find-cause|plan-steps|helper-per-step|check-before-done|off] [--step N]   памятка на пузыре (скиллы плагина из Superpowers): begin подбирает её сам; --step — на каком она шаге
   remind <id> "завтра 10:00" [--claude] [--every week] [--note "…"] [--news] | --off   напоминание на пузыре (тебе или Claude себе); --news — вернуть раньше, если по нему будет новое
   goal <id> "Шаг: подробности" "…" … [--limit N] [--free 2,3]   цель для автопилота: 2–10 пузырей-шагов цепочкой и вопрос «Запустить автопилот?»; --free — шаги, которые не ждут предыдущего: их отдаёшь помощникам одновременно (до трёх)
   due <id> "пт" | --off        срок, к которому успеть: задачу не прячет, плашка считает дни
@@ -3378,12 +4196,13 @@ const commands = {
            [--status new] [--needs "…"] [--demo]
            --status idea — идея (страница «Идеи»): только когда пользователь сам сказал «запиши как идею» или нажал «В идеи». Своё предложение — пузырём на граф
   begin <id> [те же поля, что у add, для нового] [--msg m-xxx [--frag "…"]] [--idle]   начать задачу одной командой: пузырь, слова пользователя, «в работе», фокус
-  finish <id> [<файл отчёта>|-] [--what "…"] [--note "…"] [--needs "…" | --blocked "что мешает"] [--unverified "…"] [--no-picture "…"]   закончить одной командой: отчёт, статус (done, с --needs — waiting), проверка
+  finish <id> [<файл отчёта>|-] [--what "…"] [--note "…"] [--needs "…" | --blocked "что мешает"] [--unverified "…"] [--no-picture "…"] [--plan-done | --plan-left "…"]   закончить одной командой: отчёт, статус (done, с --needs — waiting), проверка
   set <id> [--title …] [--summary …] [--category …] [--sub …] [--weight …] [--quote …] [--needs …] [--pin] [--unpin]
   status <id> <${STATUS.join('|')}> [--note "…"] [--needs "…"] [--unverified "почему"] [--no-buttons "почему"]   (waiting — только когда в отчёте есть вопрос с кнопками)
            done требует отчёта с блоком «Что проверено и как» (checklist, хотя бы один сделанный пункт); форма answer — без него
   note <id> "текст"           запись в историю без смены статуса
   link <откуда> <куда> <${KINDS.join('|')}> [--guess]     unlink <откуда> <куда>      (--guess — связь додумана)
+  claude-news [check|digest|apply|help]   что нового в Claude (только материнский Экран): раз в сутки сама проверяет версии на Mac и заводит пузырь; digest — твоя выжимка и предложения; подробно: claude-news help
   ideas [tidy|week|rebuild|keep <идея> <пузырь>]   идеи (страница «Идеи»): возраст и что на разбор; tidy — старые (30 дней) на Изнанку и ответы карточки недели; week — «Три идеи недели» сейчас; rebuild — пересобрать открытую карточку недели; keep — «это не повтор»
   archive <id> [--reason "…"]  убрать на Изнанку (только отменённое и устаревшее; готовое принимает пользователь)
   restore <id>                вернуть с Изнанки (в том числе из archive.json)
@@ -3402,8 +4221,13 @@ const commands = {
 Сообщения
   message <файл|-> [--source voice|text] [--attach "описание вложения"]   → печатает id (обычно не нужна: сообщение сохраняет хук)
   question <пузырь> <id вопроса> keep|drop|later --why "…"   пользователь написал, не ответив на вопрос: keep — всё ещё нужен (снова над полем, с причиной), drop — неактуален
+  templates [--days N] [--json]          шаблоны отчёта по формам и советы: новая форма, шаблон получше
   nobubble <id сообщения> "почему"      сообщению не нужен пузырь
   feedback "…" --msg <id сообщения>      «без пузыря, сразу разработчику»: записать разработчику и отметить сообщение
+  skills [--all] [--json]     кандидаты в скиллы: дела, которые повторились 3 раза и больше в этом экране и подключённых проектах (проекты только читаются)
+  skills add <№|ключ…> [--like "слова"] [--ids место/id,…] [--drop место/id,…] [--label …] [--draft SKILL.md] [--web "english words" | --no-web]   пузырь «Кандидат в скилл»: сначала сам ищет готовое (GitHub, маркетплейсы), рисунок и вопрос
+  skills web <пузырь> [--web "слова"]   повторить поиск готового в пузыре кандидата
+  skills draft <пузырь> <SKILL.md> | skip <№|ключ> --why "…" | used | auto   черновик в пузырь; «не одно дело»; когда пользовались своими скиллами; что кладёт update --all
   obey [--into <пузырь>] [--days N] [--dry] [--json]   обход «слушаются ли проекты»: ищет в отчётах всех проектов нарушения правил пользователя; замечание — в Экран проекта (его сводка), новое — во «Входящие» здесь; --into — таблица в отчёт пузыря (запоминается)
   drop-message <id> "почему"          убрать из «Входящих» то, что сохранилось по ошибке (не слова пользователя)
   fragment <id сообщения> <пузырь> --quote "точная цитата"  |  --from "начало" --to "конец" [--guess "почему"]
@@ -3448,7 +4272,7 @@ const commands = {
                                Программа берётся с полки версий; --live — прямо из рабочей папки
   detach [папка проекта]       снять: убрать только своё (хуки, разрешение, короткую команду, запуск), данные оставить
   plugin-on --project <папка>  включить экран в проекте из плагина Claude Code (зовёт ekran start; docs/plugin.md)
-  publish [--note "что нового"]  положить нынешнюю программу на полку версий (только из рабочей папки; нужны записанные правки, самопроверка и заметка этой версии в docs/whats-new.json)
+  publish [--note "что нового"]  положить нынешнюю программу на полку версий (только из рабочей папки; нужны записанные правки и самопроверка; --note — что нового простыми словами через «;»)
   versions                     что лежит на полке и какая версия стоит на этом экране
   usage [--days 7] | clear     как пользовались экраном: сводка журнала действий (без текста, только на этом компьютере)
   limits [--fresh] [--json]    сколько лимитов Claude берёт сам Экран: сегодня и за 7 дней, по журналам разговоров этого проекта (считается не чаще раза в 10 минут; --fresh — сейчас)
@@ -3469,7 +4293,8 @@ const commands = {
   compact [--days 14] [--dry]   пузыри, которые лежат на Изнанке дольше N дней, уезжают в archive.json
   pulse, stop-check            для хуков Claude Code (.claude/settings.json)
   codex                        Экран для Codex (OpenAI): AGENTS.md и .codex/hooks.json; хуки человек разрешает один раз
-  antigravity                  Экран для Antigravity (Google): AGENTS.md, .agents/rules/ekran.md и .agents/hooks.json`);
+  antigravity                  Экран для Antigravity (Google): AGENTS.md, .agents/rules/ekran.md и .agents/hooks.json`;
+    console.log(helpText(full, pos?.[0]));
   },
 
   prime({ opt }) {
@@ -3481,7 +4306,58 @@ const commands = {
     } catch (e) {
       tidy = Ts(`уход за идеями не удался: ${String(e.message).slice(0, 160)}`, `ideas upkeep failed: ${String(e.message).slice(0, 160)}`);
     }
-    emit(primeText() + (tidy ? `\n\n${tidy}` : ''), opt.hook);
+    // предел расхода (ek-budget): доля Экрана в лимитах проекта за неделю выше меры — пузырь с разбором, не чаще раза в неделю
+    let spend = '';
+    try {
+      spend = spendAlarm();
+    } catch {
+      /* журналы не прочитались — сводка всё равно нужна */
+    }
+    // что нового в Claude (решение 332): ответы на кнопки — в дело, раз в сутки — проверка в фоне; строка — только пока пузырь ждёт разбора
+    let news = '';
+    try {
+      newsApply();
+      newsKick();
+      news = newsLine(loadGraph());
+    } catch {
+      /* проверка — подсказка: не вышло — сводка без неё */
+    }
+    emit(primeText() + (tidy ? `\n\n${tidy}` : '') + (spend ? `\n\n${spend}` : '') + (news ? `\n\n${news}` : ''), opt.hook);
+  },
+
+  /** Что нового в Claude (решение 332): check — проверить сейчас, digest — разбор Claude, apply — применить ответы на кнопки. */
+  'claude-news'({ pos, opt }) {
+    const sub = pos[0] ?? 'help';
+    if (sub === 'help') return console.log(NEWS_HELP());
+    if (!newsHome()) return console.log(Ts('Что нового в Claude проверяет только материнский Экран (рабочая папка программы): здесь проверки нет.', "What's new in Claude is checked only by the home Ekran (the program's working folder): there is no check here."));
+    if (sub === 'check')
+      return newsCheck({ force: !!opt.force }).then(
+        (r) =>
+          console.log(
+            r.first
+              ? Ts(`запомнил версии: Claude ${r.disk.app ?? '—'}, Claude Code ${r.disk.code ?? '—'}. Расскажу, когда выйдет новая.`, `remembered the versions: Claude ${r.disk.app ?? '—'}, Claude Code ${r.disk.code ?? '—'}. I will tell when a new one comes out.`)
+              : r.same
+                ? Ts(`нового нет: Claude ${r.disk.app ?? '—'}, Claude Code ${r.disk.code ?? '—'}`, `nothing new: Claude ${r.disk.app ?? '—'}, Claude Code ${r.disk.code ?? '—'}`)
+                : r.busy
+                  ? Ts('данные пишет другая команда — проверю в следующий раз', 'another command is writing the data — I will check next time')
+                  : Ts(`${r.merged ? 'дописал в' : 'завёл'} пузырь ${r.bubble}: ${r.what}; изменений Claude Code — ${r.items}, записей ленты — ${r.rss} · ${URL_BASE}/#/b/${r.bubble}`, `${r.merged ? 'added to' : 'created'} bubble ${r.bubble}: ${r.what}; Claude Code changes — ${r.items}, feed entries — ${r.rss} · ${URL_BASE}/#/b/${r.bubble}`),
+          ),
+        (e) => {
+          console.error(Ts(`screen: проверка не удалась (${String(e.message).slice(0, 200)}) — повторится в следующем разговоре`, `screen: the check failed (${String(e.message).slice(0, 200)}) — it will repeat in the next conversation`));
+          process.exitCode = 1;
+        },
+      );
+    if (sub === 'digest') {
+      if (!pos[1]) fail(Ts('какой пузырь: screen claude-news digest <пузырь> <файл.json>|-', 'which bubble: screen claude-news digest <bubble> <file.json>|-'));
+      const raw = !pos[2] || pos[2] === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(path.resolve(pos[2]), 'utf8');
+      const r = newsDigest(pos[1], raw);
+      return console.log(Ts(`выжимка записана${r.offers ? `, предложений: ${r.offers} — пузырь ждёт его кнопок` : ' — предложений нет, пузырь готов'} · ${URL_BASE}/#/b/${pos[1]}`, `summary written${r.offers ? `, offers: ${r.offers} — the bubble waits for the user's buttons` : ' — no offers, the bubble is done'} · ${URL_BASE}/#/b/${pos[1]}`));
+    }
+    if (sub === 'apply') {
+      const a = newsApply();
+      return console.log(a.length ? a.map((x) => `${x.id} → ${{ take: Ts('в очередь', 'into the queue'), idea: Ts('в идеи', 'to ideas'), drop: Ts('убрано', 'dropped') }[x.v]}`).join('\n') : Ts('ответов нет', 'no answers'));
+    }
+    fail(Ts(`нет такого: claude-news ${sub}. Справка: screen claude-news help`, `no such thing: claude-news ${sub}. Help: screen claude-news help`));
   },
 
   /** Идеи (решение 293): `screen ideas` — список с возрастом и что на разбор; tidy — уход сейчас; week — карточка недели сейчас; keep <a> <b> — «не повтор». */
@@ -3562,7 +4438,9 @@ const commands = {
           /* отладочная копия не обязательна */
         }
       }
-      saved = autosave(input);
+      // бриф отдельного чата начинается командой «screen chat <пузырь>» — записываем чат на пузырь сами, не дожидаясь, пока он её выполнит
+      const led = chatFromBrief(input);
+      saved = led ? Ts(`Экран: этот чат ведёт пузырь ${led} — записал сам. Итог клади в этот пузырь; в конце — screen chat off.`, `Ekran: this chat runs bubble ${led} — registered it. Put the result in this bubble; at the end — screen chat off.`) : autosave(input);
       // Уведомление о фоновой задаче — не слово человека: подсказку не печатаем. Таких событий две трети,
       // и каждая подсказка ложилась в память разговора (замер лимитов 01.12.2026). Что сделал человек, скажет сам сторож.
       if (isNotice(input.prompt)) {
@@ -3623,6 +4501,14 @@ const commands = {
         ? Ts(`${id}/${qid}: вопрос снят — ${why}`, `${id}/${qid}: question removed — ${why}`)
         : Ts(`${id}/${qid}: вопрос снова над полем ввода, с причиной — ${why}`, `${id}/${qid}: the question is back above the input, with the reason — ${why}`),
     );
+  },
+
+  // шаблоны отчёта по формам и что обход отчётов советует в них поменять (решение 327)
+  templates({ opt }) {
+    if (opt.json) return console.log(JSON.stringify({ templates: TEMPLATES, hints: templateHints(loadGraph(), Number(opt.days) || 60) }, null, 2));
+    for (const [f, t] of Object.entries(TEMPLATES)) console.log(`${f.padEnd(9)} ${T('начало', 'starts')}: ${t.lead.join(' / ')}${t.need ? T(`; обязательно: ${t.need.join(' / ')}`, `; required: ${t.need.join(' / ')}`) : ''}${t.more.length ? T(`; в «Подробнее»: ${t.more.join(', ')}`, `; into "More": ${t.more.join(', ')}`) : ''}`);
+    const h = templateHints(loadGraph(), Number(opt.days) || 60);
+    console.log(h.length ? `\n${T('Советы обхода', 'Hints')}:\n${h.map((x) => `  ${x.text}`).join('\n')}` : `\n${T('Советов нет: отчёты лежат по шаблонам.', 'No hints: reports follow the templates.')}`);
   },
 
   nobubble({ pos }) {
@@ -3731,7 +4617,7 @@ const commands = {
       return console.log(`правило №${rest[0]} изменено`);
     }
     if (act === 'sync') return syncRulesBubble(), console.log('экран перечитает правила');
-    console.log(rules.length ? rules.map((r, i) => `${i + 1}. ${r.text}${r.iron ? `  [железное: ${r.iron.pattern}]` : ''}${r.quote ? `\n     «${r.quote}»` : ''}`).join('\n') : 'правил пока нет: screen rule add "…" --quote "слова пользователя"');
+    console.log(rules.length ? rules.map((r, i) => `${i + 1}. ${r.text}${r.pending ? `  [ждёт «да» пользователя${r.from ? `, предложено в «${r.from}»` : ''}: пока не действует]` : ''}${r.iron ? `  [железное: ${r.iron.pattern}]` : ''}${r.quote ? `\n     «${r.quote}»` : ''}`).join('\n') : 'правил пока нет: screen rule add "…" --quote "слова пользователя"');
   },
 
   /** Очередь: показать её или задать порядок, в котором возьмёшь новые задачи. Этот порядок пользователь видит цифрами на пузырях. */
@@ -3925,6 +4811,11 @@ const commands = {
         write(rf, rr);
       }
     }
+    // ждём пользователя — значит, «Claude вернётся сам» уже неправда: своё напоминание Claude снимается (пузырь later-hide)
+    if ((to === 'waiting' || to === 'blocked') && b.remind?.who === 'claude' && !b.reminded) {
+      delete b.remind;
+      console.log(Ts(`${b.id}: напоминание «Claude вернётся» снято — теперь задача ждёт пользователя`, `${b.id}: the "Claude returns" reminder is removed — the task now waits for the user`));
+    }
     // «Нужно твоё действие», а в подписи «от тебя ничего» — красная метка без дела (пузырь later-quiet, снимок из проекта 07.12.2026)
     if ((to === 'waiting' || to === 'blocked') && /от\s+тебя\s+ничего|ничего\s+не\s+нужно|nothing\s+(is\s+)?needed\s+from\s+you|nothing\s+for\s+you/i.test(String(b.needs ?? '')))
       fail(Ts(`в подписи «${b.needs}» сказано, что от пользователя ничего не нужно, — значит, это не ${to}. Ждёшь внешнего (лимит, очередь, чужую задачу) — статус new с заметкой: screen status ${b.id} new --note "…"; вернуться к сроку — screen remind ${b.id} "<когда>" --claude`, `the label "${b.needs}" says nothing is needed from the user, so this is not ${to}. Waiting for something external (a limit, a queue, another task) — status new with a note: screen status ${b.id} new --note "…"; to come back on a date — screen remind ${b.id} "<when>" --claude`));
@@ -3958,6 +4849,10 @@ const commands = {
       else if (!r) fail(Ts(`у ${b.id} нет отчёта. Сначала: screen report ${b.id} <файл>. Если отчёт не нужен: --unverified "почему"`, `${b.id} has no report. First: screen report ${b.id} <file>. If no report is needed: --unverified "why"`));
       else if (r.form !== 'answer' && !proof)
         fail(Ts(`в отчёте ${b.id} нет блока проверки. Добавь checklist с заголовком «Что проверено и как» и хотя бы одним сделанным пунктом — или поставь статус с --unverified "почему"`, `the report of ${b.id} has no check block. Add a checklist titled "What was checked and how" with at least one done item — or set the status with --unverified "why"`));
+      // памятка check-before-done (решение 330): «наверно», «должно работать» — это обещание, а не проверка
+      const promise = !unverified && r ? promiseInChecklist(r.blocks) : null;
+      if (promise)
+        fail(Ts(`в «Что проверено» пункт отмечен сделанным, но в нём обещание, а не результат: «${promise.slice(0, 120)}». Запусти проверку сейчас и запиши, что она показала (памятка ekran:check-before-done). Не проверить — пункт done: false.`, `a "What was checked" item is marked done but holds a promise, not a result: "${promise.slice(0, 120)}". Run the check now and write what it showed (memo ekran:check-before-done). Cannot check — make the item done: false.`));
       // правило 4 — объяснять рисунком: готовая задача весом 2+ без единой картинки не закрывается (обход 07.12.2026 нашёл десятки таких)
       if (!unverified && r && r.form !== 'answer' && (b.weight ?? 1) >= 2 && typeof opt['no-picture'] !== 'string' && (r.blocks ?? []).length >= 2 && !(r.blocks ?? []).some((x) => PICTURE.has(x.type)))
         fail(Ts(`в отчёте ${b.id} нет рисунка: объясняй картинкой — блок art (свой рисунок кодом), play, piece или галерея. Правда не нужен — --no-picture "почему"`, `the report of ${b.id} has no picture: explain with one — an art block (your own drawing in code), play, piece or a gallery. If it really is not needed — --no-picture "why"`));
@@ -3995,18 +4890,13 @@ const commands = {
     }
     // Крупная задача — свой отдельный чат: главный чат раздаёт и проверяет (04.12.2026, журнал проекта: один чат
     // вёл пять крупных пузырей сам, правило не сработало). Говорим это в ту же секунду, когда главный чат берёт крупную.
-    if (to === 'working' && b.weight >= 3 && !b.goal) {
-      let side = [];
-      try {
-        side = JSON.parse(fs.readFileSync(F.chats, 'utf8'));
-      } catch {
-        side = [];
-      }
+    if (to === 'working' && b.weight >= 2 && !b.goal && process.env.CLAUDE_CODE_ENTRYPOINT === 'claude-desktop' && process.env.SCREEN_SIDE_RULE !== '0') {
       const sid = process.env.CLAUDE_CODE_SESSION_ID ?? '';
-      const inSide = Array.isArray(side) && side.some((c) => (sid && c.session === sid) || c.bubble === b.id);
-      if (!inSide) {
-        const big = g.bubbles.filter((x) => x.id !== b.id && !x.archived && x.status === 'working' && x.weight >= 3 && !side.some?.((c) => c.bubble === x.id));
-        console.log(Ts(`⚠ ${b.id} — крупная задача (вес ${b.weight}). Её ведёт отдельный чат, а этот только раздаёт и проверяет${big.length ? `; здесь уже идёт крупная: ${big.map((x) => x.id).join(', ')}` : ''}.\n  Предложи отдельный чат карточкой (start_session, «offer»): пользователь нажмёт одну кнопку. Бриф начни строкой «screen chat ${b.id}», потом здесь — screen chat link ${b.id} <номер чата>.\n  Задача на минуты или правит те же файлы, что эта, — делай здесь и снизь вес: screen set ${b.id} --weight 2.`, `⚠ ${b.id} is a big task (weight ${b.weight}). A separate chat runs it; this one only hands out and checks${big.length ? `; a big one already runs here: ${big.map((x) => x.id).join(', ')}` : ''}.\n  Offer a separate chat with a card (start_session, "offer"): the user presses one button. Start the brief with "screen chat ${b.id}", then here — screen chat link ${b.id} <chat id>.\n  If it takes minutes or edits the same files as this chat — do it here and lower the weight: screen set ${b.id} --weight 2.`));
+      const chats = [read(F.chats, [])].flat();
+      // Задачу ведёт отдельный чат: этот чат и есть он, он уже записан на пузырь или только что запущен (attached.sidechats.json)
+      const inSide = chats.some((c) => (sid && c?.session === sid) || c?.bubble === b.id) || [read(F.sidechats, [])].flat().some((c) => c?.bubble === b.id);
+      if (!inSide && !b.history?.some((h) => h.type === 'note' && /^(делаю в главном чате|doing it in the main chat)/.test(h.note ?? ''))) {
+        console.log(Ts(`⚠ ${b.id} — задача весом ${b.weight}: её ведёт отдельный чат, а этот только раздаёт и проверяет.`, `⚠ ${b.id} is a task of weight ${b.weight}: a separate chat runs it; this one only hands out and checks.`) + '\n' + sideChatHow(b.id));
       }
     }
     if (stepDone) autopilotAfterStep(stepDone);
@@ -4346,7 +5236,11 @@ const commands = {
       if (Date.now() - ideasPeek < 3000) return;
       ideasPeek = Date.now();
       try {
-        const answered = loadComments().some((c) => c.author === 'user' && !c.read && String(c.answerTo ?? '').startsWith('q-iw-'));
+        const unread = loadComments().filter((c) => c.author === 'user' && !c.read);
+        // ответ на кнопку «Что нового в Claude» (решение 332) программа тоже применяет сама
+        const offers = newsState().offers ?? {};
+        if (unread.some((c) => offers[c.answerTo] && !offers[c.answerTo].done)) spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'claude-news', 'apply'], { stdio: 'ignore', env: process.env, timeout: 20000 });
+        const answered = unread.some((c) => String(c.answerTo ?? '').startsWith('q-iw-'));
         if (!answered && Date.now() - ideasAt < 3600e3) return;
         ideasAt = Date.now();
         spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'ideas', 'tidy'], { stdio: 'ignore', env: process.env, timeout: 20000 });
@@ -4396,7 +5290,7 @@ const commands = {
       saveWatch({ fired: items.map((i) => i.key), woke: new Date().toISOString() });
       bye(
         [
-          fresh.every((i) => i.kind === 'limit') ? Ts('ЭКРАН РАЗБУДИЛ ЧАТ. Лимит Claude сбросился — продолжай работу сам, пользователя не спрашивай:', 'EKRAN WOKE THE CHAT. The Claude limit has reset — carry on with the work yourself, do not ask the user:') : fresh.every((i) => i.kind === 'alarm') ? Ts('ЭКРАН РАЗБУДИЛ ЧАТ. Программа перепроверила себя и нашла поломку:', 'EKRAN WOKE THE CHAT. The program checked itself and found a fault:') : Ts('ЭКРАН РАЗБУДИЛ ЧАТ. Пользователь сделал это на экране и в чат не писал:', 'EKRAN WOKE THE CHAT. The user did this on the screen and did not write in the chat:'),
+          fresh.every((i) => i.kind === 'job') ? Ts('ЭКРАН РАЗБУДИЛ ЧАТ. Пора проверить внешнюю генерацию — проверь сам, пользователя не спрашивай:', 'EKRAN WOKE THE CHAT. Time to check an external generation — check it yourself, do not ask the user:') : fresh.every((i) => i.kind === 'limit' || i.kind === 'job') ? Ts('ЭКРАН РАЗБУДИЛ ЧАТ. Лимит Claude сбросился — продолжай работу сам, пользователя не спрашивай:', 'EKRAN WOKE THE CHAT. The Claude limit has reset — carry on with the work yourself, do not ask the user:') : fresh.every((i) => i.kind === 'alarm') ? Ts('ЭКРАН РАЗБУДИЛ ЧАТ. Программа перепроверила себя и нашла поломку:', 'EKRAN WOKE THE CHAT. The program checked itself and found a fault:') : Ts('ЭКРАН РАЗБУДИЛ ЧАТ. Пользователь сделал это на экране и в чат не писал:', 'EKRAN WOKE THE CHAT. The user did this on the screen and did not write in the chat:'),
           ...fresh.map((i) => `  • ${i.text}${i.relay ?? ''}`),
           '',
           // как отвечать, сказано в правилах (CLAUDE.md, guide); здесь — одна строка, а не три (ревизия 02.12.2026)
@@ -4891,7 +5785,9 @@ const commands = {
       const st = read(att.file, null);
       const n = JSON.stringify(st ?? {}).split(att.tag ?? MARK).length - 1;
       // четвёртый хук держит сторожа (решение 305); у подключённых раньше их три — сторожа там держит чат, переподключение (attach) добавит хук
-      ok(n === 4 || n === 3, `подключён к проекту ${att.project}: хуков Экрана ${n} из 4${n === 3 ? ' (сторожа держит чат; screen attach добавит хук, который держит его сам)' : ''}${att.soft ? ', мягкий режим' : ''}`);
+      // полный набор — 10 (с 11.12.2026: помощники, строка «сейчас», лимит, окно разрешения); прежние 3–4 — обновление (update) поставит остальные
+      const full = JSON.stringify(ourHooks('q', false, '#t#')).split('#t#').length - 1;
+      ok(n === full || n === 4 || n === 3, `подключён к проекту ${att.project}: хуков Экрана ${n} из ${full}${n < full ? ' (update поставит остальные: помощники, строка «сейчас», лимит)' : ''}${att.soft ? ', мягкий режим' : ''}`);
     } else if (process.env.SCREEN_DATA) out.push('· к проекту не подключён (screen attach <папка проекта>)');
     else {
       const st = read(path.join(ROOT, '.claude', 'settings.json'), null);
@@ -5045,7 +5941,7 @@ const commands = {
     // «|| true» и мягкий stop-check: если Экран сломан или удалён, работа в проекте идёт как шла
     const ours = ourHooks(q, strict, tag);
     st.hooks = stripOurs(st.hooks ?? {}, tag);
-    for (const [event, entry] of Object.entries(ours)) (st.hooks[event] ??= []).push(entry);
+    for (const [event, entry] of Object.entries(ours)) (st.hooks[event] ??= []).push(...[entry].flat());
     // разрешение на команду Экрана — иначе приложение спрашивало бы пользователя на каждом вызове
     const wanted = cmd === short ? [`Bash(${short})`, `Bash(${short} *)`] : [];
     const had = new Set(st.permissions?.allow ?? []);
@@ -5168,11 +6064,24 @@ const commands = {
     let count = 0;
     // собственные умения этого проекта (скиллы) в выпуски не идут — они только здесь
     const own = read(path.join(ROOT, 'screen', 'tools', 'export.json'), { exclude: [] }).exclude.filter((x) => x.startsWith('.claude/'));
-    for (const f of git('ls-files', '-co', '--exclude-standard', '-z').split('\0')) {
-      if (!f || !fs.existsSync(path.join(ROOT, f))) continue;
+    // Файлы — из записанной истории (HEAD), а не из рабочей папки: самопроверка идёт минутами, и за это время соседний чат
+    // успевал начать правку — его недоделанное уезжало в версию (v60 у проектов не прошла самопроверку, 12.12.2026).
+    // С --dirty (нарочно незаписанное) — как раньше, из рабочей папки.
+    const head = opt.dirty ? '' : git('rev-parse', 'HEAD').trim();
+    const list = opt.dirty ? git('ls-files', '-co', '--exclude-standard', '-z') : git('ls-tree', '-r', '-z', '--name-only', head);
+    for (const f of list.split('\0')) {
+      if (!f) continue;
       if (own.some((x) => (x.endsWith('/') ? f.startsWith(x) : f === x))) continue;
-      fs.mkdirSync(path.dirname(path.join(tmp, f)), { recursive: true });
-      fs.copyFileSync(path.join(ROOT, f), path.join(tmp, f));
+      const to = path.join(tmp, f);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      if (opt.dirty) {
+        if (!fs.existsSync(path.join(ROOT, f))) continue;
+        fs.copyFileSync(path.join(ROOT, f), to);
+      } else {
+        fs.writeFileSync(to, execFileSync('git', ['-C', ROOT, 'show', `${head}:${f}`], { maxBuffer: 256 * 1024 * 1024 }));
+        const mode = fs.statSync(path.join(ROOT, f), { throwIfNoEntry: false })?.mode;
+        if (mode) fs.chmodSync(to, mode & 0o777);
+      }
       count++;
     }
     // собранная страница едет вместе с версией: проект сразу работает в обычном режиме, а не в режиме для разработки.
@@ -5411,7 +6320,15 @@ const commands = {
             console.log(`записи разработчику (${journalCount(w.items)}) собраны в файл: ${packWishes(w.items, opt.out)}\n  перешли его тому, кто дал тебе программу`);
             w.done();
           }
-          const sections = [...(w.items.length && DEV_HOME ? [journalText(w.items)] : []), ...(parts.length ? [`Журналы действий проектов при обновлении и доля Экрана в лимитах каждого проекта. Посмотри, чем пользователь пользуется, а чем нет, сколько лимитов берёт Экран, и предложи правки.\n\n${parts.join('\n\n')}`] : [])];
+          // рядом с журналами — кандидаты в скиллы: дела, повторившиеся во всех проектах три раза и больше (пузырь skill-mining)
+          let skillText = null;
+          try {
+            skillText = skillsAutoText();
+          } catch (e) {
+            console.log(`поиск кандидатов в скиллы не прошёл: ${String(e.message).split('\n')[0]}`);
+          }
+          if (skillText) console.log(Ts(`кандидаты в скиллы и скиллы без дела — во «Входящих» (screen skills)`, `skill candidates and idle skills are in the Inbox (screen skills)`));
+          const sections = [...(w.items.length && DEV_HOME ? [journalText(w.items)] : []), ...(skillText ? [skillText] : []), ...(parts.length ? [`Журналы действий проектов при обновлении и доля Экрана в лимитах каждого проекта. Посмотри, чем пользователь пользуется, а чем нет, сколько лимитов берёт Экран, и предложи правки.\n\n${parts.join('\n\n')}`] : [])];
           if (sections.length) {
             const id = inboxNote(sections.join('\n\n'), { from: 'update', ...(w.items.length && DEV_HOME ? journalMeta(w.items) : {}) });
             if (DEV_HOME) w.done();
@@ -5472,7 +6389,7 @@ const commands = {
       try {
         const st = read(att.file, {}) ?? {};
         st.hooks = stripOurs(st.hooks ?? {}, att.tag);
-        for (const [event, entry] of Object.entries(ourHooks(shq(path.join(DATA, 'screen')), att.soft === false, att.tag))) (st.hooks[event] ??= []).push(entry);
+        for (const [event, entry] of Object.entries(ourHooks(shq(path.join(DATA, 'screen')), att.soft === false, att.tag))) (st.hooks[event] ??= []).push(...[entry].flat());
         write(realTarget(att.file), st);
       } catch {
         /* испорченный файл настроек проекта не мешает обновлению: хуки останутся прежними */
@@ -5531,13 +6448,16 @@ const commands = {
       if (!b) fail(`пузыря «${bid}» нет`);
       const side = read(F.sidechats, []);
       const title = typeof opt.title === 'string' && opt.title.trim() ? opt.title.trim() : b.title;
-      write(F.sidechats, [...(Array.isArray(side) ? side : []).filter((c) => c.app !== app), { app, bubble: bid, title, since: now() }]);
-      return console.log(`запомнил: чат ${app} ведёт «${b.title}» — уберёшь в архив, когда пузырь примут\n  Первая команда того чата — screen chat ${bid}: без неё он считается главным, перехватывает сторожа и не слышит слов из своего пузыря.`);
+      write(F.sidechats, [...(Array.isArray(side) ? side : []).filter((c) => c.app !== app && !(c.app == null && c.bubble === bid)), { app, bubble: bid, title, since: now() }]);
+      return console.log(`запомнил: чат ${app} ведёт «${b.title}» — уберёшь в архив, когда пузырь примут\n  Бриф того чата начни строкой: node screen/tools/screen.mjs chat ${bid} — по ней Экран сам запишет чат на пузырь. Без записи чат считается главным: сбрасывает чужие задачи в очередь, перехватывает сторожа и не слышит слов из своего пузыря.`);
     }
     if (pos[0] === 'forget') {
       if (!pos[1]) fail('нужно: screen chat forget <номер чата в приложении>');
       const side = read(F.sidechats, []);
-      write(F.sidechats, (Array.isArray(side) ? side : []).filter((c) => c.app !== pos[1]));
+      const key = pos.slice(1).join(' ');
+      write(F.sidechats, (Array.isArray(side) ? side : []).filter((c) => c.app !== key && c.title !== key));
+      // чат, который записался сам (screen chat), — по номеру сессии
+      write(F.chats, list.filter((c) => c.session !== key));
       return console.log(`чат ${pos[1]} больше не числится за пузырём`);
     }
     if (!sid) fail('не вижу номера чата (CLAUDE_CODE_SESSION_ID) — команду надо запускать из самого отдельного чата');
@@ -5551,6 +6471,8 @@ const commands = {
     const title = typeof opt.title === 'string' && opt.title.trim() ? opt.title.trim() : `отдельный чат: ${b.title}`;
     write(F.chats, [...list.filter((c) => c.session !== sid), { session: sid, bubble: b.id, title, since: now(), at: now() }]);
     console.log(`этот чат ведёт «${b.title}»: на экране — значок и своя строка «что делается»`);
+    // отдельный чат начинает с chat, а не с begin: памятку (решение 330) он получает здесь
+    commands.memo({ pos: [b.id], opt: { auto: true } });
   },
 
   /**
@@ -5644,6 +6566,9 @@ const commands = {
    */
   idle({ opt }) {
     const g = loadGraph();
+    // заодно снять противоречие «Claude вернётся сам» + «нужно твоё действие» (пузырь later-hide)
+    const healed = opt.dry ? [] : healLater(g, laterClash(g));
+    if (healed.length && !opt.quiet) console.log(Ts(`отложенное до возврата Claude больше не просит действия: ${healed.join(', ')}`, `postponed until Claude returns, no longer asks for action: ${healed.join(', ')}`));
     const list = staleWorking(g, Number(opt.minutes) || IDLE_MIN);
     if (!list.length) return opt.quiet ? undefined : console.log(Ts('брошенных задач «в работе» нет', 'no abandoned tasks "in progress"'));
     if (opt.dry) return console.log(list.map((b) => `${b.id}  «${b.title}»  ${Ts('последнее движение', 'last move')} ${when(b.updatedAt)}`).join('\n'));
@@ -5675,13 +6600,19 @@ const commands = {
       // железное правило: правка с нарушением не проходит (решение 304)
       const iron = (ev.hook_event_name ?? 'PreToolUse') === 'PreToolUse' ? ironGate(ev) : '';
       if (iron) return void process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: iron } }));
+      // скилл позвали: учёт пользования, общий на все проекты — скилл без дела месяц Экран предложит убрать (skills used)
+      if (ev.tool_name === 'Skill' && (ev.hook_event_name ?? 'PreToolUse') === 'PreToolUse') noteSkillUse(SKILLS_USED(), ev.tool_input?.skill);
       if (!fs.existsSync(F.graph)) return;
+      // внешняя генерация (пузырь ext-jobs): после шага в Claude Code хук нужен только ей — строку «сейчас» пишет хук до шага
+      jobNote(ev);
+      if (ev.hook_event_name === 'PostToolUse' && !process.env.SCREEN_AGENT) return;
       // чат снова действует — значит, разрешение дали (или отказали): плашка «ждёт разрешения» больше не правда
       fs.rmSync(F.perm, { force: true });
       // чат сделал шаг — значит, лимит уже не мешает
       if (!ev.agent_id) clearPause(String(ev.session_id ?? ''));
       noteTouched(ev);
       wokeHelper(ev);
+      noteSideStart(ev);
       const text = nowPhrase(ev);
       const cur = load();
       const at = now();
@@ -6014,6 +6945,192 @@ const commands = {
 
   /** Замечание о самой программе. Пишется в общий ящик и появляется во «Входящих» там, где программу делают. */
   /** Обход: слушаются ли проекты правил пользователя. Замечания — в Экран проекта, новые нарушения — во «Входящие» здесь. */
+  /**
+   * Кандидаты в скиллы (пузырь skill-mining): дела, которые повторились три раза и больше в этом экране и подключённых проектах.
+   *   skills [--all] [--min N] [--json]         список кандидатов: сколько раз, где, где Claude ошибался
+   *   skills add <№|ключ…> [--like "слова"] [--ids место/id,…] [--drop место/id,…] [--label …] [--title …] [--draft SKILL.md] [--topic …] [--from …]
+   *                                             пузырь «Кандидат в скилл»: рисунок, с черновиком — вопрос «Берём / В идеи / Убрать»
+   *   skills draft <пузырь> <SKILL.md>          дописать черновик в пузырь кандидата и задать вопрос
+   *   skills skip <№|ключ> --why "…"            это не одно дело: больше не предлагать
+   *   skills used                               свои скиллы: когда ими пользовались (хук now --hook видит инструмент Skill)
+   *   skills auto                               то, что update --all кладёт во «Входящие»: новые кандидаты и скиллы без дела месяц
+   * Проекты только читаются.
+   */
+  skills({ pos, opt }) {
+    const sub = pos[0];
+    const self = (args) => {
+      try {
+        return execFileSync(process.execPath, [fileURLToPath(import.meta.url), ...args], { env: process.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      } catch (e) {
+        fail(String(e.stderr || e.stdout || e.message).trim().replace(/^screen: /, ''));
+      }
+    };
+    const min = Math.max(2, Number(opt.min) || SKILL_MIN);
+    const places = skillPlaces();
+    const st = skillState();
+    const saveRec = (rec) => write(SKILLS_FILE(), { ...st, cands: [...st.cands.filter((r) => r !== rec.was && !(rec.bubble && r.bubble === rec.bubble)), (({ was: _w, ...x }) => x)(rec)] });
+    const pick = (list, ref) => {
+      const n = /^#?(\d+)$/.exec(String(ref ?? ''));
+      const c = n ? list[Number(n[1]) - 1] : list.find((x) => x.keys.includes(ref));
+      return c ?? fail(Ts(`кандидата «${ref}» нет. Список: screen skills`, `there is no candidate "${ref}". The list: screen skills`));
+    };
+    if (sub === 'used') {
+      const used = skillsUsed(SKILLS_USED());
+      const mine = mySkills(SKILLS_DIR(), used);
+      console.log(Ts(`учёт с ${when(used.since)}; свои скиллы (${SKILLS_DIR()}):`, `tracked since ${when(used.since)}; own skills (${SKILLS_DIR()}):`));
+      for (const x of mine) console.log(`  ${x.name}  ${x.last ? Ts(`последний раз ${when(x.last)}, раз: ${x.n}`, `last used ${when(x.last)}, times: ${x.n}`) : Ts('ни разу с начала учёта', 'never since tracking began')}${x.idle ? Ts('  ← месяц без дела', '  ← idle for a month') : ''}`);
+      if (!mine.length) console.log(Ts('  своих скиллов нет', '  no own skills'));
+      const other = Object.entries(used.skills ?? {}).filter(([k]) => !mine.some((m) => m.name === k || k.split(':').at(-1) === m.name));
+      if (other.length) console.log(Ts(`другие скиллы (плагинов, встроенные): ${other.map(([k, v]) => `${k} ${v.n}`).join(', ')}`, `other skills (plugins, built-in): ${other.map(([k, v]) => `${k} ${v.n}`).join(', ')}`));
+      return;
+    }
+    if (sub === 'auto') return console.log(skillsAutoText() ?? T('новых кандидатов в скиллы нет, скиллов без дела нет', 'no new skill candidates, no idle skills'));
+    if (sub === 'skip') {
+      const c = pick(mineSkills(places, { min }), pos[1]);
+      const why = typeof opt.why === 'string' && opt.why.trim() ? opt.why.trim() : fail(Ts('--why "почему это не одно дело"', '--why "why this is not one job"'));
+      const was = knownSkill(st, c);
+      if (was?.bubble) fail(Ts(`у кандидата уже есть пузырь ${was.bubble}: убери его сам (screen archive ${was.bubble} --reason "…")`, `the candidate already has bubble ${was.bubble}: archive it (screen archive ${was.bubble} --reason "…")`));
+      saveRec({ was, key: c.key, label: c.label, members: c.members.map(memberKey), at: now(), state: 'skip', why });
+      return console.log(Ts(`«${c.label}» больше не предлагается: ${why}`, `"${c.label}" will not be offered again: ${why}`));
+    }
+    const draftOf = (file) => {
+      if (typeof file !== 'string') return null;
+      if (!fs.existsSync(file)) fail(Ts(`нет файла черновика: ${file}`, `no draft file: ${file}`));
+      const md = fs.readFileSync(file, 'utf8').trim();
+      const steps = draftSteps(md);
+      if (!steps.length) fail(Ts('в черновике нет шагов: нужен нумерованный список (1. … 2. …) — он ляжет в рисунок', 'the draft has no steps: a numbered list (1. … 2. …) is needed — it goes into the picture'));
+      return { md, steps, mistakes: draftMistakes(md), name: /^name:\s*(.+)$/m.exec(md)?.[1]?.trim() ?? null };
+    };
+    const ask = (name) => ({
+      type: 'needs',
+      items: [{ id: 'q-skill', question: T(`Делаем скилл${name ? ` «${name}»` : ''}?`, `Make the skill${name ? ` "${name}"` : ''}?`), hint: T('Берём — напишу скилл в ~/.claude/skills и проверю на двух-трёх старых задачах из списка. В идеи — отложу. Убрать — это не скилл, больше не предложу', 'Take it — I write the skill into ~/.claude/skills and test it on two or three old tasks from the list. To ideas — I set it aside. Drop — not a skill, I will not offer it again'), options: T('Берём|В идеи|Убрать', 'Take it|To ideas|Drop').split('|') }],
+    });
+    // готовое лучше своего — вопрос другой (пузырь skill-web-first)
+    const askReady = (x) => ({
+      type: 'needs',
+      items: [{ id: 'q-ready', question: T(`Ставим готовое — ${x.name.split('/').at(-1)}?`, `Install the ready one — ${x.name.split('/').at(-1)}?`), hint: T('Ставим готовое — поставлю его только по твоему слову и добавлю сверху наши правила. Делаем своё — напишу свой скилл. В идеи — отложу', 'Install it — I install it only on your word and add our rules on top. Make our own — I write our skill. To ideas — I set it aside'), options: T('Ставим готовое|Делаем своё|В идеи', 'Install the ready one|Make our own|To ideas').split('|') }],
+    });
+    const READY_TITLE = T('Готовое в сети', 'Ready-made online');
+    const webOf = (text) => (opt['no-web'] ? null : searchReady(webWords(typeof opt.web === 'string' ? opt.web : text)));
+    const readyTldr = (n, x) => T(`повторилось ${timesRu(n)}; в сети есть готовое — ${x.name.split('/').at(-1)}${x.stars != null ? `, ★ ${x.stars}` : ''}: решай кнопкой.`, `repeated ${n} times; a ready one exists online — ${x.name.split('/').at(-1)}${x.stars != null ? `, ★ ${x.stars}` : ''}: decide with a button.`);
+    const FENCE = '`'.repeat(3);
+    const fence = (md) => `${FENCE}markdown\n${md.split(FENCE).join("'''")}\n${FENCE}`;
+    const tmpReport = (r) => {
+      const f = path.join(os.tmpdir(), `ekran-skill-${process.pid}-${Date.now().toString(36)}.json`);
+      fs.writeFileSync(f, JSON.stringify(r));
+      return f;
+    };
+    if (sub === 'web') {
+      const id = need(pos[1], Ts('пузырь кандидата', 'the candidate bubble'));
+      const rec = st.cands.find((r) => r.bubble === id) ?? fail(Ts(`«${id}» — не пузырь кандидата в скилл (их заводит screen skills add)`, `"${id}" is not a skill-candidate bubble (screen skills add creates them)`));
+      const r = read(path.join(F.reports, `${id}.json`), null) ?? fail(Ts(`у «${id}» нет отчёта`, `"${id}" has no report`));
+      const web = searchReady(webWords(typeof opt.web === 'string' ? opt.web : rec.web ?? rec.label));
+      const part = r.blocks.find((x) => x.type === 'text' && x.title === READY_TITLE);
+      const art = r.blocks.find((x) => x.type === 'art');
+      const asked = r.blocks.some((x) => x.type === 'needs');
+      const f = tmpReport({ ...(web.best && !asked ? { tldr: readyTldr(rec.members.length, web.best) } : {}), edit: part ? [{ id: part.id, md: readyText(web, T) }] : [], add: [...(web.best && !asked ? [{ after: art?.id, ...askReady(web.best) }] : []), ...(part ? [] : [{ type: 'text', title: READY_TITLE, md: readyText(web, T) }])] });
+      try {
+        self(['report', id, f, '--what', T('поиск готового в сети', 'the search for a ready one'), ...(part ? ['--rewrite', T('новый поиск заменил старый', 'a new search replaced the old one')] : [])]);
+      } finally {
+        fs.rmSync(f, { force: true });
+      }
+      if (web.best && !asked) self(['status', id, 'waiting', '--needs', T('Ставим готовое?', 'Install the ready one?')]);
+      saveRec({ ...rec, was: rec, web: web.words.join(' '), ready: web.best?.url ?? null, webOk: web.ok });
+      return console.log(web.ok ? Ts(`найдено ${web.items.length}${web.best ? `, лучшее — ${web.best.name}` : ', лучше своего нет'}: ${URL_BASE}/#/b/${id}`, `found ${web.items.length}${web.best ? `, the best — ${web.best.name}` : ', nothing better than our own'}: ${URL_BASE}/#/b/${id}`) : Ts(`поиск не удался: ${web.error}`, `the search failed: ${web.error}`));
+    }
+    if (sub === 'draft') {
+      const id = need(pos[1], Ts('пузырь кандидата', 'the candidate bubble'));
+      const d = draftOf(need(pos[2], Ts('файл черновика SKILL.md', 'the SKILL.md draft file')));
+      const rec = st.cands.find((r) => r.bubble === id) ?? fail(Ts(`«${id}» — не пузырь кандидата в скилл (их заводит screen skills add)`, `"${id}" is not a skill-candidate bubble (screen skills add creates them)`));
+      const c = describeSkill(tasksByKeys(places, rec.members), [rec.key]);
+      if (!c.members.length) fail(Ts('задачи кандидата больше не находятся', 'the candidate tasks are no longer found'));
+      if (rec.label) c.label = rec.label;
+      const r = read(path.join(F.reports, `${id}.json`), null) ?? fail(Ts(`у «${id}» нет отчёта`, `"${id}" has no report`));
+      const art = r.blocks.find((x) => x.type === 'art') ?? fail(Ts('в отчёте нет рисунка кандидата', 'the report has no candidate picture'));
+      const hasAsk = r.blocks.some((x) => x.type === 'needs' && x.items?.some((q) => q.id === 'q-skill'));
+      // черновик уже был — заменяем его, а не кладём второй
+      const whole = r.blocks.find((x) => x.type === 'text' && x.title === T('Черновик скилла целиком', 'The whole skill draft'));
+      const f = tmpReport({ tldr: T(`повторилось ${timesRu(c.members.length)}; черновик скилла готов, решай кнопкой.`, `repeated ${c.members.length} times; the skill draft is ready, decide with a button.`), edit: [{ id: art.id, html: skillArt(c, d.steps, T, d.mistakes) }, ...(whole ? [{ id: whole.id, md: fence(d.md) }] : [])], add: [...(hasAsk ? [] : [{ after: art.id, ...ask(d.name) }]), ...(whole ? [] : [{ type: 'text', role: 'more', title: T('Черновик скилла целиком', 'The whole skill draft'), md: fence(d.md) }])] });
+      try {
+        self(['report', id, f, '--what', T('черновик скилла и вопрос', 'the skill draft and the question'), '--rewrite', T('в рисунке вместо «черновик пишется» — шаги черновика', 'the picture now shows the draft steps instead of "being written"')]);
+      } finally {
+        fs.rmSync(f, { force: true });
+      }
+      self(['status', id, 'waiting', '--needs', T('Делаем скилл?', 'Make the skill?')]);
+      saveRec({ ...rec, was: rec, draft: true });
+      return console.log(Ts(`черновик в пузыре ${id}, ждёт ответа: ${URL_BASE}/#/b/${id}`, `the draft is in bubble ${id}, waiting for an answer: ${URL_BASE}/#/b/${id}`));
+    }
+    if (sub === 'add') {
+      const all = mineSkills(places, { min: 2 });
+      const picked = pos.slice(1).map((ref) => pick(all, ref));
+      let members = picked.flatMap((c) => c.members);
+      if (typeof opt.like === 'string') members.push(...tasksLike(places, opt.like, Number(opt.need) || skillWords(opt.like).length));
+      if (typeof opt.ids === 'string') members.push(...tasksByKeys(places, opt.ids.split(',').map((x) => (x.includes('/') ? x.trim() : `here/${x.trim()}`))));
+      const drop = new Set(String(typeof opt.drop === 'string' ? opt.drop : '').split(',').map((x) => x.trim()).filter(Boolean));
+      const seen = new Set();
+      members = members.filter((x) => !drop.has(memberKey(x)) && !drop.has(x.id) && !seen.has(memberKey(x)) && seen.add(memberKey(x)));
+      if (members.length < min) fail(Ts(`задач ${members.length}, а кандидат — от ${min}: назови ключ из списка (screen skills) или слова --like "…"`, `${members.length} tasks, a candidate needs ${min}: name a key from the list (screen skills) or words --like "…"`));
+      const c = describeSkill(members, picked.flatMap((x) => x.keys));
+      if (!c.key) c.key = typeof opt.like === 'string' ? `like:${opt.like}` : `ids:${c.members.length}`;
+      if (typeof opt.label === 'string' && opt.label.trim()) c.label = opt.label.trim();
+      const d = draftOf(opt.draft);
+      // до своего скилла — поиск готового: программа ищет сама, Claude не тратит шагов (пузырь skill-web-first)
+      const web = webOf(d?.name ?? (typeof opt.name === 'string' ? opt.name : c.label));
+      const best = web?.best ?? null;
+      const g = loadGraph();
+      const every = allBubbles(g);
+      const head = T('Кандидат в скилл: ', 'Skill candidate: ');
+      const title = typeof opt.title === 'string' ? opt.title : `${head}${c.label.length > 60 - head.length ? c.label.slice(0, 59 - head.length).trimEnd() + '…' : c.label}`;
+      let id = `${SKILL_PREFIX}${skillSlug(typeof opt.name === 'string' ? opt.name : d?.name ?? c.label)}`;
+      for (let i = 2; every.some((b) => b.id === id); i++) id = `${id.replace(/-\d+$/, '')}-${i}`;
+      const home = every.find((b) => b.id === 'skill-mining');
+      const topic = typeof opt.topic === 'string' ? opt.topic : home?.topic;
+      const from = typeof opt.from === 'string' ? opt.from : home ? 'skill-mining' : null;
+      const cat = typeof opt.category === 'string' ? opt.category : g.categories.some((x) => x.id === 'product') ? 'product' : g.categories[0]?.id;
+      const summary = T(`Повторилось ${timesRu(c.members.length)}${c.places > 1 ? ` в ${c.places} проектах` : ''}: ${c.members.slice(-3).map((x) => `«${x.title}»`).join(', ')}. Сделать из этого свой скилл?`, `Repeated ${c.members.length} times${c.places > 1 ? ` in ${c.places} projects` : ''}: ${c.members.slice(-3).map((x) => `“${x.title}”`).join(', ')}. Turn it into an own skill?`);
+      self(['add', id, '--title', title, '--summary', summary, '--category', cat, '--weight', '2', ...(topic ? ['--topic', topic] : []), ...(from ? ['--from', from] : [])]);
+      const list = c.members.map((x) => `- «${x.title}» — ${x.placeTitle}, ${x.day}${x.back ? T(', вернулась после «готово»', ', came back after "done"') : ''}`).join('\n');
+      const f = tmpReport({
+        form: 'choice',
+        tldr: best ? readyTldr(c.members.length, best) : d ? T(`повторилось ${timesRu(c.members.length)}; черновик скилла готов, решай кнопкой.`, `repeated ${c.members.length} times; the skill draft is ready, decide with a button.`) : T(`повторилось ${timesRu(c.members.length)}; черновик скилла ещё пишется.`, `repeated ${c.members.length} times; the skill draft is still being written.`),
+        blocks: [
+          { type: 'art', html: skillArt(c, d?.steps ?? [], T, d?.mistakes ?? []) },
+          ...(best ? [askReady(best)] : d ? [ask(d.name)] : []),
+          ...(web ? [{ type: 'text', title: READY_TITLE, md: readyText(web, T) }] : []),
+          { type: 'text', role: 'more', title: T('Какие задачи повторялись', 'Which tasks repeated'), md: list },
+          ...(d ? [{ type: 'text', role: 'more', title: T('Черновик скилла целиком', 'The whole skill draft'), md: fence(d.md) }] : []),
+          { type: 'text', role: 'more', title: T('Что будет дальше', 'What happens next'), md: T('**Берём** — Claude пишет скилл в `~/.claude/skills/` (он работает во всех проектах) и проверяет его на двух-трёх задачах из списка.\n\n**В идеи** — кандидат ждёт на странице «Идеи».\n\n**Убрать** — уходит на Изнанку, больше не предлагается.\n\nСкилл, которым месяц не пользовались, Экран предложит убрать.', '**Take it** — Claude writes the skill into `~/.claude/skills/` (it works in every project) and tests it on two or three tasks from the list.\n\n**To ideas** — the candidate waits on the Ideas page.\n\n**Drop** — it goes to the Underside and is not offered again.\n\nA skill unused for a month — Ekran will offer to remove it.') },
+        ],
+      });
+      try {
+        self(['report', id, f]);
+      } finally {
+        fs.rmSync(f, { force: true });
+      }
+      if (best) self(['status', id, 'waiting', '--needs', T('Ставим готовое?', 'Install the ready one?')]);
+      else if (d) self(['status', id, 'waiting', '--needs', T('Делаем скилл?', 'Make the skill?')]);
+      else self(['note', id, T(`черновик скилла ещё не написан: screen skills draft ${id} <SKILL.md>`, `the skill draft is not written yet: screen skills draft ${id} <SKILL.md>`)]);
+      const was = picked.map((x) => knownSkill(st, x)).find(Boolean) ?? knownSkill(st, c);
+      saveRec({ was, key: c.key, label: c.label, members: c.members.map(memberKey), at: now(), state: 'bubble', bubble: id, draft: !!d, ...(web ? { web: web.words.join(' '), ready: best?.url ?? null, webOk: web.ok } : {}) });
+      return console.log(Ts(`пузырь ${id} «${title}»: задач ${c.members.length}${best ? `, есть готовое лучше своего — ${best.name}: черновик не нужен` : d ? ', черновик и вопрос на месте' : `, черновика нет — screen skills draft ${id} <SKILL.md>`}${web && !web.ok ? `; поиск готового не удался: ${web.error}` : ''}\n  ${URL_BASE}/#/b/${id}`, `bubble ${id} "${title}": ${c.members.length} tasks${d ? ', the draft and the question are in place' : `, no draft — screen skills draft ${id} <SKILL.md>`}\n  ${URL_BASE}/#/b/${id}`));
+    }
+    if (sub) fail(Ts('skills [--all] | add | web | draft | skip | used | auto (подробно: screen help)', 'skills [--all] | add | web | draft | skip | used | auto (details: screen help)'));
+    const list = mineSkills(places, { min });
+    if (opt.json) return console.log(JSON.stringify(list.map((c) => ({ ...c, members: c.members.map((x) => ({ place: x.place, id: x.id, title: x.title, day: x.day, back: x.back })), known: knownSkill(st, c) })), null, 2));
+    const shown = opt.all ? list : list.slice(0, 10);
+    const tasksN = new Set(list.flatMap((c) => c.members.map(memberKey))).size;
+    console.log(Ts(`Кандидаты в скиллы: ${list.length} (дело повторилось ${min} раза и больше; мест: ${places.length}, задач в кандидатах: ${tasksN})`, `Skill candidates: ${list.length} (a job repeated ${min} times or more; places: ${places.length}, tasks in candidates: ${tasksN})`));
+    shown.forEach((c, i) => {
+      const k = knownSkill(st, c);
+      const mark = !k ? '' : k.state === 'bubble' ? Ts(`  [пузырь ${k.bubble}]`, `  [bubble ${k.bubble}]`) : k.state === 'skip' ? Ts(`  [не скилл: ${k.why}]`, `  [not a skill: ${k.why}]`) : Ts(`  [назван ${when(k.at)}]`, `  [listed ${when(k.at)}]`);
+      console.log(skillLine(c, i, mark));
+    });
+    if (list.length > shown.length) console.log(Ts(`  … ещё ${list.length - shown.length} (--all)`, `  … ${list.length - shown.length} more (--all)`));
+    const idle = mySkills(SKILLS_DIR(), skillsUsed(SKILLS_USED())).filter((x) => x.idle);
+    if (idle.length) console.log(Ts(`Свои скиллы без дела месяц: ${idle.map((x) => x.name).join(', ')} (screen skills used)`, `Own skills idle for a month: ${idle.map((x) => x.name).join(', ')} (screen skills used)`));
+    console.log(Ts('Дальше: одно ли это дело — смотри задачи. Одно — screen skills add <№|ключ> --draft <SKILL.md>; нет — screen skills skip <№|ключ> --why "…"', 'Next: check the tasks — is it one job? Yes — screen skills add <no.|key> --draft <SKILL.md>; no — screen skills skip <no.|key> --why "…"'));
+  },
+
   obey({ opt }) {
     if (fs.existsSync(path.join(DATA, 'attached.json'))) fail(Ts('обход идёт из основного Экрана: здесь подключённый проект', 'the check runs from the main Ekran: this is an attached project'));
     const days = Math.max(1, Number(opt.days) || OBEY_DAYS);
@@ -6386,8 +7503,28 @@ const commands = {
       const m = read(path.join(F.messages, `${opt.msg}.json`), null) ?? fail(Ts(`сообщения «${opt.msg}» нет`, `there is no message "${opt.msg}"`));
       commands.fragment({ pos: [opt.msg, id], opt: { quote: typeof opt.frag === 'string' ? opt.frag : m.text, ...(opt.guess ? { guess: opt.guess } : {}) } });
     }
+    // Правило пользователя (11.12.2026, «миллион раз просил, чтобы Экран сам знал, когда создавать подчаты»): работу от веса 2
+    // главный чат отдаёт отдельному чату, а не тянет всё сам. Было только текстом в правилах — и забывалось во всех проектах.
+    // Отдельный чат (записан в attached.chats.json) берёт свою задачу как обычно; делать здесь — только с --here "почему".
+    {
+      const sid = process.env.CLAUDE_CODE_SESSION_ID || '';
+      const side = [read(F.chats, [])].flat().some((c) => c?.session === sid);
+      const b = allBubbles(loadGraph()).find((x) => x.id === id);
+      const desk = process.env.CLAUDE_CODE_ENTRYPOINT === 'claude-desktop';
+      if (!opt.idle && desk && sid && !side && (b?.weight ?? 1) >= 2 && typeof opt.here !== 'string' && process.env.SCREEN_SIDE_RULE !== '0') {
+        fail(
+          Ts(
+            `пузырь ${id} заведён, слова привязаны, но в работу здесь не взят: задача весом ${b?.weight} — её ведёт отдельный чат (правило пользователя: главный чат не тянет всё сам).`,
+            `bubble ${id} is created and the words are attached, but it is not taken into work here: a task of weight ${b?.weight} goes to a separate chat (the user's rule: the main chat does not carry everything itself).`,
+          ) + '\n' + sideChatHow(id),
+        );
+      }
+      if (typeof opt.here === 'string') commands.note?.({ pos: [id, Ts(`делаю в главном чате: ${opt.here}`, `doing it in the main chat: ${opt.here}`)], opt: {} });
+    }
     if (!opt.idle) commands.status({ pos: [id, 'working'], opt: {} });
     commands.focus({ pos: [id] });
+    // Памятка (решение 330): нужную подбирает Экран, а не память Claude — у Superpowers это окрик «есть 1% — обязан»
+    if (!opt.idle) commands.memo({ pos: [id], opt: { auto: true } });
   },
 
   /** Закончить задачу одной командой: отчёт + статус (готово, или ждёт с --needs) + проверка данных. */
@@ -6395,6 +7532,25 @@ const commands = {
     const id = need(pos[0], Ts('id пузыря', 'bubble id'));
     if (pos[1]) commands.report({ pos: [id, pos[1]], opt });
     const to = typeof opt.needs === 'string' ? 'waiting' : opt.blocked ? 'blocked' : 'done';
+    // «готово» при неотмеченном плане: полоска показывала «0 из 5», и пользователь решил, что план не выполнен (пузырь plan-ticks)
+    if (to === 'done') {
+      const rf = path.join(F.reports, `${id}.json`);
+      const r = read(rf, null);
+      const plan = r?.blocks?.find((b) => b.type === 'timeline' && /^(План|Plan)$/.test(b.title ?? '') && (b.items?.length ?? 0) >= 2);
+      const left = plan ? plan.items.filter((x) => x.state !== 'done') : [];
+      if (left.length && opt['plan-done']) {
+        for (const x of plan.items) x.state = 'done';
+        plan.changedAt = now();
+        write(rf, r);
+        console.log(Ts(`план: отмечены все шаги, ${plan.items.length} из ${plan.items.length}`, `plan: all ${plan.items.length} steps checked off`));
+      } else if (left.length && typeof opt['plan-left'] !== 'string')
+        fail(
+          Ts(
+            `в плане не отмечено ${left.length} из ${plan.items.length} шагов — на экране полоска скажет «план не выполнен». Сделал все — допиши --plan-done (отметит сам). Не все — --plan-left "что осталось и почему".`,
+            `${left.length} of ${plan.items.length} plan steps are not checked off — the screen will show the plan as unfinished. Did them all — add --plan-done (checks them off). Not all — --plan-left "what is left and why".`,
+          ),
+        );
+    }
     const needs = typeof opt.needs === 'string' ? opt.needs : typeof opt.blocked === 'string' ? opt.blocked : undefined;
     commands.status({ pos: [id, to], opt: { ...(opt.note ? { note: opt.note } : {}), ...(needs ? { needs } : {}), ...(opt.unverified ? { unverified: opt.unverified } : {}), ...(opt['no-picture'] ? { 'no-picture': opt['no-picture'] } : {}) } });
     commands.check({ opt: { brief: true } });
@@ -6551,6 +7707,36 @@ const commands = {
       delete b.before;
       delete b.after;
     }
+    // блок code — это текст с кодом: text сам рисует код между тройными кавычками (обход 11.12.2026: отказ «неизвестный блок code»)
+    for (const b of r.blocks ?? [])
+      if (b.type === 'code') {
+        const body = String(b.code ?? b.md ?? b.text ?? '').replace(/\n$/, '');
+        b.type = 'text';
+        b.md = `${b.caption ? `${b.caption}\n\n` : ''}\`\`\`\n${body}\n\`\`\``;
+        for (const k of ['code', 'text', 'lang', 'language', 'caption']) delete b[k];
+      }
+    // форма не указана — прежняя форма отчёта, иначе по виду: лишний отказ стоит целого шага
+    const named = r.form != null;
+    if (r.form == null) r.form = prev?.form ?? formOf(r.blocks) ?? ((r.blocks ?? []).some((b) => b.type === 'checklist') ? 'fix' : 'summary');
+    // шаблон формы (решение 327): новый отчёт раскладывается по шаблону сам; дописки не трогаем — старое пользователь уже читал
+    if (!prev && TEMPLATES[r.form]) {
+      const need = TEMPLATES[r.form].need;
+      if (need && !(r.blocks ?? []).some((b) => need.includes(b.type))) {
+        const other = formOf(r.blocks);
+        // форма взята не из слов Claude или это починка без было/стало (отчёт о работе с проверкой) — берём подходящую, без отказа
+        if ((other && other !== r.form) || !named || r.form === 'fix') {
+          opt._formSwitched = `${r.form} → ${other && other !== r.form ? other : 'summary'}`;
+          r.form = other && other !== r.form ? other : 'summary';
+        } else
+          problems.push(
+            Ts(
+              `форма ${r.form}: отчёт этой формы начинается с части «${need.join(' / ')}», а её нет. ${{ fix: 'Нужно {"type": "wasnow", "was": "…", "now": "…", "why": "…"}', choice: 'Нужна таблица вариантов с отмеченным {"type": "table", "columns": […], "rows": […], "pick": 0}', research: 'Нужны источники {"type": "sources", "items": [{"title": "…", "url": "…"}]}' }[r.form] ?? ''}. Или другая форма (${FORMS.join(', ')})`,
+              `form ${r.form}: a report of this form starts with "${need.join(' / ')}", and it is missing. Or pick another form (${FORMS.join(', ')})`,
+            ),
+          );
+      }
+      layoutByTemplate(r);
+    }
     problems.push(...reportProblems(r, id));
     // железные правила: проверяется новое и поправленное — старые нетронутые части отчёта остаются как были (решение 304)
     {
@@ -6576,9 +7762,44 @@ const commands = {
       }
     for (const b of r.blocks ?? [])
       if (b.type === 'text' && !had.has(b.id) && !String(b.md ?? '').trim()) problems.push(Ts(`блок ${b.id}: текст пустой — он пишется в поле md${b.text ? ' (сейчас он лежит в поле text)' : ''}`, `block ${b.id}: the text is empty — it goes in the md field${b.text ? ' (now it is in the text field)' : ''}`));
+    // варианты ответа — строки: кнопка показывает текст, а check падал на объектах {label, value} (журнал проекта, 08.12.2026)
+    for (const b of r.blocks ?? [])
+      if (b.type === 'needs') for (const q of b.items ?? []) if (Array.isArray(q.options)) q.options = q.options.map((o) => (typeof o === 'string' ? o : String(o?.label ?? o?.value ?? o?.text ?? '').trim())).filter(Boolean);
+    // доска сравнения — полные кадры одной формы: кусок кадра (лицо крупно) рядом с целым кадром — не сравнение.
+    // Человек сам приближает любое место (журнал проекта, 10.12.2026: «я же и сам могу приблизить, куда мне надо»).
+    for (const b of r.blocks ?? []) {
+      if (b.type !== 'compare' || !Array.isArray(b.items) || b.items.length < 2) continue;
+      const p = prevById.get(b.id);
+      if (p && JSON.stringify(p.items) === JSON.stringify(b.items)) continue;
+      const dims = b.items.map((x) => (typeof x?.src === 'string' && !/^(https?:|data:)/.test(x.src) && /\.(png|jpe?g|webp|gif)$/i.test(x.src) ? imgDims(x.src.startsWith('/') ? x.src : path.join(F.media, x.src)) : null));
+      const ok = dims.filter((d) => d && d.w && d.h);
+      if (ok.length < 2) continue;
+      const ar = ok.map((d) => d.w / d.h);
+      if (Math.max(...ar) / Math.min(...ar) > 1.08)
+        problems.push(Ts(`блок ${b.id}: на доске сравнения кадры разной формы (${ok.map((d) => `${d.w}×${d.h}`).join(', ')}) — похоже, рядом с целым кадром кусок. Сравнение — только полные кадры одной формы: человек сам приблизит любое место. Кусок покажи отдельной картинкой, если он нужен`, `block ${b.id}: the frames on the comparison board have different shapes (${ok.map((d) => `${d.w}×${d.h}`).join(', ')}) — it looks like a crop next to a whole frame. Compare only whole frames of one shape: the person zooms into any place. Show a crop as a separate picture if it is needed`));
+    }
+    // было/стало одной картинки — только доской сравнения (правило пользователя 18): лента с подписями «было / стало»,
+    // «оригинал / v1» — та же правка, показанная не тем блоком (журнал проекта, 10.12.2026)
+    // \b в JS не видит кириллицу — конец слова пишем явно
+    const END = '(?=$|[\\s,.:;()—–-])';
+    const BEFORE = new RegExp(`^(было|до|до правки|оригинал|исходник|original|before|source)${END}`, 'i');
+    const AFTER = new RegExp(`^(стало|после|после правки|исправлено|исправлен|v\\d+|after|fixed)${END}`, 'i');
+    for (const b of r.blocks ?? []) {
+      // старый блок, оставшийся как был, не трогаем: иначе старый отчёт нельзя было бы дописать
+      if (b.type !== 'gallery' || !Array.isArray(b.items) || b.items.length < 2 || prevBlocks.some((x) => x.id === b.id && JSON.stringify(x.items) === JSON.stringify(b.items))) continue;
+      const caps = b.items.map((x) => String(x?.caption ?? x?.label ?? '').trim());
+      if (caps.some((c) => BEFORE.test(c)) && caps.some((c) => AFTER.test(c)))
+        problems.push(Ts(`блок ${b.id}: «${caps.join(' / ')}» — это было/стало одной картинки, а оно показывается доской сравнения: {"type": "compare", "items": [{"src": …, "label": "Было"}, {"src": …, "label": "Стало"}]}. Разные варианты — лентой, правка одного кадра — доской.`, `block ${b.id}: "${caps.join(' / ')}" is a before/after of one picture, and that is shown with the compare board: {"type": "compare", "items": [{"src": …, "label": "Before"}, {"src": …, "label": "After"}]}. Different variants go in a gallery, an edit of one frame on the board.`));
+    }
     // словарь отчёта: ярлык части — только из этого списка
     const ROLE = ['answer', 'look', 'change', 'numbers', 'options', 'steps', 'why', 'note', 'more'];
     for (const b of r.blocks ?? []) if (b.role != null && !ROLE.includes(b.role)) problems.push(Ts(`блок ${b.id}: ярлыка «${b.role}» нет в словаре (${ROLE.join(', ')})`, `block ${b.id}: the role "${b.role}" is not in the vocabulary (${ROLE.join(', ')})`));
+    // сноска под вопросом не видна (вопрос живёт над полем ввода) — делаем её частью сразу после вопроса, а не отказываем:
+    // старые такие сноски не давали дописать отчёт вовсе, а перенести их было нечем (журнал проекта, 07.12.2026)
+    for (const b of r.blocks ?? []) {
+      if (b.under == null || b.type === 'needs') continue;
+      if ((r.blocks ?? []).find((x) => x.id === b.under)?.type === 'needs') delete b.under;
+    }
     // сноска: стоит под частью, которую поясняет
     for (const b of r.blocks ?? []) {
       if (b.under == null) continue;
@@ -6595,7 +7816,9 @@ const commands = {
     if (tl > 220) problems.push(Ts(`итог (tldr) слишком длинный: ${tl} знаков, можно до 220, лучше до 160. Оставь главное, остальное — в части отчёта`, `the one-line answer (tldr) is too long: ${tl} characters, up to 220 allowed, better up to 160. Keep the main thing, put the rest in the report parts`));
     // Отчёт уже был — значит, это новый заход. Без фразы «что изменилось» пользователь, вернувшись, не поймёт, что стало иначе.
     // у первого отчёта «что сделал» — это сам итог: так у ответа Claude есть время, и следующие слова пользователя откроют новый заход
-    const what = typeof opt.what === 'string' ? opt.what.replace(/\s+/g, ' ').trim() : prev ? '' : String(r.tldr ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    // без --what, но с новым итогом: новый итог и есть «что изменилось» — не отказывать лишним шагом (обход 11.12.2026)
+    const tlNew = String(r.tldr ?? '').replace(/\s+/g, ' ').trim();
+    const what = typeof opt.what === 'string' ? opt.what.replace(/\s+/g, ' ').trim() : !prev || (tlNew && tlNew !== String(prev.tldr ?? '').replace(/\s+/g, ' ').trim()) ? tlNew.slice(0, 200) : '';
     if (prev && !what) problems.push(Ts('отчёт уже был: скажи одной фразой, что изменилось в этом заходе — --what "Объяснил второй шаг; остальное не менял"', 'a report already exists: say in one phrase what changed in this pass — --what "Explained the second step; did not change the rest"'));
     if (what.length > 200) problems.push(Ts(`--what слишком длинное: ${what.length} знаков, можно до 200`, `--what is too long: ${what.length} characters, up to 200 allowed`));
     // Короткий отчёт — не пожелание, а правило: пользователь читает с экрана и просил «в четыре раза меньше».
@@ -6605,6 +7828,35 @@ const commands = {
       const vis = (blocks ?? []).filter((b) => isContentBlock(b) && !b.under);
       return { parts: vis.length, chars: vis.reduce((n, b) => n + wordsOf(b), 0) };
     };
+    // Длинный отчёт программа сворачивает сама, а не отказывает: каждый отказ — лишний шаг Claude, который перечитывает
+    // весь разговор; в проектах отказ «отчёт длинный» был самым частым и съедал лимиты (обход 11.12.2026).
+    // На виду остаются старые части, первый рисунок и сколько влезет текста; новые лишние части уходят в «Подробнее».
+    const folded = [];
+    if (typeof opt.long !== 'string') {
+      const PIC = ['art', 'play', 'piece', 'gallery', 'video', 'compare', 'image'];
+      const vis = (r.blocks ?? []).filter((b) => isContentBlock(b) && !b.under);
+      const fresh = (b) => !prevById.has(b.id);
+      let parts = 0;
+      let chars = 0;
+      const keep = new Set();
+      const take = (b) => {
+        keep.add(b);
+        parts++;
+        chars += wordsOf(b);
+      };
+      for (const b of vis) if (!fresh(b)) take(b);
+      const pic = vis.find((b) => fresh(b) && PIC.includes(b.type));
+      if (pic && parts < 3) take(pic);
+      for (const b of vis) if (fresh(b) && !keep.has(b) && parts < 3 && chars + wordsOf(b) <= 700) take(b);
+      if (!keep.size && vis.length) take(vis[0]);
+      if (parts <= 3 && chars <= 700)
+        for (const b of vis)
+          if (!keep.has(b)) {
+            b.role = 'more';
+            folded.push(b.id);
+          }
+    }
+    if (folded.length) opt._folded = folded;
     const size = weigh(r.blocks);
     const was = weigh(prev?.blocks);
     const grew = !prev || size.parts > was.parts || size.chars > was.chars;
@@ -6708,6 +7960,20 @@ const commands = {
     const gone = prevBlocks.filter((p) => !(r.blocks ?? []).some((b) => b.id === p.id));
     const goneSeen = gone.filter((p) => isContentBlock(p) && wasSeen(p));
     const name = (b) => `${b.id}${b.title ? ` «${b.title}»` : ''}`;
+    // Новая просьба после отчёта — новый ответ новой частью. Переписать старую часть (даже с --rewrite) и ничего не добавить —
+    // значит подменить прошлый ответ: «старые ответы мы не трогаем» (журнал проекта, 09.12.2026)
+    if (touched.length && rewrite && !added.length && prev?.updatedAt) {
+      const since = +new Date(prev.updatedAt) || 0;
+      const saidAfter =
+        listFiles(F.messages).some((f) => {
+          const m = read(f, null);
+          return m && +new Date(m.at) > since && (m.fragments ?? []).some((x) => x.bubbleId === id);
+        }) || [read(F.comments, [])].flat().some((c) => c?.bubbleId === id && c.author === 'user' && +new Date(c.at) > since);
+      if (saidAfter)
+        problems.push(
+          Ts(`пользователь написал после прошлого отчёта — это новая просьба, и ответ на неё — новая часть: {"add": [{"after": "…", "ask": "его слова", …}]}. Старую часть ${touched.map(name).join(', ')} не переписывай: прошлый ответ останется, каким он его видел. Исправляешь свою ошибку в старой части — добавь и новую часть, где скажешь, что исправил.`, `the user wrote after the previous report — it is a new request, and the answer is a new part: {"add": [{"after": "…", "ask": "the user's words", …}]}. Do not rewrite the old part ${touched.map(name).join(', ')}: the previous answer stays as the user saw it. Fixing your own mistake in an old part — add a new part too, saying what you fixed.`),
+        );
+    }
     if ((touched.length || goneSeen.length) && !rewrite)
       problems.push(
         Ts(`пользователь уже читал этот отчёт, а старые части меняются${touched.length ? ` — переписаны: ${touched.map(name).join(', ')}` : ''}${goneSeen.length ? ` — убраны: ${goneSeen.map(name).join(', ')}` : ''}.\n`, `the user has already read this report, and old parts are changing${touched.length ? ` — rewritten: ${touched.map(name).join(', ')}` : ''}${goneSeen.length ? ` — removed: ${goneSeen.map(name).join(', ')}` : ''}.\n`) +
@@ -6796,6 +8062,8 @@ const commands = {
       const ask = fresh.filter((b) => b.type === 'needs').flatMap((b) => (Array.isArray(b.items) ? b.items : [])).map((i) => String(i?.question ?? ''));
       if (!r.blocks.some((b) => b.type === 'tune') && ask.some((q) => /насколько|на сколько|какой (размер|отступ|радиус|цвет)|какая (скорость|громкость|толщина|яркость|прозрачность)|поярче|потемнее|побольше|поменьше|покрупнее/i.test(q))) notes.push(Ts('вопрос про «сколько» или «насколько» удобнее задать образцом с ручками: часть tune — человек подберёт сам и нажмёт «Взять»', 'a question about "how much" is easier to ask with a sample with knobs: a tune part — the person will pick the value and press "Take"'));
     }
+    if (opt._formSwitched) notes.push(Ts(`форма по частям отчёта: ${opt._formSwitched}`, `form taken from the report's parts: ${opt._formSwitched}`));
+    if (opt._folded?.length) notes.push(Ts(`на виду было длинно — свернул в «Подробнее»: ${opt._folded.join(', ')}. Нужно на виду — --long "почему"`, `too long in view — folded into "More": ${opt._folded.join(', ')}. Must stay in view — --long "why"`));
     console.log(Ts(`отчёт ${id} записан: ${r.blocks.length} блоков${prev ? `, добавлено ${added.length}, изменено ${changed.length}, убрано ${gone.length}` : ''} · ${URL_BASE}/#/b/${id}\n  посмотреть самому, не отмечая «прочитано пользователем»: ${URL_BASE}/?shot=1#/b/${id}${notes.length ? '\n⚠ ' + notes.join('\n⚠ ') : ''}`, `report ${id} written: ${r.blocks.length} block${r.blocks.length === 1 ? '' : 's'}${prev ? `, added ${added.length}, changed ${changed.length}, removed ${gone.length}` : ''} · ${URL_BASE}/#/b/${id}\n  to look at it yourself without marking it "read by the user": ${URL_BASE}/?shot=1#/b/${id}${notes.length ? '\n⚠ ' + notes.join('\n⚠ ') : ''}`));
   },
 
@@ -6853,7 +8121,11 @@ const commands = {
     }
     if (v.warn.length) {
       console.log(Ts(`\nЗамечания (${v.warn.length}):`, `\nRemarks (${v.warn.length}):`));
-      v.warn.forEach((w) => console.log(`  · ${w}`));
+      // проверка идёт после каждой записи, и все старые замечания каждый раз попадали в память разговора (ek-budget, 12.12.2026):
+      // видны три свежих, остальное — check --all
+      const shown = opt.all ? v.warn : v.warn.slice(-3);
+      shown.forEach((w) => console.log(`  · ${w}`));
+      if (shown.length < v.warn.length) console.log(Ts(`  … ещё ${v.warn.length - shown.length} — screen check --all`, `  … ${v.warn.length - shown.length} more — screen check --all`));
     }
     if (v.problems.length) {
       console.error(Ts(`\nОшибки (${v.problems.length}):`, `\nErrors (${v.problems.length}):`));
@@ -6903,6 +8175,23 @@ const commands = {
           release();
         }
       }
+      // ход отдельного чата кончился: на экране он больше не «работает» (плашка «ещё N чатов работают» врала полчаса, журнал проекта 07.12.2026)
+      try {
+        const list = JSON.parse(fs.readFileSync(F.chats, 'utf8'));
+        const me = Array.isArray(list) ? list.find((c) => c.session === sid) : null;
+        if (me) {
+          me.idle = new Date().toISOString();
+          write(F.chats, list);
+        }
+        const cur = JSON.parse(fs.readFileSync(F.now, 'utf8')) ?? {};
+        const key = `chat:${sid}`;
+        if (cur.helpers?.[key] && !cur.helpers[key].until) {
+          const { [key]: _gone, ...rest } = cur.helpers;
+          write(F.now, { ...cur, helpers: rest });
+        }
+      } catch {
+        /* хук не должен мешать работе */
+      }
       return;
     }
     // Второй раз подряд ход не блокируем — защита от зацикливания. Но и молча не пропускаем:
@@ -6949,6 +8238,8 @@ const commands = {
       helping.push(...Object.values(read(F.now, {})?.helpers ?? {}).filter((h) => h?.bubble && fresh(h.at, IDLE_MIN * 60e3)).map((h) => h.bubble));
       // пузыри, которые ведут отдельные чаты, — «в работе» по праву, пока тот чат действует; давно молчит — уже нет
       if (Array.isArray(chats)) helping.push(...chats.filter((c) => fresh(c.at, IDLE_MIN * 60e3)).map((c) => c.bubble));
+      // главный чат только что запустил отдельный чат (chat link): тот ещё не успел сделать шаг — его задачу не трогаем
+      helping.push(...[read(F.sidechats, [])].flat().filter((c) => c?.bubble && fresh(c.since, IDLE_MIN * 60e3)).map((c) => c.bubble));
       const idle = o.working.filter((b) => !helping.includes(b.id) && !b.autopilot?.on);
       // второй раз подряд ход не держим — но и экран не врёт: брошенное само уходит в очередь
       if (idle.length && second) {
@@ -7088,7 +8379,7 @@ try {
   // update --all сам ничего не пишет: он по очереди запускает update для каждого экрана, и замок берёт каждый из них
   const writes = (WRITES.has(cmd) && !(cmd === 'update' && args.opt.all)) || (cmd === 'category' && (args.pos[0] === 'rename' || args.pos[0] === 'hue')) || (cmd === 'queue' && (args.pos.length > 0 || !!args.opt.clear)) || (cmd === 'wake' && args.pos.length > 0) || (cmd === 'rule' && ['add', 'drop', 'set', 'sync', 'iron'].includes(args.pos[0])) ||
     // ночная проверка 27.11: эти команды писали без очереди и стирали соседние правки (из пяти напоминаний разом уцелели одно-два)
-    (cmd === 'topic' && args.pos.length > 0) || (cmd === 'ideas' && ['rebuild', 'keep'].includes(args.pos[0])) || (cmd === 'chat' && args.pos.length > 0 && args.pos[0] !== 'list') || (cmd === 'chats' && !!args.opt.done) || (cmd === 'feedback' && (args.pos.length > 0 || Object.keys(args.opt).length > 0));
+    (cmd === 'topic' && args.pos.length > 0) || (cmd === 'claude-news' && args.pos[0] === 'digest') || (cmd === 'ideas' && ['rebuild', 'keep'].includes(args.pos[0])) || (cmd === 'chat' && args.pos.length > 0 && args.pos[0] !== 'list') || (cmd === 'chats' && !!args.opt.done) || (cmd === 'feedback' && (args.pos.length > 0 || Object.keys(args.opt).length > 0));
   if (!writes) fn(args);
   else {
     let release = () => {};

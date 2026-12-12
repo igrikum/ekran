@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { flushSync } from 'react-dom';
 import { actions, get, reducedMotion, resolvedTheme, set, useStore, useT } from '../store';
 import { type Block, type Bubble, type MediaRef, type Status } from '../types';
-import { NOMEDIA, byTopic, clamp, claudeTurn, fmtDay, fmtTime, groupOf, hash01, media, plural, shownAt } from '../lib';
+import { NOMEDIA, asleep, byTopic, clamp, claudeTurn, fmtDay, fmtTime, groupOf, hash01, media, plural, shownAt } from '../lib';
 import { agoText, levelOf, mainWindow, untilText, windowName } from './MyClaude';
 import { Boundary } from './Boundary';
 import { Icon } from './Icon';
@@ -26,7 +26,7 @@ export function useMood(): Mood | 'stalled' {
   // кто-то действует прямо сейчас: строка «сейчас» главного чата, помощника или отдельного чата, запущенный помощник
   const acting = useStore((s) => !!s.data.now?.main || (s.data.now?.helpers?.length ?? 0) > 0 || (s.data.helpers ?? []).some((h) => !h.chat));
   return useMemo(() => {
-    const live = graph?.bubbles.filter((b) => !b.archived) ?? [];
+    const live = graph?.bubbles.filter((b) => !b.archived && !asleep(b)) ?? [];
     const turn = graph ? claudeTurn(graph, reports, comments) : new Set<string>();
     if (live.some((b) => b.status === 'waiting' && !turn.has(b.id))) return 'waiting';
     if (live.some((b) => b.status === 'blocked')) return 'problem';

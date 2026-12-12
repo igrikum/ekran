@@ -3,7 +3,9 @@
  * (~/.claude/projects/<папка проекта>/*.jsonl) — они лежат на этом компьютере, никуда не уходят.
  *
  * Методика (замер 01.12.2026, перенесена из разового разбора):
- *   — шаг, где Claude вызывал только команды Экрана, целиком считается за Экран;
+ *   — шаг, где Claude вызывал только команды Экрана, целиком считается за Экран; команда Экрана, склеенная в одном вызове
+ *     с настоящей работой (git, правка кода, поиск), шаг Экрана не делает — но её вывод считается за Экран (12.12.2026);
+ *     выпуск и обновление версий (publish, update…) — работа, а не расход;
  *   — в остальных шагах за Экран считается доля его текста в памяти разговора: сводка в начале,
  *     подсказка на каждое сообщение, напоминания конца хода, пробуждения сторожа, команды и их вывод,
  *     отчёты и рисунки. Текст переводится в токены грубо: 2,2 знака на токен.
@@ -51,6 +53,42 @@ const TEXT_PARTS = ['prime', 'pulse', 'stop', 'wake', 'cmd', 'report'];
 const EKCMD = /(^|[\s;&|(`'"])ekran-[a-z0-9-]+(\s|$|['"])|\/\.ekran\/[^/'"]+\/screen['"]?\s|\bnode\s+(?:"[^"]*|'[^']*|\S*)screen\.mjs['"]?\s+[a-z]|npm run s(:[a-z]+)?\s|^\s*screen\s/;
 /** Разработка самого Экрана (пробы на копии данных, сборка) — это работа, а не расход Экрана. */
 const DEVCMD = /SCREEN_DATA=|SCREEN_OFF=1|SCREEN_DEV=|selftest|smoke|mktemp|build\.mjs/;
+/** Выпуск и обновление версий — сама работа над Экраном (или просьба пользователя «обнови»), а не его расход на пузыри и отчёты.
+    Раньше в рабочей папке Экрана каждый выпуск шёл в «шаги ради Экрана» (пузырь ek-budget, 12.12.2026). */
+const DEVSUB = new Set(['publish', 'update', 'export', 'versions', 'attach', 'detach', 'upgrade']);
+/**
+ * Вызов Bash только ради Экрана? Нет, если в нём склеена настоящая работа: правка кода, git, поиск по файлам, сборка.
+ * CLAUDE.md велит склеивать команды Экрана с работой в один вызов — такой шаг всё равно случился бы, и раньше счётчик
+ * ошибочно записывал его целиком на Экран (пузырь ek-budget, 12.12.2026: 10 из 15% «шагов только ради Экрана»).
+ * Не работа: cd, echo, присваивания, то, что стоит после «|» (обрезка вывода), запись отчёта (cat > …json <<EOF),
+ * вызовы своих обёрток над командой Экрана (s(){ node …screen.mjs "$@"; }) и чтение данных Экрана (screen/data, .ekran).
+ */
+export function onlyEkran(cmd) {
+  const wrappers = new Set([...String(cmd).matchAll(/(\w+)\s*\(\)\s*\{[^}]*(?:screen\.mjs|ekran-|\/\.ekran\/)/g)].map((m) => m[1]));
+  const ekData = (t) => /screen\/data|\.ekran\//.test(t);
+  let s = String(cmd).replace(/<<-?\s*['"]?(\w+)['"]?([^\n]*)\n([\s\S]*?)\n\1(?=\s|$)/g, (_, _t, rest, body) => `<<${ekData(body) ? 'EKDATA' : 'HEREDOC'}${rest}`);
+  s = s.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, (q) => (ekData(q) ? "'EKDATA'" : "''"));
+  s = s.replace(/\b\w+\s*\(\)\s*\{/g, '{');
+  let afterPipe = false;
+  for (const part of s.split(/(\|\||&&|;|\n|\||\$\(|`|\(|\)|\{|\})/)) {
+    if (part === '|') {
+      afterPipe = true;
+      continue;
+    }
+    if (['||', '&&', ';', '\n', '$(', '`', '(', ')', '{', '}'].includes(part)) {
+      afterPipe = false;
+      continue;
+    }
+    const t = part.trim().replace(/^(?:[A-Za-z_]\w*=\S*\s+)+/, '');
+    if (!t || afterPipe) continue;
+    afterPipe = false;
+    if (/^(cd|echo|printf|export|true|false|sleep|wait|set|exit|return|then|fi|do|done|else|elif|if|for|while|local|test|\[)(\s|$)|^:|^[A-Za-z_]\w*=|^#/.test(t)) continue;
+    if (EKCMD.test(t) || /^node\s+(?:''|\S*)screen\.mjs(\s|$)/.test(t) || wrappers.has(t.split(/\s/)[0]) || /EKDATA/.test(t)) continue;
+    if (/^cat\s*>>?\s*\S+\.json\b/.test(t)) continue;
+    return false;
+  }
+  return true;
+}
 const SUBCMD = /(?:ekran-[a-z0-9-]+|\/screen['"]?|screen\.mjs|npm run s(?::[a-z]+)? --)\s+([a-z][a-z-]*)/g;
 const isEkText = (t) => /Экран|ЭКРАН|Ekran|EKRAN|сторож|watcher/.test(t);
 const SKIP = ['"type":"api-request-blob"', '"type":"data-flow-records"', '"type":"api-request"', '"type":"file-history', '"type":"relocated"', '"type":"atis-latch"'];
@@ -132,6 +170,8 @@ export function analyzeFile(file, fromDay) {
   let cat = {};
   const add = (k, v) => (cat[k] = (cat[k] ?? 0) + v);
   const toolCls = new Map();
+  /** Какая команда Экрана была в вызове — чтобы сказать, ради чего шли шаги только ради Экрана. */
+  const subsOf = new Map();
   const watchTasks = new Set();
   let lastPrime = 0;
   let lastTs = '';
@@ -203,10 +243,11 @@ export function analyzeFile(file, fromDay) {
       for (const x of m) {
         if (!x || x.type !== 'tool_result') continue;
         const cls = toolCls.get(x.tool_use_id) ?? 'other';
-        if (!cls.startsWith('ek_')) continue;
+        // склеенный с работой вызов: шаг — работа, но его вывод целиком считается за Экран (с запасом: туда же попадает и вывод работы)
+        if (!cls.startsWith('ek_') && cls !== 'mixed') continue;
         const rt = textOf(x.content);
         if (cls === 'ek_watch') for (const mm of rt.matchAll(/with ID: (\w+)/g)) watchTasks.add(mm[1]);
-        add(`${cls}_res`, rt.length);
+        add(cls === 'mixed' ? 'ek_cmd_res' : `${cls}_res`, rt.length);
       }
       continue;
     }
@@ -214,6 +255,7 @@ export function analyzeFile(file, fromDay) {
     const msg = d.message ?? {};
     const content = Array.isArray(msg.content) ? msg.content : [];
     const here = [];
+    const hereSubs = [];
     for (const c of content) {
       if (!c || c.type !== 'tool_use') continue;
       const inp = c.input ?? {};
@@ -226,7 +268,12 @@ export function analyzeFile(file, fromDay) {
           if (DEVCMD.test(cmd)) cls = 'dev';
           else {
             const subs = [...cmd.matchAll(SUBCMD)].map((x) => x[1]);
-            cls = subs.includes('watch') ? 'ek_watch' : subs.includes('report') || subs.includes('finish') ? 'ek_report' : 'ek_cmd';
+            if (subs.length && subs.every((x) => DEVSUB.has(x))) cls = 'dev';
+            else if (!onlyEkran(cmd)) cls = 'mixed';
+            else {
+              cls = subs.includes('watch') ? 'ek_watch' : subs.includes('report') || subs.includes('finish') ? 'ek_report' : 'ek_cmd';
+              subsOf.set(c.id, subs[0] ?? '?');
+            }
           }
         }
       } else if (c.name === 'Write' || c.name === 'Edit') {
@@ -234,12 +281,14 @@ export function analyzeFile(file, fromDay) {
         const body = `${inp.content ?? ''}${inp.new_string ?? ''}${inp.old_string ?? ''}`;
         if ((fp.includes('/.ekran/') || fp.includes('/screen/data/')) && fp.includes('/media/')) cls = 'ek_art';
         else if (fp.includes('/.ekran/') || ((fp.includes('/scratchpad/') || fp.includes('/tmp/')) && fp.endsWith('.json') && /"tldr"|"blocks"|"add"/.test(body))) cls = 'ek_reportfile';
+        if (cls.startsWith('ek_')) subsOf.set(c.id, cls === 'ek_art' ? 'media' : 'report');
       } else if (c.name === 'Read') {
         const fp = String(inp.file_path ?? '');
         if ([...watchTasks].some((w) => fp.includes(`${w}.output`))) cls = 'ek_cmd';
       }
       toolCls.set(c.id, cls);
       here.push(cls);
+      if (cls.startsWith('ek_')) hereSubs.push(subsOf.get(c.id) ?? (cls === 'ek_watch' ? 'watch' : '?'));
       if (cls.startsWith('ek_')) add(`${cls}_in`, JSON.stringify(inp).length);
     }
     const mid = msg.id;
@@ -250,10 +299,11 @@ export function analyzeFile(file, fromDay) {
       // один ответ модели пишется в журнал несколькими строками: число токенов ответа растёт, инструменты добавляются
       if (u.output_tokens) prev.out = u.output_tokens;
       prev.tcls.push(...here);
+      prev.subs.push(...hereSubs);
       continue;
     }
     const day = ts ? localDay(ts) : '';
-    const rec = { day, inp: u.input_tokens ?? 0, cw: u.cache_creation_input_tokens ?? 0, cr: u.cache_read_input_tokens ?? 0, out: u.output_tokens ?? 0, tcls: here, ek: {} };
+    const rec = { day, inp: u.input_tokens ?? 0, cw: u.cache_creation_input_tokens ?? 0, cr: u.cache_read_input_tokens ?? 0, out: u.output_tokens ?? 0, tcls: here, subs: hereSubs, ek: {} };
     for (const [k, v] of Object.entries(cat)) {
       const p = CAT_PART[k];
       if (p) rec.ek[p] = (rec.ek[p] ?? 0) + v;
@@ -264,7 +314,7 @@ export function analyzeFile(file, fromDay) {
   return calls;
 }
 
-const empty = () => ({ steps: 0, tokens: 0, cost: 0, ek: 0, ekTokens: 0, parts: Object.fromEntries(Object.keys(PARTS).map((k) => [k, 0])) });
+const empty = () => ({ steps: 0, tokens: 0, cost: 0, ek: 0, ekTokens: 0, parts: Object.fromEntries(Object.keys(PARTS).map((k) => [k, 0])), by: {} });
 
 /** Сложить шаги: сколько всего и какая доля — Экран. */
 export function measure(calls) {
@@ -281,6 +331,13 @@ export function measure(calls) {
       s.ek += cost;
       s.ekTokens += ctx + c.out;
       s.parts.steps += cost;
+      // ради какой команды был шаг: цена делится поровну между командами шага
+      const subs = c.subs?.length ? c.subs : ['?'];
+      for (const x of subs) {
+        const e = (s.by[x] ??= { n: 0, cost: 0 });
+        e.n += 1 / subs.length;
+        e.cost += cost / subs.length;
+      }
       continue;
     }
     if (!ctx) continue;
@@ -310,6 +367,11 @@ const summary = (s) => ({
     .sort((a, b) => b[1] - a[1])
     .slice(0, 3)
     .map(([k, v]) => ({ part: k, pct: pct(v, s.cost) })),
+  // шаги только ради Экрана — по командам: что чаще всего заставляло Claude перечитывать разговор
+  stepsBy: Object.entries(s.by)
+    .sort((a, b) => b[1].cost - a[1].cost)
+    .slice(0, 6)
+    .map(([k, v]) => ({ cmd: k, n: Math.round(v.n), pct: pct(v.cost, s.cost) })),
 });
 
 /**

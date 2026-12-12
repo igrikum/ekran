@@ -13,7 +13,7 @@ Reports must be four times shorter and ten times clearer. The side labels ("You 
 
 The `role` field still sets the order of the parts and what is collapsed (`more`), but it is not shown as a label on the screen.
 
-**A drawing in code is an `art` block.** `{"type": "art", "src": "folder/name.html", "caption": "…"}` or `"html": "<svg …>"`. The file is a piece of HTML: `<style>` and `<svg>` (or markup). It is drawn right in the report: it inherits the font and the colors of the screen — `var(--ink)`, `var(--ink-2)`, `var(--ink-3)`, `var(--accent)`, `var(--ok)`, `var(--warn)`, `var(--work)`, `var(--fill)`, `var(--card)`, `var(--hairline)`. Scripts do not run, CSS animations work. Draw the subject of the task itself: tracks, a layout, a chart, the bubble itself. Identical boxes with arrows are not allowed.
+**A drawing in code is an `art` block.** `{"type": "art", "src": "folder/name.html", "caption": "…"}` or `"html": "<style>…</style><div>…</div>"`. The file is a piece of HTML: `<style>` and markup. **Words go only in markup** (`div`, `span`, a grid): they wrap by themselves and never land on each other. `<svg>` is only for shapes without words (a ring, an arrow, an icon; set its size explicitly with `width`/`height` and `!important`, or it stretches to full width). `<text>` inside `<svg>` does not wrap: a long label runs off the edge or onto its neighbour. Before "done", open the report and look at the drawing. It is drawn right in the report: it inherits the font and the colors of the screen — `var(--ink)`, `var(--ink-2)`, `var(--ink-3)`, `var(--accent)`, `var(--ok)`, `var(--warn)`, `var(--work)`, `var(--fill)`, `var(--card)`, `var(--hairline)`. Scripts do not run, CSS animations work. Draw the subject of the task itself: tracks, a layout, a chart, the bubble itself. Identical boxes with arrows are not allowed.
 
 ## How a report is built (since 2026-11-18, decision 74)
 
@@ -83,6 +83,15 @@ On the screen: on coming back, the user sees a strip "Since you last looked: add
 | Numbers | `numbers` | `chart` or `stats` | what follows from this |
 | A question | `answer` | `answer` — the answer in large type on the first screen | the reasoning below |
 | The result of a big piece of work | `summary` | `gallery` with the result | `stats`, `timeline`, `checklist`, `needs` |
+
+### The form's template lays the report out by itself (since 2026-12-11, decision 327)
+
+A new report is arranged by its form's template: the form's lead part first (see the table above), then the rest, then "More", "What was checked", the question. Parts that never belong in view (`files`, `diff`, `sources` in research, `timeline` in a summary) go into "More" by themselves. Additions (`add`) are not reordered: the user has already read the old parts.
+
+- **No form given** — the program takes it from the parts (`wasnow` → `fix`, `sources` → `research`, a table with `pick` → `choice`, a board or pictures → `visual`…).
+- **Wrong form given** (`fix` without `wasnow`, but a comparison board in the report) — the program switches the form itself and says so in one line.
+- **Refused in one case only:** a new report with the named form `research` has no `sources` and no other form fits: only Claude can give them. A `fix` without was/now becomes a `summary`, no refusal.
+- **Templates learn.** `screen templates` shows the templates and hints: reports started three times with a part no template has — "a new form?"; tasks of one form are often returned while accepted ones start with another part — "put it first?". A hint appears as a "REPORT TEMPLATES" line in the summary; change a template only after asking the user in a bubble.
 
 ### One look in all projects (since 2026-11-24, decision 210)
 

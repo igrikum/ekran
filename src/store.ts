@@ -490,7 +490,7 @@ const adopting = () => (state.data.graph && !byTopic(state.data.graph) ? true : 
 const merges: { from: string; folded: boolean }[] = [];
 
 export const actions = {
-  async comment(bubbleId: string, text: string, extra: { blockId?: string; answerTo?: string; files?: string[]; via?: 'play' } = {}) {
+  async comment(bubbleId: string, text: string, extra: { blockId?: string; answerTo?: string; files?: string[]; via?: 'play'; quote?: string } = {}) {
     await post({ type: 'comment', bubbleId, text, ...extra });
     await load();
     actions.did(extra.answerTo ? 'Ответ отправлен' : 'Комментарий отправлен', extra.answerTo ? 'Answer sent' : 'Comment sent');

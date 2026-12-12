@@ -142,6 +142,7 @@ interface Comment {
   read: boolean;         // для author: user — прочитал ли Claude
   replyTo?: string;      // id комментария, на который отвечает Claude
   files?: string[];      // файлы, прикреплённые в разговоре пузыря: media/<id пузыря>/<имя> (путь от media)
+  quote?: string;        // слова из отчёта, про которые спросили (выделил и нажал «Спросить»), до 600 знаков
 }
 ```
 
@@ -158,7 +159,7 @@ interface Comment {
 
 ## Команды (`screen/tools/screen.mjs`)
 
-Claude меняет данные только ими: `prime`, `ready`, `list`, `show`, `add`, `set`, `status`, `note`, `link`, `unlink`, `archive`, `restore`, `focus`, `message`, `fragment`, `comment`, `read`, `report`, `compact`, `check`. Для хуков — `pulse` и `stop-check`. Описание — `screen help`.
+Claude меняет данные только ими. Полный список с описанием — `screen help`: он печатается из самой программы и не отстаёт от неё (список здесь устаревал). Начало и конец задачи — `begin` и `finish`; для хуков — `prime`, `pulse`, `stop-check`, `now`, `helper`, `perm`, `limit`, `watch`.
 
 Что выводится из данных и нигде не хранится:
 - **«ход за Claude»** — пузырь в статусе `waiting`, на все вопросы которого (`needs`) есть комментарии пользователя с `answerTo`;
@@ -170,7 +171,9 @@ Claude меняет данные только ими: `prime`, `ready`, `list`, 
 
 - `GET /api/data` — все файлы одним снимком;
 - `GET /media/<путь>` — файлы из `screen/data/media/`;
-- `POST /api/action` с телом `{ type, … }`: `comment`, `status`, `archive`, `archiveDone`, `restore`, `pin`, `focus`, `visit`, `ack`, `replay`, `settings`.
+- `GET /api/events` — живой поток событий: данные поменялись;
+- `POST /api/action` с телом `{ type, … }` — любое действие человека на экране (комментарий, ответ, статус, напоминание, срок, закрепление, группы, очередь, настройки…). Полный список — `switch (a.type)` в `server/screen-plugin.ts`;
+- остальное (загрузка файлов, открыть файл или ссылку, лимиты, «Мой Claude», голос) — там же, по адресам `/api/…`.
 
 Плагин следит за папкой и шлёт экрану событие `screen:data` — после любой правки файла интерфейс обновляется без перезагрузки. Записи атомарные: во временный файл и переименование.
 

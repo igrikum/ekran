@@ -10,7 +10,7 @@
  *   ekran start [--name "…"] [--lang ru|en]   включить Экран в этом проекте (навык /ekran:start)
  *   ekran open                               запустить сервер экрана, если не запущен, и назвать адрес
  *   ekran status                             где данные, какой порт, жив ли сервер, какая версия
- *   ekran hook <событие>                     для hooks.json: SessionStart | UserPromptSubmit | Stop
+ *   ekran hook <событие>                     для hooks.json: SessionStart | UserPromptSubmit | Stop | PreToolUse | PostToolUse | SubagentStop | Notification | StopFailure
  *   ekran watch-loop                         для monitors.json: сторож по кругу, каждое пробуждение — строка Claude
  *   ekran serve                              сервер экрана в этом окне (для проверки руками)
  *   ekran <любая команда Экрана>              то же, что screen <команда>, на данных этого проекта
@@ -183,6 +183,32 @@ switch (cmd) {
     }
     if (ev === 'Stop') {
       run(['stop-check', '--soft']);
+      process.exit(0);
+    }
+    // Тот же полный набор, что у рабочей папки и проектов, подключённых screen attach (решение 323; 12.12.2026, пузырь
+    // screen-schema): строка «что делается сейчас», замок кода по железным правилам, значки помощников, окно разрешения,
+    // пауза лимита. Вход хука читается один раз и отдаётся каждой команде.
+    if (['PreToolUse', 'PostToolUse', 'SubagentStop', 'Notification', 'StopFailure'].includes(ev)) {
+      let input = '';
+      try {
+        input = fs.readFileSync(0, 'utf8');
+      } catch {
+        /* stdin нет */
+      }
+      let tool = '';
+      try {
+        tool = JSON.parse(input).tool_name ?? '';
+      } catch {
+        /* не JSON — команды разберутся сами */
+      }
+      const pass = (args) => spawnSync(process.execPath, [SCREEN, ...args], { env: env(), input, stdio: ['pipe', 'inherit', 'inherit'] });
+      if (ev === 'PreToolUse') {
+        pass(['now', '--hook']);
+        if (tool === 'Agent') pass(['helper', '--hook']);
+      } else if (ev === 'PostToolUse') pass([tool === 'Agent' ? 'helper' : 'now', '--hook']);
+      else if (ev === 'SubagentStop') pass(['helper', '--hook']);
+      else if (ev === 'Notification') pass(['perm', '--hook']);
+      else pass(['limit', '--hook']);
       process.exit(0);
     }
     drainStdin();

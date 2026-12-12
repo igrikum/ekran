@@ -12,6 +12,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { listZip, unpackZip } from './zip.mjs';
+import { analyzeFile, measure, onlyEkran } from './limits.mjs';
 // На Windows нет паузы процесса (SIGSTOP): пробы «сна» там пропускаем, а не роняем всю самопроверку (письмо друга, 01.12.2026)
 const NO_PAUSE = process.platform === 'win32';
 
@@ -23,8 +24,11 @@ const HOME = path.join(TMP, 'home');
 fs.mkdirSync(path.join(HOME, '.local', 'bin'), { recursive: true });
 // сторож в самопроверке выключен: иначе проверка в конце хода каждый раз просила бы его запустить
 // «задача не остаётся в работе после конца хода» в общих пробах выключено: там почти все пузыри заведены сразу «в работе»
-const env = { ...process.env, SCREEN_WATCH: '0', SCREEN_QUEUE: '0', SCREEN_IDLE_WORK: '0', SCREEN_ATTACH_CHECK: '0', SCREEN_REWAKE: '0', SCREEN_DATA: DATA, SCREEN_PORT: '5197', SCREEN_LOCK_WAIT: '700', SCREEN_RELEASES: path.join(TMP, 'releases'), HOME, PATH: `${path.join(HOME, '.local', 'bin')}:${process.env.PATH}` };
+const env = { ...process.env, SCREEN_SPEND: '0', SCREEN_SIDE_RULE: '0', SCREEN_WATCH: '0', SCREEN_QUEUE: '0', SCREEN_IDLE_WORK: '0', SCREEN_ATTACH_CHECK: '0', SCREEN_REWAKE: '0', SCREEN_DATA: DATA, SCREEN_PORT: '5197', SCREEN_LOCK_WAIT: '700', SCREEN_RELEASES: path.join(TMP, 'releases'), HOME, PATH: `${path.join(HOME, '.local', 'bin')}:${process.env.PATH}` };
 delete env.SCREEN_NOW;
+env.SCREEN_WEB_FAKE = path.join(TMP, 'web-none.json'); // пробы не ходят в сеть: пустой ответ
+fs.mkdirSync(TMP, { recursive: true });
+fs.writeFileSync(env.SCREEN_WEB_FAKE, JSON.stringify({ github: [{ items: [] }] }));
 delete env.SCREEN_OFF;
 delete env.SCREEN_AUTOSAVE;
 delete env.SCREEN_BACKUPS;
@@ -72,6 +76,65 @@ const report = (id, r, what = 'проба', extra = []) => {
 };
 
 try {
+  /* ── мера текста Экрана (пузырь ek-budget, 12.12.2026) ──
+     Расход чинили пять раз, и каждый раз он рос снова: новые правила и проверки дописывали текст в сводку, подсказки и отказы.
+     Теперь то, что Экран добавляет в разговор, меряется на одной и той же картине и сверяется с мерой из budget.json.
+     Стало длиннее — самопроверка не проходит. Поднять меру можно только осознанно: новое число и строка в raised с причиной. */
+  {
+    const BUD = path.join(path.dirname(CLI), 'budget.json');
+    const B = fs.existsSync(BUD) ? json(BUD) : null;
+    const DB = path.join(TMP, 'bud', 'data');
+    const HB = path.join(TMP, 'bud', 'home');
+    fs.mkdirSync(HB, { recursive: true });
+    const eb = { ...env, SCREEN_DATA: DB, SCREEN_PORT: '5195', SCREEN_RELEASES: path.join(TMP, 'bud', 'releases'), HOME: HB, SCREEN_SPEND: '0' };
+    const rb = (args, input) => {
+      const r = spawnSync('node', [CLI, ...args], { env: eb, input, encoding: 'utf8' });
+      return { ok: r.status === 0, out: (r.stdout + r.stderr).trim() };
+    };
+    const said = (out) => {
+      try {
+        const o = JSON.parse(out);
+        return o.hookSpecificOutput?.additionalContext ?? o.reason ?? out;
+      } catch {
+        return out;
+      }
+    };
+    // одна и та же картина: задача в работе, задача ждёт ответа, новая, идея, комментарий с экрана, два правила
+    put(path.join(TMP, 'bud', 'cats.json'), [{ id: 'build', title: 'Сделать', hue: 200 }, { id: 'ask', title: 'Вопрос', hue: 30 }]);
+    rb(['init', '--name', 'Мера', '--categories', path.join(TMP, 'bud', 'cats.json')]);
+    rb(['add', 'b-work', '--title', 'Кнопка синяя', '--summary', 'Сделать кнопку синей', '--category', 'build', '--weight', '2']);
+    rb(['status', 'b-work', 'working']);
+    rb(['add', 'b-wait', '--title', 'Какой цвет фона', '--summary', 'Выбрать фон', '--category', 'ask', '--weight', '1']);
+    put(path.join(TMP, 'bud', 'r.json'), { form: 'choice', tldr: 'нужен выбор', blocks: [{ type: 'needs', items: [{ id: 'q-bg', question: 'Какой фон?', options: ['Светлый', 'Тёмный'] }] }] });
+    rb(['report', 'b-wait', path.join(TMP, 'bud', 'r.json')]);
+    rb(['status', 'b-wait', 'waiting', '--needs', 'Какой фон?']);
+    rb(['add', 'b-new', '--title', 'Меню слева', '--summary', 'Перенести меню', '--category', 'build', '--weight', '3']);
+    rb(['add', 'b-idea', '--title', 'Тёмная тема', '--summary', 'Когда-нибудь', '--category', 'build', '--status', 'idea']);
+    rb(['comment', 'b-work', 'А можно чуть светлее?', '--user']);
+    rb(['rule', 'add', 'Отвечать коротко', '--quote', 'в четыре раза меньше']);
+    rb(['rule', 'add', 'Без жёлтого', '--quote', 'без жёлтого']);
+    const sizes = {
+      prime: said(rb(['prime', '--hook', 'SessionStart']).out).length,
+      pulse: said(spawnSync('node', [CLI, 'pulse', '--hook', 'UserPromptSubmit'], { env: eb, input: JSON.stringify({ prompt: 'Сделай кнопку синей', prompt_id: 'bud-1', session_id: 'bud' }), encoding: 'utf8' }).stdout.trim()).length,
+      stop: said(rb(['stop-check'], '{}').out).length,
+      refusal: [['nosuch'], ['add', 'b-x'], ['status', 'b-new', 'done'], ['report', 'b-none', path.join(TMP, 'bud', 'r.json')]].reduce((n, a) => n + rb(a).out.length, 0),
+      help: rb(['help']).out.length,
+      check: rb(['check']).out.length,
+      claudeMd: fs.existsSync(path.join(path.dirname(CLI), '..', '..', 'CLAUDE.md')) ? fs.readFileSync(path.join(path.dirname(CLI), '..', '..', 'CLAUDE.md'), 'utf8').length : 0,
+    };
+    // мера меняется только записью в raised: последнее «to» по этой части — и есть мера (или первая мера base)
+    const lim = B?.limits ?? {};
+    const bad = Object.keys(B?.base ?? {}).filter((k) => {
+      const last = (B.raised ?? []).filter((x) => x.what === k).at(-1);
+      return lim[k] !== (last ? last.to : B.base[k]) || (last && !String(last.why ?? '').trim());
+    });
+    tDev('мера текста Экрана: поднята только с причиной (budget.json → raised)', B && !bad.length, bad.length ? `без записи в raised: ${bad.join(', ')}` : 'нет screen/tools/budget.json');
+    const over = Object.entries(sizes).filter(([k, v]) => lim[k] != null && v > lim[k]);
+    const missing = Object.keys(sizes).filter((k) => lim[k] == null);
+    console.log(`  мера: ${Object.entries(sizes).map(([k, v]) => `${k} ${v}${lim[k] != null ? ` из ${lim[k]}` : ''}`).join(', ')}`);
+    tDev('текст, который Экран добавляет в разговор, не длиннее меры', B && !over.length && !missing.length, [...over.map(([k, v]) => `${k}: ${v} знаков при мере ${lim[k]}`), ...missing.map((k) => `${k}: меры нет`)].join('; ') + ' — сократи текст; правда нужно длиннее — подними меру в screen/tools/budget.json и запиши в raised, почему');
+    for (const [k, v] of Object.entries(sizes)) if (lim[k] && v < lim[k] * 0.85) console.log(`  – ${k} стал короче меры (${v} из ${lim[k]}): можно опустить меру в budget.json`);
+  }
   /* ── подготовка ── */
   put(path.join(TMP, 'cats.json'), [{ id: 'work', title: 'Работа', hue: 200 }]);
   t('init создаёт экран', run(['init', '--name', 'Проба', '--categories', path.join(TMP, 'cats.json')]).ok);
@@ -94,8 +157,15 @@ try {
     t('файл показан в отчёте — подсказки нет', h2.ok && !/назван файл/.test(h2.out), h2.out);
     const h3 = report('hint', { form: 'fix', tldr: 'подсказки на месте', blocks: [{ type: 'video', src: names['a.mp4'] }, { type: 'video', src: names['b.mp4'] }, ck] }, 'проба', ['--rewrite', 'проба']);
     t('два ролика порознь — подсказка про доску сравнения и ленту', h3.ok && /compare/.test(h3.out) && /strip/.test(h3.out), h3.out);
+    // было/стало одной картинки лентой — программа отправляет на доску сравнения (журнал проекта, 10.12.2026)
+    const gw = report('hint', { form: 'fix', tldr: 'подсказки на месте', blocks: [{ type: 'gallery', items: [{ src: names['shot-01.png'], caption: 'Было' }, { src: names['shot-01.png'], caption: 'Стало' }] }, ck] }, 'проба', ['--rewrite', 'проба']);
+    t('«было / стало» лентой не проходит — подсказка про доску сравнения', !gw.ok && /доской сравнения/.test(gw.out), gw.out);
+    const gv = report('hint', { form: 'fix', tldr: 'подсказки на месте', blocks: [{ type: 'gallery', items: [{ src: names['shot-01.png'], caption: 'Вариант 1' }, { src: names['shot-01.png'], caption: 'Вариант 2' }] }, ck] }, 'проба', ['--rewrite', 'проба']);
+    t('разные варианты лентой проходят', gv.ok, gv.out);
     const h4 = report('hint', { form: 'fix', tldr: 'подсказки на месте', blocks: [{ type: 'text', md: 'вопрос ниже' }, ck, { type: 'needs', items: [{ id: 'q-h', question: 'Насколько ярче сделать фон?', options: ['Чуть', 'Сильно'] }] }] }, 'проба', ['--rewrite', 'проба']);
     t('вопрос «насколько» — подсказка про образец с ручками', h4.ok && /tune/.test(h4.out), h4.out);
+    const ho = report('hint', { form: 'fix', tldr: 'подсказки на месте', blocks: [{ type: 'text', md: 'вопрос ниже' }, ck, { type: 'needs', items: [{ id: 'q-obj', question: 'Какой фон?', options: [{ label: 'Светлый', value: 'l', description: 'проба' }, { label: 'Тёмный', value: 'd' }] }] }] }, 'проба', ['--rewrite', 'проба']);
+    t('варианты ответа объектами становятся строками, и check не падает', ho.ok && run(['check']).ok && JSON.stringify(json(path.join(DATA, 'reports', 'hint.json')).blocks.find((b) => b.type === 'needs').items[0].options) === '["Светлый","Тёмный"]', ho.out);
     put(path.join(TMP, 'pic.html'), '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>');
     const hm = run(['media', path.join(TMP, 'pic.html')]);
     t('рисунок кодом кладётся командой media', hm.ok && /pic.*\.html/.test(hm.out), hm.out);
@@ -106,6 +176,26 @@ try {
 
   /* ── начать и закончить задачу одной командой (замер лимитов 01.12.2026) ── */
   {
+    {
+      // правило пользователя: работу от веса 2 главный чат отдаёт отдельному чату (11.12.2026)
+      const deskRun = (args, sid) => {
+        const r = spawnSync('node', [CLI, ...args], { env: { ...env, SCREEN_SIDE_RULE: '1', CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', CLAUDE_CODE_SESSION_ID: sid }, encoding: 'utf8' });
+        return { ok: r.status === 0, out: (r.stdout + r.stderr).trim() };
+      };
+      const big = deskRun(['begin', 'side-big', '--title', 'Большая работа', '--summary', 'проба', '--category', 'work', '--weight', '2'], 'main-sess');
+      t('главный чат не берёт задачу от веса 2 сам: пузырь заведён, подсказка про отдельный чат', !big.ok && /start_session/.test(big.out) && /chat side-big/.test(big.out) && json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'side-big')?.status !== 'working', big.out);
+      const here = deskRun(['begin', 'side-big', '--here', 'правит те же файлы'], 'main-sess');
+      t('с --here "почему" — берёт здесь', here.ok && json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'side-big')?.status === 'working', here.out);
+      const small = deskRun(['begin', 'side-small', '--title', 'Вопрос', '--summary', 'проба', '--category', 'work', '--weight', '1'], 'main-sess');
+      t('вопрос весом 1 главный чат берёт сам', small.ok, small.out);
+      put(path.join(DATA, 'attached.chats.json'), [{ session: 'side-sess', bubble: 'side-big2', title: 'отдельный', since: new Date().toISOString(), at: new Date().toISOString() }]);
+      const own = deskRun(['begin', 'side-big2', '--title', 'Своя работа', '--summary', 'проба', '--category', 'work', '--weight', '3'], 'side-sess');
+      t('отдельный чат свою большую задачу берёт как обычно', own.ok, own.out);
+      fs.rmSync(path.join(DATA, 'attached.chats.json'), { force: true });
+      run(['archive', 'side-big', '--reason', 'проба']);
+      run(['archive', 'side-small', '--reason', 'проба']);
+      run(['archive', 'side-big2', '--reason', 'проба']);
+    }
     const b1 = run(['begin', 'one', '--title', 'Одним шагом', '--summary', 'проба', '--category', 'work', '--weight', '1']);
     const g1 = json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'one');
     t('begin: пузырь заведён и сразу в работе', b1.ok && g1?.status === 'working', b1.out);
@@ -113,6 +203,32 @@ try {
     const f1 = run(['finish', 'one', path.join(TMP, 'one.json'), '--unverified', 'проба', '--note', 'проба']);
     t('finish: отчёт записан, пузырь готов, данные проверены', f1.ok && json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'one').status === 'done' && /отчёт one записан/.test(f1.out), f1.out);
     run(['archive', 'one', '--reason', 'проба окончена']);
+    // «готово» с неотмеченным планом (пузырь plan-ticks): не пропускает, --plan-done отмечает шаги сам
+    run(['begin', 'pt', '--title', 'План отмечен', '--summary', 'проба', '--category', 'work', '--weight', '1']);
+    put(path.join(TMP, 'pt.json'), { form: 'answer', tldr: 'проба плана', blocks: [{ type: 'timeline', title: 'План', items: [{ title: 'Шаг один', state: 'next' }, { title: 'Шаг два', state: 'next' }] }] });
+    const p1 = run(['finish', 'pt', path.join(TMP, 'pt.json'), '--unverified', 'проба']);
+    t('finish: план не отмечен — «готово» не проходит и говорит, как быть', !p1.ok && /не отмечено 2 из 2/.test(p1.out) && json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'pt').status !== 'done', p1.out);
+    const p2 = run(['finish', 'pt', '--unverified', 'проба', '--plan-done']);
+    const pr = json(path.join(DATA, 'reports', 'pt.json')).blocks.find((b) => b.type === 'timeline');
+    t('finish --plan-done: шаги отмечены, пузырь готов', p2.ok && pr.items.every((x) => x.state === 'done') && json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'pt').status === 'done', p2.out);
+    run(['archive', 'pt', '--reason', 'проба окончена']);
+    // памятки из Superpowers (решение 330): begin сам подбирает памятку и ставит её на пузырь; «наверно» в проверке — не проверка
+    const m1 = run(['begin', 'mc', '--title', 'Починить запись голоса', '--summary', 'микрофон обрывается', '--category', 'work', '--weight', '1']);
+    const gm = () => json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'mc');
+    t('begin: задаче-поломке Экран сам подбирает памятку «поиск причины»', m1.ok && /Памятка для этой задачи: поиск причины/.test(m1.out) && gm()?.memo?.name === 'find-cause' && gm()?.memo?.of === 4, m1.out);
+    const m2 = run(['memo', 'mc', '--step', '2']);
+    t('memo --step: шаг памятки на пузыре', m2.ok && gm()?.memo?.step === 2, m2.out);
+    const m3 = run(['begin', 'mq', '--title', 'Новая кнопка', '--summary', 'проба', '--category', 'work', '--weight', '1']);
+    t('begin: обычной задаче памятка не подсовывается', m3.ok && !/Памятка/.test(m3.out) && !json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'mq')?.memo, m3.out);
+    const chk = (text) => ({ form: 'fix', tldr: 'проба памятки', blocks: [{ type: 'text', md: 'Починено.' }, { type: 'checklist', title: 'Что проверено и как', items: [{ text, done: true }], try: 'Открыть пузырь' }] });
+    put(path.join(TMP, 'mc.json'), chk('Должно работать после перезапуска'));
+    const m4 = run(['finish', 'mc', path.join(TMP, 'mc.json')]);
+    t('finish: «должно работать» в проверке — не проверка, «готово» не проходит', !m4.ok && /обещание, а не результат/.test(m4.out) && gm()?.status !== 'done', m4.out);
+    put(path.join(TMP, 'mc.json'), chk('Записал минуту голоса, обновил страницу: запись цела'));
+    const m5 = run(['finish', 'mc', path.join(TMP, 'mc.json'), '--what', 'проверил заново']);
+    t('finish: проверка с результатом проходит', m5.ok && gm()?.status === 'done', m5.out);
+    run(['archive', 'mc', '--reason', 'проба окончена']);
+    run(['archive', 'mq', '--reason', 'проба окончена']);
   }
 
   /* ── «жду тебя» — только с вопросом, на который можно ответить кнопкой ── */
@@ -147,6 +263,16 @@ try {
     const uniq = report('ask', { add: [{ after: 'b1', type: 'needs', items: [{ id: 'q-ask-2', question: 'А теперь что?', options: ['Да', 'Нет'] }] }] }, 'второй вопрос');
     t('тот же вопрос со своим номером принят, и «жду тебя» проходит', uniq.ok && run(['status', 'ask', 'waiting', '--needs', 'А теперь что?']).ok, uniq.out);
     run(['status', 'ask', 'new']);
+    // старая сноска под вопросом не даёт дописать отчёт (журнал проекта, 07.12.2026): программа переносит её сама
+    {
+      const af = path.join(DATA, 'reports', 'ask.json');
+      const ar = json(af);
+      ar.blocks.push({ id: 'b-old-note', type: 'text', md: 'старая сноска', under: 'b1' });
+      put(af, ar);
+      const more = report('ask', { add: [{ type: 'text', role: 'more', md: 'дописка' }] }, 'дописал');
+      const nb = json(af).blocks.find((b) => b.id === 'b-old-note');
+      t('старая сноска под вопросом не мешает дописать отчёт — становится частью после вопроса', more.ok && nb && nb.under == null, more.out);
+    }
     report('ask', { add: [{ after: 'b1', type: 'needs', items: [{ id: 'q-ask-pay', question: 'Сгенерировать вариант за 9,52?', options: ['Да', 'Нет'] }] }] }, 'платный вопрос');
     const pay = json(path.join(DATA, 'reports', 'ask.json')).blocks.flatMap((b) => (b.type === 'needs' ? b.items : [])).find((q) => q.id === 'q-ask-pay');
     t('под вопросом про деньги сказано ответить словом в чате', /словом в чате/.test(pay?.hint ?? ''), JSON.stringify(pay));
@@ -157,8 +283,8 @@ try {
   const rp = (id) => json(path.join(DATA, 'reports', `${id}.json`));
   const base = { form: 'process', tldr: 'первый итог', blocks: [{ type: 'text', md: 'текст' }] };
   t('первый отчёт пишется и без «что изменилось»: в журнал идёт сам итог', report('c', base, '').ok && rp('c').log?.length === 1 && rp('c').log[0].what === 'первый итог');
-  const noWhat = report('c', { ...base, tldr: 'второй итог' }, '');
-  t('обновление отчёта без фразы «что изменилось» отклонено', !noWhat.ok && /что изменилось/.test(noWhat.out) && rp('c').tldr === 'первый итог', noWhat.out);
+  const noWhat = report('c', { ...base, blocks: [{ type: 'text', md: 'иной текст' }] }, '');
+  t('обновление отчёта без фразы «что изменилось» и с прежним итогом отклонено', !noWhat.ok && /что изменилось/.test(noWhat.out) && rp('c').blocks[0].md === 'текст', noWhat.out);
   t('с фразой — принято, заход записан', report('c', { ...base, tldr: 'второй итог', blocks: [{ type: 'text', md: 'другой текст' }] }, 'Переписал проще').ok && rp('c').log?.length === 1 && rp('c').log[0].what === 'Переписал проще' && rp('c').log[0].added?.includes('b2'));
   report('c', { ...base, tldr: 'третий итог' }, 'Поправил опечатку');
   t('две записи подряд без новых слов пользователя — один заход', rp('c').log.length === 1 && rp('c').log[0].what === 'Поправил опечатку');
@@ -634,6 +760,199 @@ try {
     const r5 = report('cmp', crop, 'Другой кадр', ['--many-compare', 'второй шот']);
     t('вторая доска с причиной записывается', r5.ok && rp('cmp').blocks.filter((b) => b.type === 'compare').length === 2, r5.out);
     t('дописка к отчёту с двумя досками не требует причины заново', report('cmp', { tldr: 'и ещё', add: [{ type: 'text', md: 'слово' }] }, 'Слово').ok);
+    // кусок кадра рядом с целым — не сравнение (журнал проекта, 10.12.2026): форма кадров читается по заголовку файла
+    const png = (w, h) => {
+      const b = Buffer.alloc(33);
+      b.writeUInt32BE(0x89504e47, 0);
+      b.writeUInt32BE(0x0d0a1a0a, 4);
+      b.writeUInt32BE(13, 8);
+      b.write('IHDR', 12, 'ascii');
+      b.writeUInt32BE(w, 16);
+      b.writeUInt32BE(h, 20);
+      return b;
+    };
+    fs.writeFileSync(path.join(DATA, 'media', 'full.png'), png(1920, 1080));
+    fs.writeFileSync(path.join(DATA, 'media', 'face.png'), png(400, 400));
+    fs.writeFileSync(path.join(DATA, 'media', 'full-4k.png'), png(3840, 2160));
+    const r6 = report('cmp', { form: 'visual', tldr: 'целое и кусок', blocks: [{ type: 'compare', items: [{ src: 'full.png' }, { src: 'face.png' }] }] }, 'Кусок');
+    t('доска сравнения с куском кадра рядом с целым не записывается', !r6.ok && /разной формы/.test(r6.out) && /1920×1080/.test(r6.out), r6.out);
+    const r7 = report('cmp', { form: 'visual', tldr: 'тот же кадр крупнее', blocks: [{ type: 'compare', items: [{ src: 'full.png' }, { src: 'full-4k.png' }] }] }, 'Апскейл', ['--rewrite', 'проба']);
+    t('тот же кадр в другом размере (апскейл) — сравнивается', r7.ok, r7.out);
+  }
+
+  /* ── поиск скиллов не склеивает разные дела по одному общему слову (обновление до v54, 08.12.2026: «Банк: аниматик быстрее» — 56 задач) ── */
+  {
+    const { mineSkills, sameWord } = await import('./skills.mjs');
+    const PL = path.join(TMP, 'skill-glue');
+    fs.mkdirSync(PL, { recursive: true });
+    const at = (n) => new Date(Date.now() - n * 864e5).toISOString();
+    const B = (id, title, summary, n) => ({ id, title, summary, category: 'work', status: 'done', weight: 1, createdAt: at(n), updatedAt: at(n) });
+    put(path.join(PL, 'graph.json'), {
+      bubbles: [
+        // тема проекта: у всех «Банк» в названии и «банка» в сути, дела разные
+        B('g1', 'Банк: аниматик погони', 'сцена ограбления банка', 1),
+        B('g2', 'Банк: фоны улицы', 'улица у банка', 2),
+        B('g3', 'Банк: музыка финала', 'звук ограбления банка', 3),
+        B('g4', 'Банк: реплики героев', 'диалог у банка', 4),
+        // повторяющееся дело
+        B('t1', 'Разобрать сбой проверки', 'проверка не прошла', 1),
+        B('t2', 'Разобрать сбой проверки', 'проверка не прошла', 3),
+        B('t3', 'Разобрать сбой проверки', 'проверка не прошла', 5),
+      ],
+      links: [],
+    });
+    const found = mineSkills([{ name: 'p', title: 'Проба', data: PL }]);
+    const bank = found.filter((c) => c.members.filter((x) => x.id.startsWith('g')).length >= 3);
+    t('поиск скиллов: две формы одного слова («банк», «банка») — не пара', sameWord('банк', 'банка') && sameWord('кадр', 'кадры') && !sameWord('аниматик', 'банка'));
+    t('поиск скиллов: разные дела одной темы не склеиваются в кандидата, повтор находится', bank.length === 0 && found.some((c) => c.members.length === 3 && c.members.every((x) => x.id.startsWith('t'))), JSON.stringify(found.map((c) => [c.label, c.members.map((x) => x.id), c.topic])));
+  }
+
+  /* ── поиск скиллов: тема в кавычках и пустые слова (обновление до v55, 10.12.2026: «Закусочная» и «Группы» шли кандидатами) ── */
+  {
+    const { mineSkills, skillWords } = await import('./skills.mjs');
+    const PL = path.join(TMP, 'skill-glue-2');
+    fs.mkdirSync(PL, { recursive: true });
+    const at = (n) => new Date(Date.now() - n * 864e5).toISOString();
+    const B = (id, title, summary, n) => ({ id, title, summary, category: 'work', status: 'done', weight: 1, createdAt: at(n), updatedAt: at(n) });
+    put(path.join(PL, 'graph.json'), {
+      bubbles: [
+        // одна сцена, разные дела: имя сцены в кавычках и в разных формах
+        B('d1', 'Финальная сборка «Закусочной»', 'сцена закусочной, монтаж', 1),
+        B('d2', 'Ролик сцены «Закусочная» в 1080p', 'сцена закусочной, рендер', 2),
+        B('d3', 'Музыка для сцены «Закусочная»', 'сцена закусочной, звук', 3),
+        B('d4', 'Утвердить свет сцены «Закусочная»', 'сцена закусочной, свет', 4),
+      ],
+      links: [],
+    });
+    const found = mineSkills([{ name: 'p', title: 'Проба', data: PL }]);
+    const diner = found.filter((c) => c.members.filter((x) => x.id.startsWith('d')).length >= 3);
+    const w = skillWords('Просто, \u0431\u043b\u044f\u0434\u044c, какая группа теперь больше');
+    t('поиск скиллов: имя в кавычках («Закусочная», «Закусочной») — тема проекта, а не дело', diner.length > 0 && diner.every((c) => c.topic), JSON.stringify(found.map((c) => [c.label, c.topic])));
+    t('поиск скиллов: пустые слова длиннее пяти букв и брань в ключи не идут', w.length === 1 && w[0].startsWith('груп'), JSON.stringify(w));
+  }
+
+  /* ── кандидаты в скиллы: дело, повторившееся три раза в этом экране и проектах, — пузырь с рисунком и вопросом (skill-mining, 07.12.2026) ── */
+  {
+    const REG = path.join(TMP, 'screens.json');
+    const hadReg = fs.existsSync(REG) ? fs.readFileSync(REG, 'utf8') : null;
+    const PD = path.join(TMP, 'skill-proj');
+    fs.mkdirSync(PD, { recursive: true });
+    const day = (n) => new Date(Date.now() - n * 864e5).toISOString();
+    put(path.join(PD, 'graph.json'), {
+      version: 1,
+      project: { name: 'Проба проекта' },
+      categories: [{ id: 'work', title: 'Работа' }],
+      bubbles: [
+        { id: 'r5', title: 'Выпустить версию 5 и обновить проекты', summary: 'выпуск', category: 'work', status: 'done', weight: 2, createdAt: day(9), updatedAt: day(9), history: [{ at: day(9), type: 'status', from: 'done', to: 'working', by: 'user' }] },
+        { id: 'o1', title: 'Открыть пробный экран', summary: 'панель', category: 'work', status: 'done', weight: 1, createdAt: day(8), updatedAt: day(8) },
+        { id: 'o2', title: 'Открыть пробный экран', summary: 'панель', category: 'work', status: 'done', weight: 1, createdAt: day(6), updatedAt: day(6) },
+        { id: 'o3', title: 'Открыть пробный экран', summary: 'панель', category: 'work', status: 'done', weight: 1, createdAt: day(4), updatedAt: day(4) },
+        { id: 'i1', title: 'Выпустить версию мечты', summary: 'идея', category: 'work', status: 'idea', weight: 1, createdAt: day(3), updatedAt: day(3) },
+      ],
+      links: [],
+    });
+    put(path.join(PD, 'comments.json'), [{ id: 'c1', bubbleId: 'r5', author: 'user', text: 'опять забыл сказать, что показали журналы', at: day(9) }]);
+    const projBefore = fs.readFileSync(path.join(PD, 'graph.json'), 'utf8');
+    put(REG, [...(hadReg ? JSON.parse(hadReg) : []), { name: 'skill-proj', title: 'Проба проекта', data: PD, port: '5190' }]);
+    const USED = path.join(TMP, 'skills-used.json');
+    const SK = path.join(HOME, '.claude', 'skills');
+    try {
+      run(['add', 'rel3', '--title', 'Выпустить версию 3 и обновить проекты', '--summary', 'выпуск', '--category', 'work', '--status', 'working']);
+      run(['add', 'rel4', '--title', 'Выпустить версию 4 и обновить проекты', '--summary', 'выпуск', '--category', 'work', '--status', 'working']);
+      const l1 = run(['skills']);
+      t('skills: дело, повторившееся трижды в экране и проекте, — кандидат; возврат и замечание пользователя — ошибки без скилла', l1.ok && /«Выпустить версию \d и обновить проекты» — 3 раза \(.*Проба проекта 1/.test(l1.out) && /ошибок без скилла: 1/.test(l1.out) && !/мечты/.test(l1.out), l1.out);
+      const n = (re) => [...l1.out.matchAll(/^\s+(\d+)\. «(.+?)»/gm)].find((m) => re.test(m[2]))?.[1] ?? 'нет';
+      const nRel = n(/версию/);
+      const nOpen = n(/Открыть/);
+      const draft = path.join(TMP, 'SKILL.md');
+      put(draft, '---\nname: release-projects\ndescription: Выпуск версии и обновление проектов\n---\n\n# Выпуск\n\n1. Выпустить версию\n2. Обновить проекты\n3. Сказать, что показали журналы\n');
+      const a1 = run(['skills', 'add', nRel, '--draft', draft]);
+      const g1 = json(path.join(DATA, 'graph.json'));
+      const cb = g1.bubbles.find((b) => b.id === 'skc-release-projects');
+      const cr = cb && json(path.join(DATA, 'reports', 'skc-release-projects.json'));
+      const art = cr?.blocks.find((b) => b.type === 'art')?.html ?? '';
+      const q = cr?.blocks.find((b) => b.type === 'needs')?.items?.[0];
+      t('skills add: пузырь «Кандидат в скилл» ждёт ответа, в рисунке — задачи, ошибка и шаги черновика, слова вёрсткой', a1.ok && cb?.status === 'waiting' && /^Кандидат в скилл: /.test(cb.title) && /Сказать, что показали журналы/.test(art) && /опять забыл/.test(art) && !/<text/.test(art) && q?.options?.join('|') === 'Берём|В идеи|Убрать', a1.out + JSON.stringify(cb));
+      t('skills: проекты только читаются', fs.readFileSync(path.join(PD, 'graph.json'), 'utf8') === projBefore);
+      t('skills: у заведённого кандидата в списке — его пузырь', /\[пузырь skc-release-projects\]/.test(run(['skills']).out));
+      const s1 = run(['skills', 'skip', nOpen, '--why', 'это одно и то же окно, а не дело']);
+      t('skills skip: «не одно дело» больше не предлагается', s1.ok && /\[не скилл: это одно и то же окно/.test(run(['skills']).out), s1.out);
+      const au = run(['skills', 'auto']);
+      t('skills auto: известных кандидатов не повторяет', au.ok && !/версию|Открыть/.test(au.out), au.out);
+      // пользование: хук now --hook видит инструмент Skill
+      run(['now', '--hook'], JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's1', tool_name: 'Skill', tool_input: { skill: 'release-projects' } }));
+      t('now --hook: вызов скилла записан в общий учёт', json(USED).skills?.['release-projects']?.n === 1);
+      // скилл без дела месяц: учёт идёт дольше месяца, скилл старше месяца, ни разу не звали
+      fs.mkdirSync(path.join(SK, 'old-skill'), { recursive: true });
+      put(path.join(SK, 'old-skill', 'SKILL.md'), '---\nname: old-skill\n---\n');
+      const old = new Date(Date.now() - 40 * 864e5);
+      fs.utimesSync(path.join(SK, 'old-skill', 'SKILL.md'), old, old);
+      put(USED, { ...json(USED), since: old.toISOString() });
+      t('skills used: месяц без дела виден', /old-skill .*месяц без дела/.test(run(['skills', 'used']).out));
+      const a2 = run(['skills', 'auto']);
+      t('skills auto: скилл без дела предлагается убрать один раз за месяц', /old-skill/.test(a2.out) && !/old-skill/.test(run(['skills', 'auto']).out), a2.out);
+      // без черновика — пузырь ждёт черновика; draft дописывает и задаёт вопрос
+      for (const id of ['h1', 'h2', 'h3']) run(['add', id, '--title', `Разобрать сбой проверки ${id}`, '--summary', 'сбой', '--category', 'work', '--status', 'working']);
+      const a3 = run(['skills', 'add', '--like', 'сбой проверки', '--label', 'Разбор сбоя']);
+      const hb = json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'skc-razbor-sboya');
+      t('skills add --like без черновика: пузырь новый, вопроса ещё нет', a3.ok && hb?.status === 'new' && !json(path.join(DATA, 'reports', 'skc-razbor-sboya.json')).blocks.some((b) => b.type === 'needs'), a3.out);
+      const draft2 = path.join(TMP, 'SKILL2.md');
+      put(draft2, fs.readFileSync(draft, 'utf8') + '\n## Частые ошибки\n\n- **Тревога дважды** — разбирал заново\n');
+      const d1 = run(['skills', 'draft', 'skc-razbor-sboya', draft2]);
+      run(['skills', 'draft', 'skc-razbor-sboya', draft2]);
+      const hr = json(path.join(DATA, 'reports', 'skc-razbor-sboya.json'));
+      t('skills draft: шаги и свои ошибки в рисунке, вопрос задан один раз, пузырь ждёт', d1.ok && /разбирал заново/.test(hr.blocks.find((b) => b.type === 'art').html) && hr.blocks.filter((b) => b.type === 'needs').length === 1 && hr.blocks.filter((b) => b.title === 'Черновик скилла целиком').length === 1 && json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'skc-razbor-sboya')?.status === 'waiting' && /Обновить проекты/.test(hr.blocks.find((b) => b.type === 'art').html) && hr.blocks.some((b) => b.type === 'needs'), d1.out);
+      // до своего скилла — поиск готового в сети (пузырь skill-web-first); сеть подменена: SCREEN_WEB_FAKE
+      const WEB = path.join(TMP, 'web.json');
+      const recent = new Date(Date.now() - 20 * 864e5).toISOString();
+      const repo = (name, stars, desc, pushed = recent, x = {}) => ({ full_name: name, name: name.split('/')[1], html_url: `https://github.com/${name}`, stargazers_count: stars, pushed_at: pushed, description: desc, ...x });
+      for (const id of ['sw1', 'sw2', 'sw3']) run(['add', id, '--title', `Посмотреть ролик образца ${id}`, '--summary', 'ролик', '--category', 'work', '--status', 'working']);
+      const rep = (id) => json(path.join(DATA, 'reports', `${id}.json`));
+      const part = (r) => r.blocks.filter((b) => b.title === 'Готовое в сети');
+      const bub = (id) => json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === id);
+      env.SCREEN_WEB_FAKE = WEB;
+      put(WEB, { github: [{ items: [repo('someone/awesome-video-skills', 90000, 'list of watch video things'), repo('brad/claude-video', 23000, 'Give Claude the ability to watch any video'), repo('x/unrelated-tool', 50000, 'nothing in common')] }, { items: [repo('brad/claude-video', 23000, 'Give Claude the ability to watch any video'), repo('old/watch-video', 9000, 'watch video, old', '2023-01-01T00:00:00Z')] }] });
+      const w1 = run(['skills', 'add', '--like', 'ролик образца', '--name', 'web-best', '--web', 'watch video', '--draft', draft]);
+      const wr = rep('skc-web-best');
+      const wq = wr.blocks.find((b) => b.type === 'needs')?.items;
+      t('skills add: сначала поиск готового — сам ищет на GitHub двумя запросами, без Claude', w1.ok && json(WEB).calls === 2, w1.out);
+      t('skills add: часть «Готовое в сети» на виду — ссылка, звёзды, свежесть, что умеет', part(wr).length === 1 && !part(wr)[0].role && /\[brad\/claude-video\]\(https:\/\/github\.com\/brad\/claude-video\)/.test(part(wr)[0].md) && /★ 23 000/.test(part(wr)[0].md) && /обновлён \d\d\.\d\d\.\d{4}/.test(part(wr)[0].md) && /watch any video/.test(part(wr)[0].md), JSON.stringify(part(wr)));
+      t('skills add: списки «awesome» и чужие по словам в готовое не попадают', !/awesome|unrelated/.test(part(wr)[0]?.md ?? ''));
+      t('skills add: готовое лучше — один вопрос «Ставим готовое / Делаем своё / В идеи», черновик не спрашивается, пузырь ждёт', wq?.length === 1 && wq[0].id === 'q-ready' && wq[0].options.join('|') === 'Ставим готовое|Делаем своё|В идеи' && wr.blocks.filter((b) => b.type === 'needs').length === 1 && bub('skc-web-best')?.status === 'waiting' && /claude-video/.test(wr.tldr), JSON.stringify(wq));
+      put(WEB, { github: [{ items: [repo('a/watch-video-mini', 40, 'watch video small'), repo('b/watch-video-old', 7000, 'watch video', '2022-05-01T00:00:00Z'), repo('c/watch-video-gone', 9000, 'watch video', recent, { archived: true })] }] });
+      const w2 = run(['skills', 'add', '--like', 'ролик образца', '--name', 'web-weak', '--web', 'watch video', '--draft', draft]);
+      const wr2 = rep('skc-web-weak');
+      t('skills add: мало звёзд, давно не обновлялся или в архиве — не «лучше», вопрос обычный «Берём / В идеи / Убрать», найденное всё равно в части', w2.ok && wr2.blocks.find((b) => b.type === 'needs')?.items?.[0]?.id === 'q-skill' && /watch-video-mini/.test(part(wr2)[0]?.md) && !/— лучший/.test(part(wr2)[0]?.md), JSON.stringify(part(wr2)));
+      env.SCREEN_WEB_FAKE = 'fail';
+      const w3 = run(['skills', 'add', '--like', 'ролик образца', '--name', 'web-fail', '--web', 'watch video']);
+      t('skills add: сеть недоступна — пузырь всё равно заведён, с пометкой «поиск не удался»', w3.ok && bub('skc-web-fail') && /Поиск не удался/.test(part(rep('skc-web-fail'))[0]?.md) && /поиск готового не удался/.test(w3.out), w3.out);
+      env.SCREEN_WEB_FAKE = WEB;
+      put(WEB, { github: [{ items: [repo('brad/claude-video', 23000, 'Give Claude the ability to watch any video')] }] });
+      const w4 = run(['skills', 'web', 'skc-web-fail']);
+      const wr4 = rep('skc-web-fail');
+      t('skills web: повтор поиска заменяет пометку, а не кладёт вторую часть; готовое лучше — задаёт вопрос', w4.ok && part(wr4).length === 1 && /claude-video/.test(part(wr4)[0].md) && wr4.blocks.find((b) => b.type === 'needs')?.items?.[0]?.id === 'q-ready' && bub('skc-web-fail')?.status === 'waiting', w4.out);
+      const MK = path.join(HOME, '.claude', 'plugins', 'marketplaces', 'claude-plugins-official', '.claude-plugin');
+      fs.mkdirSync(MK, { recursive: true });
+      put(path.join(MK, 'marketplace.json'), { name: 'claude-plugins-official', plugins: [{ name: 'video-watcher', description: 'Watch any video: frames and transcript', homepage: 'https://example.com/vw' }, { name: 'video-maker', description: 'Render a video' }] });
+      put(WEB, { github: [{ items: [] }] });
+      const w5 = run(['skills', 'add', '--like', 'ролик образца', '--name', 'web-market', '--web', 'watch video']);
+      const m5 = part(rep('skc-web-market'))[0]?.md ?? '';
+      t('skills add: маркетплейс плагинов с диска — найден по всем словам, с командой установки; совпавший одним словом — нет', w5.ok && /video-watcher/.test(m5) && /\/plugin install video-watcher@claude-plugins-official/.test(m5) && !/video-maker/.test(m5) && rep('skc-web-market').blocks.find((b) => b.type === 'needs')?.items?.[0]?.id === 'q-ready', m5);
+      fs.rmSync(path.join(HOME, '.claude', 'plugins'), { recursive: true, force: true });
+      put(WEB, { github: [{ items: [] }] });
+      const w6 = run(['skills', 'add', '--like', 'ролик образца', '--name', 'web-none', '--web', 'watch video']);
+      t('skills add: готового нет — так и сказано, пузырь ждёт черновика', w6.ok && /Готового не нашлось/.test(part(rep('skc-web-none'))[0]?.md) && bub('skc-web-none')?.status === 'new', w6.out);
+      fs.rmSync(WEB, { force: true });
+      const w7 = run(['skills', 'add', '--like', 'ролик образца', '--name', 'web-off', '--no-web']);
+      t('skills add --no-web: без поиска и без части', w7.ok && !part(rep('skc-web-off')).length && !fs.existsSync(WEB), w7.out);
+      env.SCREEN_WEB_FAKE = path.join(TMP, 'web-none.json');
+      t('skills: кандидаты в поиск не попадают', !/Кандидат в скилл/.test(run(['skills', '--all', '--min', '2']).out));
+      for (const id of ['rel3', 'rel4', 'h1', 'h2', 'h3', 'sw1', 'sw2', 'sw3', 'skc-release-projects', 'skc-razbor-sboya', 'skc-web-best', 'skc-web-weak', 'skc-web-fail', 'skc-web-market', 'skc-web-none', 'skc-web-off']) run(['archive', id, '--reason', 'проба']);
+    } finally {
+      if (hadReg == null) fs.rmSync(REG, { force: true });
+      else fs.writeFileSync(REG, hadReg);
+      fs.rmSync(path.join(SK, 'old-skill'), { recursive: true, force: true });
+    }
   }
 
   /* ── обход «слушаются ли проекты»: замечания пользователя проверяются в отчётах, программа не пропускает нарушения (07.12.2026) ── */
@@ -826,11 +1145,33 @@ try {
   const second = json(path.join(DATA, 'reports', 'd.json')).blocks.map((b) => b.changedAt);
   t('report помечает только изменённый блок', /изменено 1/.test(r2.out) && second[0] === first[0], r2.out);
 
+  /* ── шаблон формы (решение 327): раскладывает сам, отказывает только без главной части ── */
+  {
+    for (const id of ['tp1', 'tp2', 'tp3', 'tp4']) { const a = run(['add', id, '--title', 'Проба шаблона', '--summary', 'проба', '--category', 'work']); if (!a.ok) failed.push('add ' + id + ': ' + a.out); };
+    const fx = report('tp1', { form: 'fix', tldr: 'починил', blocks: [{ type: 'needs', items: [{ id: 'q-ok', question: 'Годится?', options: ['Да', 'Нет'] }] }, { type: 'files', items: [{ path: 'a.js' }] }, { type: 'text', md: 'пояснение' }, { type: 'wasnow', was: 'падало', now: 'не падает', why: 'проверка' }] });
+    const fb = fx.ok ? rp('tp1').blocks : [];
+    t('шаблон fix: первым было/стало, файлы в «Подробнее», вопрос в конце', fx.ok && fb[0]?.type === 'wasnow' && fb.find((b) => b.type === 'files')?.role === 'more' && fb.at(-1)?.type === 'needs', fx.out);
+    const sw = report('tp2', { form: 'fix', tldr: 'сравнил', blocks: [{ type: 'text', md: 'слово' }, { type: 'compare', items: [{ src: 'https://x/a.png', label: 'Было' }, { src: 'https://x/b.png', label: 'Стало' }] }] });
+    t('форма не та — программа берёт её по частям, без отказа', sw.ok && rp('tp2').form === 'visual' && rp('tp2').blocks[0].type === 'compare', sw.out);
+    const no = report('tp3', { form: 'research', tldr: 'нашёл', blocks: [{ type: 'text', md: 'вывод без источников' }] });
+    t('отказ только без главной части: поиск без источников', !no.ok && /sources/.test(no.out), no.out);
+    const inf = report('tp4', { tldr: 'нашёл', blocks: [{ type: 'sources', items: [{ title: 'док', url: 'https://example.com' }] }, { type: 'text', md: 'вывод' }] });
+    t('форма не названа — взята по частям; источники ушли в «Подробнее», вывод первым', inf.ok && rp('tp4').form === 'research' && rp('tp4').blocks[0].type === 'text' && rp('tp4').blocks.find((b) => b.type === 'sources')?.role === 'more', inf.out);
+    const tj = JSON.parse(run(['templates', '--json']).out);
+    t('screen templates: восемь шаблонов и советы', Object.keys(tj.templates).length === 8 && Array.isArray(tj.hints));
+  }
+
   /* ── короткий отчёт: на виду немного ── */
   {
     const big = { form: 'process', tldr: 'итог', blocks: [1, 2, 3, 4].map((n) => ({ type: 'text', md: `часть ${n}` })) };
     const tooMany = report('b', big);
-    t('четыре части на виду — отчёт отклонён с подсказкой', !tooMany.ok && /отчёт длинный/.test(tooMany.out) && /role/.test(tooMany.out), tooMany.out);
+    t('четыре части на виду — программа сама сворачивает лишнее, а не отказывает (лишний шаг стоит лимитов)', tooMany.ok && /свернул в «Подробнее»: b\d/.test(tooMany.out) && rp('b').blocks.filter((x) => x.role === 'more').length === 1, tooMany.out);
+    {
+      const pic = report('b', { form: 'process', tldr: 'итог с рисунком', blocks: [1, 2, 3].map((n) => ({ type: 'text', md: `другая часть ${n}` })).concat([{ type: 'art', html: '<div>рисунок</div>' }]) }, 'проба');
+      t('при сворачивании рисунок остаётся на виду, уходит текст', pic.ok && rp('b').blocks.find((x) => x.type === 'art')?.role !== 'more' && rp('b').blocks.filter((x) => x.role === 'more').length === 1, pic.out);
+      const autoWhat = report('b', { tldr: 'новый итог без фразы', add: [{ type: 'code', code: 'npm run s -- check' }] }, '');
+      t('без --what, но с новым итогом — принято: новый итог и есть «что изменилось»; блок code стал текстом с кодом, форма взята прежняя', autoWhat.ok && rp('b').log.at(-1).what === 'новый итог без фразы' && rp('b').blocks.at(-1).type === 'text' && /```\nnpm run s -- check\n```/.test(rp('b').blocks.at(-1).md) && rp('b').form === 'process', autoWhat.out);
+    }
     const wordy = report('b', { form: 'process', tldr: 'итог', blocks: [{ type: 'text', md: 'слово '.repeat(150) }] });
     t('много текста на виду — тоже', !wordy.ok && /знаков/.test(wordy.out), wordy.out);
     const folded = report('b', { ...big, blocks: big.blocks.map((b, i) => (i > 1 ? { ...b, role: 'more' } : b)) });
@@ -838,6 +1179,14 @@ try {
     t('с причиной можно длиннее', report('b', big, 'длиннее', ['--long', 'Пользователь просил подробно']).ok);
     const art = report('b', { form: 'visual', tldr: 'итог', blocks: [{ type: 'art', html: '<svg viewBox="0 0 10 10"></svg>' }] }, 'рисунок');
     t('рисунок кодом принят, без кода и файла — нет', art.ok && !report('b', { form: 'visual', tldr: 'итог', blocks: [{ type: 'art' }] }, 'пусто').ok, art.out);
+    {
+      put(path.join(TMP, 'art2.html'), '<div>новый</div>');
+      const asrc = /"src": "([^"]+)"/.exec(run(['media', path.join(TMP, 'art2.html')]).out)?.[1];
+      const aid = json(path.join(DATA, 'reports', 'b.json')).blocks.find((x) => x.type === 'art')?.id;
+      const ae = report('b', { edit: [{ id: aid, src: asrc }] }, 'новый рисунок', ['--rewrite', 'проба']);
+      const ab = json(path.join(DATA, 'reports', 'b.json')).blocks.find((x) => x.id === aid);
+      t('правка рисунка новым файлом заменяет старый код — показывается новый', ae.ok && ab?.src === asrc && ab?.html == null, ae.out);
+    }
   }
 
   /* ── новое на старом месте: дополнения, сноски, прочитанное не меняется молча ── */
@@ -868,6 +1217,85 @@ try {
     t('limits не пересчитывает чаще раза в 10 минут, --fresh — пересчитывает', json(path.join(DATA, 'attached.limits.json')).at === c1.at && /шагов 2\)/.test(run(['limits', '--project', PL]).out) && /шагов 3\)/.test(run(['limits', '--project', PL, '--fresh']).out));
     const lj = run(['limits', '--project', path.join(TMP, 'no-such-project'), '--fresh', '--json']);
     t('limits без журналов не падает', lj.ok && JSON.parse(lj.out).files === 0, lj.out);
+    t('итог limits называет, ради каких команд шли шаги только ради Экрана', c1.week.stepsBy?.[0]?.cmd === 'status' && c1.week.stepsBy[0].n === 1, JSON.stringify(c1.week.stepsBy));
+    // пузырь ek-budget, 12.12.2026: счётчик записывал на Экран шаги, где команда Экрана склеена с настоящей работой
+    t('счётчик: команда Экрана, склеенная с работой, шаг Экрана не делает; обёртки, обрезка вывода и запись отчёта — делают', !onlyEkran('git add x && git commit -qm "a; b" && node screen/tools/screen.mjs finish a f') && !onlyEkran('node screen/tools/screen.mjs show a; sed -n 1,9p src/a.ts') && onlyEkran('S(){ node screen/tools/screen.mjs "$@" 2>&1 | tail -1; }\nS comment a "x" --reply c1 && S status a done') && onlyEkran("cat > /tmp/r.json <<'EOF'\n{\"tldr\": \"git commit; ls\"}\nEOF\nnode screen/tools/screen.mjs report a /tmp/r.json | tail -2") && onlyEkran('for id in a b; do node screen/tools/screen.mjs status $id new; done'));
+    {
+      const lf = path.join(TMP, 'mixed.jsonl');
+      const day = new Date().toISOString();
+      const st = (id, command) => ({ type: 'assistant', timestamp: day, message: { id, usage: { cache_read_input_tokens: 10000, output_tokens: 100 }, content: [{ type: 'tool_use', id: `t-${id}`, name: 'Bash', input: { command } }] } });
+      put(lf, [st('x1', 'npm test'), st('x2', 'git commit -qm x && node screen/tools/screen.mjs finish a f'), st('x3', 'node screen/tools/screen.mjs publish && node screen/tools/screen.mjs update --all')].map((r) => JSON.stringify(r)).join('\n'));
+      const mm = measure(analyzeFile(lf, '2000-01-01'));
+      t('счётчик: выпуск версий и шаг, склеенный с работой, — работа, а не расход Экрана', mm.steps === 3 && mm.ek === 0, JSON.stringify(mm));
+    }
+    {
+      // предел расхода (ek-budget): доля Экрана за неделю выше меры — Экран сам заводит пузырь с разбором, не чаще раза в неделю
+      const es = (extra) => spawnSync('node', [CLI, 'prime'], { env: { ...env, SCREEN_SPEND: '1', SCREEN_LIMITS_PROJECT: PL, ...extra }, encoding: 'utf8' }).stdout;
+      const spends = () => json(path.join(DATA, 'graph.json')).bubbles.filter((b) => String(b.id).startsWith('spend-'));
+      const p0 = es({ SCREEN_SPEND_MIN_STEPS: '1000' });
+      t('предел расхода: мало данных — пузыря нет', !/РАСХОД ЭКРАНА/.test(p0) && !spends().length, p0.slice(-300));
+      const p1 = es({ SCREEN_SPEND_MIN_STEPS: '1' });
+      const sp = spends();
+      const sr = sp[0] ? json(path.join(DATA, 'reports', `${sp[0].id}.json`)) : null;
+      t('предел расхода: доля за неделю выше меры — Экран сам заводит пузырь с разбором и называет его в сводке', /РАСХОД ЭКРАНА: \d/.test(p1) && sp.length === 1 && sp[0].status === 'new' && sr?.blocks.some((b) => b.type === 'art' && /status/.test(b.html)) && /мера — 15%/.test(sr.tldr), p1.slice(-400));
+      const p2 = es({ SCREEN_SPEND_MIN_STEPS: '1' });
+      t('предел расхода: второй раз за неделю пузырь не заводится', !/РАСХОД ЭКРАНА/.test(p2) && spends().length === 1);
+      if (sp[0]) run(['archive', sp[0].id, '--reason', 'проба предела расхода']);
+    }
+    {
+      // Что нового в Claude (решение 332): только материнский Экран; версии на диске и списки — подменой, без сети
+      const CN = path.join(TMP, 'cn');
+      fs.mkdirSync(CN, { recursive: true });
+      put(path.join(CN, 'CHANGELOG.md'), '# Changelog\n\n## 2.1.12\n\n- Fixed Esc eating the next message\n- Added a thing\n\n## 2.1.11\n\n- Fixed long chats\n\n## 2.1.10\n\n- Old change\n');
+      const day = (d) => new Date(Date.now() + d * 864e5).toUTCString();
+      put(path.join(CN, 'rss.xml'), `<rss><channel><item><title>Fresh &amp; new</title><link>https://claude.com/changelog/fresh</link><pubDate>${day(1)}</pubDate></item><item><title>Old one</title><link>https://claude.com/changelog/old</link><pubDate>${day(-30)}</pubDate></item><item><title>Not ours</title><link>https://evil.example/x</link><pubDate>${day(1)}</pubDate></item></channel></rss>`);
+      const cn = (args, ver, extra = {}) => {
+        const r = spawnSync('node', [CLI, 'claude-news', ...args], { env: { ...env, SCREEN_CN_CHANGELOG: path.join(CN, 'CHANGELOG.md'), SCREEN_CN_RSS: path.join(CN, 'rss.xml'), SCREEN_CN_APP: ver[0], SCREEN_CN_CODE: ver[1], ...extra }, encoding: 'utf8' });
+        return { ok: r.status === 0, out: (r.stdout + r.stderr).trim() };
+      };
+      const ON = { SCREEN_CLAUDE_NEWS: '1' };
+      const st = () => json(path.join(DATA, 'attached.claude-news.json'));
+      const news = () => json(path.join(DATA, 'graph.json')).bubbles.filter((b) => String(b.id).startsWith('claude-news-') && !b.archived);
+      t('что нового в Claude: не в материнском Экране — проверки нет и ничего не пишется', /только материнский/.test(cn(['check'], ['1.0', '2.1.10']).out) && !fs.existsSync(path.join(DATA, 'attached.claude-news.json')));
+      const c1 = cn(['check'], ['1.0', '2.1.10'], ON);
+      const c2 = cn(['check'], ['1.0', '2.1.10'], ON);
+      t('что нового в Claude: первый раз только запоминает версии, второй — «нового нет», пузыря нет', /запомнил версии/.test(c1.out) && /нового нет/.test(c2.out) && !news().length && st().disk.code === '2.1.10', c1.out + c2.out);
+      put(path.join(DATA, 'attached.claude-news.json'), { ...st(), rssAt: new Date(Date.now() - 864e5).toISOString() });
+      const c3 = cn(['check'], ['1.0', '2.1.11'], ON);
+      const n1 = news();
+      const r1 = n1[0] && json(path.join(DATA, 'reports', `${n1[0].id}.json`));
+      t('что нового в Claude: новая версия Claude Code — пузырь в очереди с рисунком версий, списком изменений и источниками', c3.ok && n1.length === 1 && n1[0].status === 'new' && r1.blocks.some((b) => b.type === 'art' && /2\.1\.11/.test(b.html)) && r1.blocks.some((b) => b.role === 'more' && /Fixed long chats/.test(b.md ?? '') && !/Old change|Esc/.test(b.md ?? '')) && r1.blocks.some((b) => b.type === 'sources'), c3.out);
+      t('что нового в Claude: из ленты — только свежее и только с claude.com', r1 && r1.blocks.some((b) => /Fresh & new/.test(b.md ?? '') && !/Old one|Not ours/.test(b.md ?? '')));
+      const c4 = cn(['check', '--force'], ['1.1', '2.1.12'], ON);
+      const n2 = news();
+      const r2 = json(path.join(DATA, 'reports', `${n2[0].id}.json`));
+      t('что нового в Claude: пока пузырь не разобран, новое дописывается в него же, а не новым пузырём', /дописал/.test(c4.out) && n2.length === 1 && r2.blocks.some((b) => /Esc/.test(b.md ?? '') && /long chats/.test(b.md ?? '')) && /1\.0.*1\.1/.test(n2[0].summary), c4.out);
+      const pr = spawnSync('node', [CLI, 'prime'], { env: { ...env, ...ON, SCREEN_CN_APP: '1.1', SCREEN_CN_CODE: '2.1.12' }, encoding: 'utf8' }).stdout;
+      t('что нового в Claude: в сводке одна строка, пока пузырь ждёт разбора', (pr.match(/ЧТО НОВОГО В CLAUDE/g) ?? []).length === 1, pr.slice(-300));
+      const id = n2[0].id;
+      const dg = (o) => spawnSync('node', [CLI, 'claude-news', 'digest', id, '-'], { env: { ...env, ...ON }, input: JSON.stringify(o), encoding: 'utf8' });
+      const bad = dg({ tldr: 'x', points: ['a', 'b', 'c', 'd'], offers: [] });
+      const D = { tldr: 'Esc больше не съедает сообщение.', points: ['Esc больше не съедает твоё сообщение.'], art: '<svg viewBox="0 0 10 4"><rect width="10" height="4" fill="var(--accent)"/></svg>', offers: [{ id: 'cn-take', title: 'Взять новое', summary: 'суть' }, { id: 'cn-idea', title: 'Отложить новое', summary: 'суть' }, { id: 'cn-drop', title: 'Лишнее новое', summary: 'суть' }] };
+      dg(D);
+      const okd = dg(D);
+      const r3 = json(path.join(DATA, 'reports', `${id}.json`));
+      const q3 = r3.blocks.filter((b) => b.type === 'needs');
+      t('что нового в Claude: больше трёх пунктов разбор не примет; повторный разбор заменяет прежний — один рисунок Claude, одни вопросы «Берём / В идеи / Убрать»', bad.status !== 0 && okd.status === 0 && q3.length === 1 && q3[0].items.length === 3 && q3[0].items[0].options.join('|') === 'Берём|В идеи|Убрать' && r3.blocks.filter((b) => b.type === 'art' && !b.role).length === 1 && r3.blocks.filter((b) => b.title === 'Главное').length === 1 && news()[0].status === 'waiting', okd.stderr + okd.stdout);
+      for (const [q, a] of [['cn-take', 'Берём'], ['cn-idea', 'В идеи'], ['cn-drop', 'Убрать']]) run(['comment', id, a, '--user', '--answer', `q-cn-${q}`]);
+      const ap = cn(['apply'], ['1.1', '2.1.12'], ON);
+      const g3 = json(path.join(DATA, 'graph.json'));
+      const by = (x) => g3.bubbles.find((b) => b.id === x);
+      const cm = json(path.join(DATA, 'comments.json')).filter((c) => String(c.answerTo ?? '').startsWith('q-cn-'));
+      t('что нового в Claude: кнопки применяет программа — Берём в очередь, В идеи на «Идеи», Убрать ничего не заводит; разобранный пузырь уходит на Изнанку, ответы прочитаны', ap.ok && by('cn-take')?.status === 'new' && by('cn-idea')?.status === 'idea' && !by('cn-drop') && by(id)?.archived && by(id)?.status === 'done' && cm.length === 3 && cm.every((c) => c.read) && g3.links.some((l) => l.from === 'cn-take' && l.to === id), ap.out);
+      // убрать за собой: связи пробы иначе сдвигают «самые связанные пузыри» в пробе hubs
+      for (const x of ['cn-take', 'cn-idea']) run(['unlink', x, id]), run(['archive', x, '--reason', 'проба «Что нового в Claude»']);
+    }
+    {
+      const h = run(['help']);
+      const hf = run(['help', 'finish']);
+      const ha = run(['help', 'all']);
+      t('справка: help — названия команд, help <команда> — только она, help all — вся', h.ok && h.out.length < 2500 && /finish/.test(h.out) && /screen help all/.test(h.out) && hf.out.split('\n').every((l) => /finish/.test(l)) && ha.out.length > 10000 && /не нашёл|нет «/.test(run(['help', 'zzzz']).out), h.out.slice(0, 300));
+    }
   }
   const layWhole = report('d', { form: 'process', tldr: 't2', blocks: layRd().blocks.map(({ id: _i, changedAt: _c, addedAt: _a, ...b }) => b) }, 'Ничего не менял');
   t('весь отчёт без имён частей: совпавшее слово в слово остаётся той же частью', layWhole.ok && layIds() === 'b1,b3,b4,b2' && /добавлено 0, изменено 0, убрано 0/.test(layWhole.out), layWhole.out);
@@ -885,6 +1313,12 @@ try {
   t('а дописать новое — можно всегда', layAddOk.ok && layIds() === 'b1,b3,b4,b2,b5', layAddOk.out);
   const layLoud = report('d', { edit: [{ id: 'b1', md: 'совсем иначе' }], drop: ['b2'] }, 'Переписал', ['--rewrite', 'Первое объяснение было неверным']);
   t('с причиной — можно: «как было» сохранено, убранное не пропало, причина в журнале', layLoud.ok && layRd().blocks[0].prev?.block?.md === 'одно' && layRd().dropped?.some((x) => x.block.id === 'b2') && layRd().log.at(-1).rewrite === 'Первое объяснение было неверным' && layIds() === 'b1,b3,b4', layLoud.out + layIds());
+  // новая просьба после отчёта — ответ новой частью, старую не переписывать даже с причиной (журнал проекта, 09.12.2026)
+  put(path.join(DATA, 'state.json'), { ...json(path.join(DATA, 'state.json')), seen: { d: new Date(Date.now() + 50).toISOString() } });
+  await new Promise((r) => setTimeout(r, 1100));
+  run(['comment', 'd', 'сделай сравняшку с оригиналом', '--user', '--via-chat']);
+  const layNewAsk = report('d', { edit: [{ id: 'b3', md: 'подменённый ответ' }] }, 'Переделал', ['--rewrite', 'новая просьба']);
+  t('на новую просьбу старую часть не подменить: нужен ответ новой частью', !layNewAsk.ok && /новая просьба/.test(layNewAsk.out) && /add/.test(layNewAsk.out), layNewAsk.out);
   const layAgain = report('d', { add: [{ type: 'text', md: 'после всего' }] }, 'Ещё');
   t('имя убранной части не выдаётся заново', layAgain.ok && layIds() === 'b1,b3,b4,b6', layAgain.out + layIds());
 
@@ -893,7 +1327,7 @@ try {
     // программа, распакованная в пустую папку: данных нет
     const APP = path.join(TMP, 'fresh');
     fs.mkdirSync(path.join(APP, 'screen', 'tools'), { recursive: true });
-    for (const f of ['screen.mjs', 'safety.mjs', 'build.mjs', 'zip.mjs', 'limits.mjs', 'claude-usage.mjs', 'statusline.mjs']) fs.copyFileSync(path.join(path.dirname(CLI), f), path.join(APP, 'screen', 'tools', f));
+    for (const f of ['screen.mjs', 'safety.mjs', 'build.mjs', 'zip.mjs', 'limits.mjs', 'claude-usage.mjs', 'statusline.mjs', 'skills.mjs', 'memos.mjs', 'claude-news.mjs']) fs.copyFileSync(path.join(path.dirname(CLI), f), path.join(APP, 'screen', 'tools', f));
     fs.mkdirSync(path.join(APP, 'docs'), { recursive: true });
     fs.copyFileSync(path.resolve(path.dirname(CLI), '..', '..', 'docs', 'whats-new.json'), path.join(APP, 'docs', 'whats-new.json'));
     const envF = { ...env };
@@ -937,6 +1371,10 @@ try {
       t('сценка встаёт в план рисунком', pe.ok && json(path.join(APP, 'screen', 'data', 'reports', 'trip.json')).blocks.some((b) => b.type === 'art'), pe.out);
       const tq = pe.ok ? json(path.join(APP, 'screen', 'data', 'reports', 'trip.json')).blocks.find((b) => b.type === 'needs')?.items[0] : null;
       t('строка риска встаёт подсказкой под «Approve the plan?», по строке на риск', tq?.hint === 'What could go wrong:\n— Trains may be sold out\n— The dates are not agreed yet', JSON.stringify(tq));
+      // план заново (пузырь superpowers-use): старая сценка, полоска и вопрос заменяются, а не копятся
+      const pe2 = rf(['plan', 'trip', 'Pick the city', 'Buy tickets', 'Pack', '--risk', 'Trains may be sold out', '--scene', path.join(TMP, 'trip-scene.html')]);
+      const tr2 = json(path.join(APP, 'screen', 'data', 'reports', 'trip.json')).blocks;
+      t('план заново: одна сценка, одна полоска плана, один вопрос «Одобрить»', pe2.ok && tr2.filter((b) => b.type === 'art').length === 1 && tr2.filter((b) => b.type === 'timeline').length === 1 && tr2.filter((b) => b.type === 'needs').length === 1 && tr2.find((b) => b.type === 'timeline').items.length === 3, pe2.out + JSON.stringify(tr2.map((b) => b.type)));
       rf(['add', 'site', '--title', 'Build a page', '--summary', 'A landing page', '--category', 'build', '--weight', '4']);
       const ge2 = rf(['goal', 'site', 'Draft: write the text', 'Design: make the page']);
       const made = JSON.stringify([json(path.join(APP, 'screen', 'data', 'reports', 'trip.json')), json(path.join(APP, 'screen', 'data', 'reports', 'site.json')), fg().bubbles.map((b) => [b.needs, b.history])]);
@@ -1041,6 +1479,31 @@ try {
     put(path.join(DATA, 'messages', 'm-900.json'), { id: 'm-900', at: new Date().toISOString(), source: 'text', via: 'screen', text: 'Новая просьба с экрана', auto: true, fragments: [] });
     const said = rw(['watch', '--quiet', '0', '--timeout', '8']);
     t('новая просьба, сказанная на экране, будит', /РАЗБУДИЛ/.test(said.out) && /m-900/.test(said.out), said.out);
+    // внешняя генерация (пузырь ext-jobs): запуск сам ставит проверку, сторож будит, когда время пришло и чат молчит
+    {
+      const JF = path.join(DATA, 'attached.jobs.json');
+      const hj = (ev) => spawnSync('node', [CLI, 'now', '--hook'], { env: envW, input: JSON.stringify({ session_id: 'gen-s', hook_event_name: 'PostToolUse', ...ev }), encoding: 'utf8' });
+      const jobs = () => (fs.existsSync(JF) ? json(JF) : {});
+      hj({ tool_name: 'mcp__hf__generate_video', tool_use_id: 'tj-1', tool_input: { prompt: 'Кот на крыше', model: 'kling' }, tool_response: [{ type: 'text', text: '{"job_id":"abc123xyz","status":"queued"}' }] });
+      const j1 = jobs()['tj-1'];
+      t('запуск генерации: Экран сам ставит проверку через 4 минуты (видео) и помнит номер задания', j1?.id === 'abc123xyz' && Date.parse(j1.due) - Date.parse(j1.at) === 240000 && /Кот на крыше/.test(j1.what), JSON.stringify(j1));
+      hj({ tool_name: 'mcp__hf__generate_image', tool_use_id: 'tj-2', tool_input: { prompt: 'x' }, tool_response: { status: 'completed', url: 'https://cdn.x/a.png' } });
+      t('ответ сразу готовый (адрес картинки): проверка не нужна', !jobs()['tj-2']);
+      hj({ tool_name: 'Bash', tool_use_id: 'tj-4', tool_input: { command: 'ls -la' }, tool_response: { stdout: 'request_id: zzzzzz pending' } });
+      t('обычная команда в терминале: не генерация', !jobs()['tj-4']);
+      hj({ tool_name: 'Bash', tool_use_id: 'tj-5', tool_input: { command: 'curl -X POST https://queue.fal.run/fal-ai/flux' }, tool_response: { stdout: '{"request_id":"req-777aaa","status":"IN_QUEUE"}' } });
+      t('curl в очередь fal: тоже запуск', jobs()['tj-5']?.id === 'req-777aaa' && jobs()['tj-5'].server === 'queue.fal.run', JSON.stringify(jobs()));
+      put(JF, Object.fromEntries(Object.entries(jobs()).map(([k, j]) => [k, k === 'tj-1' ? { ...j, due: new Date(Date.now() - 1000).toISOString() } : j])));
+      const jw = rw(['watch', '--quiet', '0', '--timeout', '8']);
+      t('время проверки пришло, чат молчит: сторож будит строкой «проверь генерацию …»', /Пора проверить внешнюю генерацию/.test(jw.out) && /проверь генерацию hf generate_video \(kling\) «Кот на крыше», задание abc123xyz/.test(jw.out) && !/req-777aaa/.test(jw.out), jw.out);
+      hj({ tool_name: 'mcp__hf__job_display', tool_use_id: 'tj-6', tool_input: { job_id: 'abc123xyz' }, tool_response: '{"status":"processing"}' });
+      const j6 = jobs()['tj-1'];
+      t('чат проверил, а видео ещё делается: Экран напомнит снова через пару минут', !!j6 && Date.parse(j6.due) > Date.now() + 200000 && !!j6.checked, JSON.stringify(j6));
+      hj({ tool_name: 'mcp__hf__job_display', tool_use_id: 'tj-7', tool_input: { job_id: 'abc123xyz' }, tool_response: '{"status":"completed","url":"https://cdn.x/v.mp4"}' });
+      t('готово: проверка снята', !jobs()['tj-1']);
+      hj({ tool_name: 'Bash', tool_use_id: 'tj-8', tool_input: { command: 'curl https://queue.fal.run/fal-ai/flux/requests/req-777aaa' }, tool_response: { stdout: '{"images":[{"url":"https://fal.media/a.jpg"}]}' } });
+      t('забрал результат по номеру: проверок больше нет, файл убран', !fs.existsSync(JF));
+    }
     // «Вернуть в работу» на экране: событие не теряется, даже если чат в тот раз не проснулся
     run(['add', 'w2', '--title', 'Вернули', '--summary', 'проба', '--category', 'work', '--weight', '2']);
     {
@@ -1213,7 +1676,35 @@ try {
     t('отдельный чат кончает ход, а его задача «в работе» — один раз остановлен', /"decision":"block"/.test(own1.out) && /твоя задача w/.test(own1.out), own1.out);
     ri(['stop-check'], '{"session_id":"side-1","stop_hook_active":true}');
     t('второй раз отдельный чат проходит, задача уходит в очередь', gI().find((b) => b.id === 'w').status === 'new');
+    {
+      const side1 = json(cfile).find((c) => c.session === 'side-1');
+      t('ход отдельного чата кончился — он помечен «молчит», плашка «ещё N чатов работают» его больше не считает', !!side1?.idle && +new Date(side1.idle) >= +new Date(side1.at), JSON.stringify(side1));
+    }
     fs.rmSync(cfile, { force: true });
+    // снимок из проекта 07.12.2026: отдельный чат не выполнил «screen chat», Экран счёл его главным — и чужие задачи ушли в очередь
+    ri(['status', 'w', 'working']);
+    const brief = ri(['pulse', '--hook', 'UserPromptSubmit'], JSON.stringify({ session_id: 'side-2', prompt: 'node screen/tools/screen.mjs chat w\nСобери ассеты для сцены' }));
+    t('бриф отдельного чата начинается с «screen chat» — чат записан на пузырь сам', /записал сам/.test(brief.out) && json(cfile).some((c) => c.session === 'side-2' && c.bubble === 'w'), brief.out);
+    t('бриф — слова главного чата, во «Входящие» не сохранён', !/сохранено/.test(brief.out));
+    t('задача записанного так чата в работе по праву', !/осталась «в работе»/.test(ri(['stop-check'], '{}').out));
+    ri(['pulse', '--hook', 'UserPromptSubmit'], JSON.stringify({ session_id: 'main-x', prompt: 'объясни, что делает\nscreen chat w' }));
+    t('команда не в первой строке — обычное сообщение, чат не записан', !json(cfile).some((c) => c.session === 'main-x'));
+    fs.rmSync(cfile, { force: true });
+    const sfile = path.join(envI.SCREEN_DATA, 'attached.sidechats.json');
+    put(sfile, [{ app: 'local_x', bubble: 'w', title: 'Ассеты', since: new Date().toISOString() }]);
+    t('отдельный чат только что запущен и ещё не сделал шага — его задачу не трогают', !/осталась «в работе»/.test(ri(['stop-check'], '{}').out));
+    fs.rmSync(sfile, { force: true });
+    ri(['status', 'w', 'new']);
+    // пузырь chats-archive: главный чат запускает отдельный чат — Экран запоминает его сам, без «chat link»
+    ri(['add', 'sc', '--title', 'Ассеты', '--summary', 'проба', '--category', 'work']);
+    ri(['now', '--hook'], JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 'main-1', tool_name: 'mcp__ccd_session__start_session', tool_input: { title: 'Ассеты для сцены', initiation: 'user_asked', prompt: 'node screen/tools/screen.mjs chat sc\nСобери ассеты' } }));
+    t('запуск отдельного чата записан сам: пузырь из первой строки брифа, название чата', json(sfile).some((c) => c.bubble === 'sc' && c.title === 'Ассеты для сцены' && c.app == null));
+    ri(['archive', 'sc', '--reason', 'проба']);
+    const pa = ri(['prime']).out;
+    t('пузырь принят — сводка напоминает убрать чат и говорит искать его по названию', /Ассеты для сцены/.test(pa) && /номер не записан/.test(pa), pa.slice(0, 600));
+    ri(['chat', 'forget', 'Ассеты для сцены']);
+    t('убрал чат — по названию он забыт, напоминания больше нет', !json(sfile).length && !/Ассеты для сцены/.test(ri(['prime']).out));
+    fs.rmSync(sfile, { force: true });
     // ход оборвался без конца хода: строка «сейчас» осталась, а действий больше нет
     ri(['status', 'w', 'working']);
     const old = new Date(Date.now() - 45 * 60e3).toISOString();
@@ -1238,6 +1729,18 @@ try {
     ri(['status', 'z', 'working']);
     t('взял отложенное в работу раньше срока — оно снова на виду', !/ОТЛОЖЕНЫ ДО СРОКА/.test(ri(['prime']).out));
     ri(['status', 'z', 'new']);
+    // пузырь later-hide: «Claude вернётся сам» и «нужно твоё действие» вместе не бывают
+    ri(['status', 'z', 'blocked', '--needs', 'Сделать ключ']);
+    const rz = ri(['remind', 'z', 'завтра 10:00', '--claude']);
+    t('«Claude вернётся сам» снимает «нужно твоё действие»: задача новая, без подписи', gI().find((b) => b.id === 'z').status === 'new' && !gI().find((b) => b.id === 'z').needs && /ждёт» снято/.test(rz.out), rz.out);
+    const sz = ri(['status', 'z', 'blocked', '--needs', 'Сделать ключ']);
+    t('ждём пользователя — напоминание «Claude вернётся» снимается', sz.ok && !gI().find((b) => b.id === 'z').remind && /снято/.test(sz.out), sz.out);
+    const gz = json(path.join(envI.SCREEN_DATA, 'graph.json'));
+    Object.assign(gz.bubbles.find((b) => b.id === 'z'), { status: 'blocked', needs: 'Сделать ключ', remind: { at: new Date(Date.now() + 864e5).toISOString(), who: 'claude', setAt: new Date().toISOString() } });
+    put(path.join(envI.SCREEN_DATA, 'graph.json'), gz);
+    const hz = ri(['idle']);
+    t('старое противоречие в данных уборка снимает сама', gI().find((b) => b.id === 'z').status === 'new' && /больше не просит действия: z/.test(hz.out), hz.out);
+    t('данные после этого в порядке', ri(['check']).ok);
   }
 
   /* ── правила пользователя: общие для всех проектов ── */
@@ -1303,7 +1806,7 @@ try {
     // пропал только главный файл: это не «первый запуск»
     const APP2 = path.join(TMP, 'lost');
     fs.mkdirSync(path.join(APP2, 'screen', 'tools'), { recursive: true });
-    for (const f of ['screen.mjs', 'safety.mjs', 'build.mjs', 'zip.mjs', 'limits.mjs', 'claude-usage.mjs', 'statusline.mjs']) fs.copyFileSync(path.join(path.dirname(CLI), f), path.join(APP2, 'screen', 'tools', f));
+    for (const f of ['screen.mjs', 'safety.mjs', 'build.mjs', 'zip.mjs', 'limits.mjs', 'claude-usage.mjs', 'statusline.mjs', 'skills.mjs', 'memos.mjs', 'claude-news.mjs']) fs.copyFileSync(path.join(path.dirname(CLI), f), path.join(APP2, 'screen', 'tools', f));
     const envL = { ...env };
     delete envL.SCREEN_DATA;
     const rl = (args, input) => {
@@ -1363,9 +1866,9 @@ try {
       t('сон посреди перепроверки — не поломка: шаг, который не прошёл во сне, пробуется заново', /перепроверка прошла/.test(slept) && fs.existsSync(once) && !fs.existsSync(path.join(DATA, 'attached.checking.json')), slept);
       const t1 = Date.now();
       const slow = spawnSync('node', [CLI, 'selfcheck'], { env: { ...env, SCREEN_SELFCHECK: 'sleep 20', SCREEN_SELFCHECK_BUDGET: '1', SCREEN_SELFCHECK_RETRY: '0', SCREEN_SELFCHECK_SHARED: '0' }, encoding: 'utf8' });
-      t('не успела в первый раз — не тревога: компьютер мог быть занят', /не успела, компьютер занят/.test(slow.stdout) && !/НЕ прошла/.test(slow.stdout) && Date.now() - t1 < 10000, slow.stdout + slow.stderr);
+      t('не успела в первый раз — не сбой: компьютер мог быть занят', /не успела, компьютер занят/.test(slow.stdout) && !/НЕ прошла/.test(slow.stdout) && Date.now() - t1 < 10000, slow.stdout + slow.stderr);
       const slow2 = spawnSync('node', [CLI, 'selfcheck'], { env: { ...env, SCREEN_SELFCHECK: 'sleep 20', SCREEN_SELFCHECK_BUDGET: '1', SCREEN_SELFCHECK_RETRY: '0', SCREEN_SELFCHECK_SHARED: '0' }, encoding: 'utf8' });
-      t('не успела второй раз подряд — тревога, и об этом сказано прямо', /не успела закончиться.*второй раз подряд/.test(slow2.stdout), slow2.stdout + slow2.stderr);
+      t('не успела второй раз подряд — сбой, и об этом сказано прямо', /не успела закончиться.*второй раз подряд/.test(slow2.stdout), slow2.stdout + slow2.stderr);
       sc('node -e ""');
     }
     t('после починок данные в порядке', run(['check']).ok, run(['check']).out);
@@ -1683,8 +2186,8 @@ try {
     t('отметить сверку можно только пузырём с отчётом', !rc(['attach-check', 'нет-такого']).ok && rc(['attach-check', 'c']).ok && json(path.join(DATA, 'attached.json')).check?.bubble === 'c');
     t('сверка показана — напоминаний больше нет', !/ПЕРВОЕ ДЕЛО ПОСЛЕ ПОДКЛЮЧЕНИЯ/.test(rc(['prime']).out) && !/ещё не сверены/.test(rc(['stop-check'], '{}').out));
   }
-  t('attach в проект без настроек: файл с четырьмя хуками (четвёртый держит сторожа, asyncRewake)', a1.ok && JSON.stringify(json(sf1)).split('#ekran-screen').length - 1 === 4 && json(sf1).hooks.Stop[0].hooks.some((h) => h.asyncRewake === true && /watch --rewake/.test(h.command) && !/\|\| true/.test(h.command)), a1.out);
-  t('doctor видит подключение', /хуков Экрана 4 из 4/.test(run(['doctor']).out));
+  t('attach в проект без настроек: полный набор из одиннадцати хуков (сторож — asyncRewake; помощники, строка «сейчас», лимит, окно разрешения, внешние генерации)', a1.ok && JSON.stringify(json(sf1)).split('#ekran-screen').length - 1 === 11 && json(sf1).hooks.PostToolUse.some((e) => e.matcher === '^(mcp__.*|Bash)$' && /now --hook/.test(e.hooks[0].command)) && json(sf1).hooks.PreToolUse.some((e) => e.matcher === 'Agent' && /helper --hook/.test(e.hooks[0].command)) && json(sf1).hooks.SubagentStop?.length === 1 && json(sf1).hooks.Stop[0].hooks.some((h) => h.asyncRewake === true && /watch --rewake/.test(h.command) && !/\|\| true/.test(h.command)), a1.out);
+  t('doctor видит подключение', /хуков Экрана 11 из 11/.test(run(['doctor']).out));
   const short = path.join(env.HOME, '.local', 'bin', 'ekran-demo');
   t('attach ставит короткую команду и разрешение на неё', fs.existsSync(short) && json(sf1).permissions?.allow?.includes('Bash(ekran-demo *)'));
   t('короткая команда работает', /Задача a/.test(spawnSync('ekran-demo', ['list'], { env, encoding: 'utf8' }).stdout));
@@ -1693,7 +2196,7 @@ try {
   run(['attach', P1]); // повторно, в проект, где раньше не было ни настроек, ни launch.json
   const bk2 = /копия сделана: (\S+)/.exec(run(['backup']).out)?.[1];
   run(['restore-backup', bk2]);
-  t('возврат копии не ломает подключение', fs.existsSync(path.join(DATA, 'attached.json')) && /хуков Экрана 4 из 4/.test(run(['doctor']).out));
+  t('возврат копии не ломает подключение', fs.existsSync(path.join(DATA, 'attached.json')) && /хуков Экрана 11 из 11/.test(run(['doctor']).out));
   const wrong = run(['detach', TMP]);
   t('detach чужой папки отклонён, подключение цело', !wrong.ok && fs.existsSync(path.join(DATA, 'attached.json')), wrong.out);
   const pr = run(['prime']).out;
@@ -1718,8 +2221,8 @@ try {
   run(['attach', P2]);
   run(['attach', P2]); // повторно — не должно задвоить
   const merged = json(sf2);
-  t('attach сохраняет чужие настройки и хуки', merged.permissions.allow[0] === 'Bash(ls *)' && merged.hooks.SessionStart[0].hooks[0].command === 'echo свой хук' && merged.hooks.PostToolUse.length === 1);
-  t('повторный attach не задваивает хуки', JSON.stringify(merged).split('#ekran-screen').length - 1 === 4);
+  t('attach сохраняет чужие настройки и хуки', merged.permissions.allow[0] === 'Bash(ls *)' && merged.hooks.SessionStart[0].hooks[0].command === 'echo свой хук' && merged.hooks.PostToolUse.length === 3 && merged.hooks.PostToolUse[0].matcher === 'Edit');
+  t('повторный attach не задваивает хуки', JSON.stringify(merged).split('#ekran-screen').length - 1 === 11);
   const sh = (c, input = '{}') => spawnSync('sh', ['-c', c], { encoding: 'utf8', input, env: { PATH: env.PATH, HOME } });
   const hookCmd = (e) => merged.hooks[e].find((x) => JSON.stringify(x).includes('#ekran-screen')).hooks[0].command;
   const hs = sh(hookCmd('SessionStart'));
@@ -2123,6 +2626,15 @@ try {
     t('плагин: каждое сообщение сохраняется', pu.ok && fs.readdirSync(path.join(PD, 'messages')).some((f) => json(path.join(PD, 'messages', f)).text === 'Make the logo bigger'), pu.out.slice(0, 300));
     t('плагин: любая команда Экрана идёт на данные проекта', rp(['add', 'logo', '--title', 'Bigger logo', '--summary', 's', '--category', 'build', '--weight', '1']).ok && json(path.join(PD, 'graph.json')).bubbles.some((b) => b.id === 'logo'));
     t('плагин: второй ekran start данные не трогает', rp(['start']).ok && json(path.join(PD, 'graph.json')).bubbles.some((b) => b.id === 'logo'));
+    // полный набор хуков и у плагина (пузырь screen-schema): строка «что делается», значок помощника, разрешение, лимит
+    rp(['status', 'logo', 'working']);
+    rp(['focus', 'logo']);
+    const pre = rp(['hook', 'PreToolUse'], JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 'plug-s1', tool_name: 'Agent', tool_input: { description: 'Check the logo', prompt: 'x' }, tool_use_id: 'tu-plug-1' }));
+    const nowF = path.join(PD, 'attached.now.json');
+    const helpF = path.join(PD, 'attached.helpers.json');
+    t('плагин: перед действием — строка «что делается сейчас» и значок помощника', pre.ok && fs.existsSync(nowF) && fs.existsSync(helpF) && JSON.stringify(json(helpF)).includes('Check the logo'), pre.out + ' ' + (fs.existsSync(helpF) ? fs.readFileSync(helpF, 'utf8') : 'нет helpers'));
+    const perm = rp(['hook', 'Notification'], JSON.stringify({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }));
+    t('плагин: окно разрешения видно на экране', perm.ok && fs.existsSync(path.join(PD, 'attached.perm.json')), perm.out);
     const dt = spawnSync('node', [CLI, 'detach'], { env: { ...env, SCREEN_DATA: PD }, encoding: 'utf8' });
     t('плагин: detach на экране плагина отказывает и называет, как снять', dt.status !== 0 && /plugin uninstall/.test(dt.stdout + dt.stderr));
     // папка самой программы и проект, подключённый attach: плагин молчит
@@ -2143,7 +2655,7 @@ try {
     const mk = json(path.join(RT, '.claude-plugin', 'marketplace.json'));
     const hk = json(path.join(RT, 'hooks', 'hooks.json'));
     const mo = json(path.join(RT, 'monitors', 'monitors.json'));
-    t('плагин: описание, магазин, хуки, сторож и навыки на месте', pj.name === 'ekran' && !pj.version && mk.plugins?.[0]?.source === './' && ['SessionStart', 'UserPromptSubmit', 'Stop'].every((e) => hk.hooks[e]) && mo[0]?.command.includes('watch-loop') && ['start', 'open'].every((s) => fs.existsSync(path.join(RT, 'skills', s, 'SKILL.md'))) && (fs.statSync(path.join(RT, 'bin', 'ekran')).mode & 0o111) !== 0);
+    t('плагин: описание, магазин, хуки, сторож и навыки на месте', pj.name === 'ekran' && !pj.version && mk.plugins?.[0]?.source === './' && ['SessionStart', 'UserPromptSubmit', 'Stop', 'PreToolUse', 'PostToolUse', 'SubagentStop', 'Notification', 'StopFailure'].every((e) => hk.hooks[e]) && mo[0]?.command.includes('watch-loop') && ['start', 'open'].every((s) => fs.existsSync(path.join(RT, 'skills', s, 'SKILL.md'))) && (fs.statSync(path.join(RT, 'bin', 'ekran')).mode & 0o111) !== 0);
   }
 } catch (e) {
   failed.push(`самопроверка упала: ${e.stack}`);
