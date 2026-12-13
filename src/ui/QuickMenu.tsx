@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { actions, get, set, useStore, useT } from '../store';
-import { byTopic, changesSince, dueInfo, goalProgress, groupMembers, groupsOf, queueOf, remindWhen, splitRemindSpeech } from '../lib';
+import { byTopic, changesSince, claudeTurn, dueInfo, goalProgress, groupMembers, groupsOf, queueOf, remindWhen, splitRemindSpeech } from '../lib';
 import { MicButton } from './MicButton';
 import { Icon } from './Icon';
 import { BubbleActions } from './BubbleActions';
@@ -118,7 +118,7 @@ function Menu({ id, x, y, at }: { id: string; x: number; y: number; at?: boolean
           </button>
           {(where === 'board' || where === 'list') &&
             (() => {
-              const spots = queueOf(graph);
+              const spots = queueOf(graph, claudeTurn(graph, get().data.reports, comments));
               const col = spots.has(b.id) ? 'queue' : b.status === 'working' ? 'working' : b.status === 'waiting' || b.status === 'blocked' ? 'waiting' : b.status === 'done' ? 'done' : null;
               if (!col) return null;
               const first = col === 'queue' ? [...spots.entries()].sort((a, c) => a[1].n - c[1].n)[0]?.[0] === b.id : graph.order?.[col]?.[0] === b.id;

@@ -572,6 +572,8 @@ figcaption { margin-top: 9px; font-size: 13px; color: var(--ink-3); text-align: 
 .turn .btn.ok { background: var(--ok); box-shadow: 0 10px 22px -10px color-mix(in oklab, var(--ok) 80%, transparent); }
 .turn-you { background: color-mix(in oklab, var(--warn) 14%, var(--card)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--warn) 40%, transparent); }
 .turn-you b { color: color-mix(in oklab, var(--warn) 60%, var(--ink)); }
+.turn-act { background: color-mix(in oklab, var(--bad) 11%, var(--card)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--bad) 40%, transparent); }
+.turn-act b { color: color-mix(in oklab, var(--bad) 62%, var(--ink)); }
 .turn-done { background: color-mix(in oklab, var(--ok) 11%, var(--card)); box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--ok) 34%, transparent); }
 .turn-claude b { color: color-mix(in oklab, var(--work) 62%, var(--ink)); }
 
@@ -689,6 +691,8 @@ figcaption { margin-top: 9px; font-size: 13px; color: var(--ink-3); text-align: 
 @media (prefers-reduced-motion: reduce) { .move-tucked { animation: none; } .move-close { transition: none; } }
 .move-card { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 11px 12px; border-radius: 18px; background: var(--glass-strong); box-shadow: inset 0 0 0 0.5px var(--hairline); display: flex; flex-direction: column; gap: 10px; }
 .move-card.ask { background: color-mix(in oklab, var(--warn) 13%, var(--glass-strong)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--warn) 38%, transparent); }
+/* нужно твоё действие (решение 350): та же плашка, что с вопросом, только красная — цвет статуса «нужно действие» */
+.move-card.act { background: color-mix(in oklab, var(--bad) 11%, var(--glass-strong)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--bad) 40%, transparent); }
 .move-card.ok { background: color-mix(in oklab, var(--ok) 10%, var(--glass-strong)); box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--ok) 34%, transparent); }
 .move-q { display: flex; flex-direction: column; gap: 5px; }
 /* задача в работе: спокойная карточка цвета работы; идёт действие — у заголовка дышит точка */
@@ -711,7 +715,7 @@ figcaption { margin-top: 9px; font-size: 13px; color: var(--ink-3); text-align: 
 .move-options button { min-height: 32px; padding: 5px 13px; border-radius: 16px; font-size: 13.5px; font-weight: 650; background: var(--card); box-shadow: inset 0 0 0 0.5px var(--hairline), 0 1px 2px rgba(30, 34, 70, 0.06); display: inline-flex; align-items: center; gap: 6px; text-align: left; transition: transform 0.25s var(--spring), background 0.2s; }
 .move-options button:hover { transform: scale(1.03); background: var(--glass-strong); }
 .move-options button.primary { color: var(--on-color); background: var(--ok); box-shadow: 0 8px 18px -8px color-mix(in oklab, var(--ok) 80%, transparent); }
-.move-card.ask .move-options button:first-child { color: var(--on-color); background: var(--accent); box-shadow: 0 8px 18px -8px color-mix(in oklab, var(--accent) 80%, transparent); }
+.move-card.ask .move-options button:first-child, .move-card.act .move-options button:first-child { color: var(--on-color); background: var(--accent); box-shadow: 0 8px 18px -8px color-mix(in oklab, var(--accent) 80%, transparent); }
 .move-options .b-needs-gone { height: 32px; }
 .sheet-talk > .composer { margin-top: 8px; }
 .composer.has-target { flex-wrap: wrap; padding-top: 7px; }
@@ -1082,3 +1086,8 @@ button.sn-side.is-next:hover .sn-arrow { transform: translateX(2px); }
 .composer-quote, .talk-quote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding-left: 8px; border-left: 2px solid var(--ink-4); font-size: 12.5px; line-height: 1.4; color: var(--ink-3); quotes: '«' '»'; }
 .composer-quote { flex: 1 0 100%; margin: 1px 0 3px; }
 .talk-quote { margin: 0 0 4px; }
+
+/* кусок отчёта piece с part "action-plate": одна красная плашка на примере, без поля, графа и шапки */
+.plate-piece { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 10px; }
+.plate-piece .move-wrap { width: min(100%, 360px); margin: 0; }
+:root[data-part='action-plate'] .plate-piece, :root[data-part='action-plate'] .plate-piece * { visibility: visible; }

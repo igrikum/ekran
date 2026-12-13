@@ -33,6 +33,7 @@ export function roleOf(b: Block): Role {
     case 'tune':
     case 'play':
     case 'piece':
+    case 'projects':
     case 'compare':
     case 'video':
     case 'audio':

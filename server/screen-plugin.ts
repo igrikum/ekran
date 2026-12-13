@@ -17,6 +17,7 @@ import os from 'node:os';
 import { acquireAsync, guardVersion, nextMessageNumber, stampSchema, snapshot as backupSnapshot } from '../screen/tools/safety.mjs';
 import { createVoice } from './voice';
 import { myClaude } from './my-claude';
+import { projectsInfo } from './projects';
 import { forecast, readUsage } from '../screen/tools/claude-usage.mjs';
 import { builtStamp, sourceStamp } from '../screen/tools/build.mjs';
 
@@ -26,28 +27,6 @@ const MIME: Record<string, string> = {
   '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.json': 'application/json',
   '.mov': 'video/quicktime', '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.csv': 'text/plain; charset=utf-8',
 };
-
-/**
- * «Спрятать до…» (find-snooze, как snooze в Linear): пузырь спрятан до срока, но вернётся раньше, если по нему появилось
- * новое от Claude — отчёт, комментарий или смена статуса. Считается с момента, как спрятали (или прошлого раннего возврата).
- * Свои действия пользователя не в счёт: он их и так видел. Возвращает, что именно нового, или null.
- */
-export function snoozeNews(b: any, comments: any[], t = Date.now()): { kind: 'report' | 'reply' | 'status'; ru: string; en: string } | null {
-  const r = b?.remind;
-  if (!r?.news || r.who !== 'me' || b.reminded || b.archived || b.status === 'done' || b.status === 'idea' || !(Date.parse(r.at) > t)) return null;
-  const since = Date.parse(r.newsFrom ?? r.setAt ?? '');
-  if (!Number.isFinite(since)) return null;
-  // команды Экрана пишут время с точностью до секунды, а отметку «спрятал» — до миллисекунды: сравниваем по секундам,
-  // иначе ответ Claude в ту же секунду, что «спрятал», не считался новым
-  const from = Math.floor(since / 1000) * 1000;
-  const after = (at: string) => Date.parse(at) >= from;
-  const h = [...(b.history ?? [])].reverse().find((e: any) => e.by === 'claude' && (e.type === 'report' || e.type === 'status') && after(e.at));
-  const c = comments.find((x: any) => x.bubbleId === b.id && x.author === 'claude' && after(x.at));
-  if (h?.type === 'report') return { kind: 'report', ru: 'Claude дописал отчёт', en: 'Claude updated the report' };
-  if (c) return { kind: 'reply', ru: 'Claude ответил в разговоре', en: 'Claude replied in the thread' };
-  if (h?.type === 'status') return { kind: 'status', ru: 'Claude сменил статус', en: 'Claude changed the status' };
-  return null;
-}
 
 /** Файл из разговора пузыря: не больше 50 МБ (решение 21A). */
 const UPLOAD_MAX = 50 * 1024 * 1024;
@@ -1263,65 +1242,6 @@ export function screenData(): Plugin {
         });
         return { ok: true };
       }
-      case 'remindTick': {
-        // Срок пришёл. Тебе — пузырь «ждёт тебя» и уведомление. Claude — просьба во «Входящие», сторож будит чат.
-        const g = readJson<any>(graphFile, null);
-        if (!g) return { fired: [] };
-        const t = Date.now();
-        const fired: { id: string; who: string; title: string; note?: string; late?: boolean; early?: boolean }[] = [];
-        const mdir = path.join(dir(), 'messages');
-        const cms = readJson<any[]>(path.join(dir(), 'comments.json'), []);
-        for (const b of g.bubbles ?? []) {
-          const r = b.remind;
-          // «Спрятать до…»: срок не пришёл, но по пузырю новое от Claude — возвращается раньше (find-snooze)
-          const news = snoozeNews(b, cms, t);
-          if (news) {
-            fired.push({ id: b.id, who: 'me', title: b.title, note: T(`Вернулся раньше: ${news.ru}`, `Back early: ${news.en}`), early: true });
-            b.reminded = { at: now, note: r.note ?? '', before: b.status, needsBefore: b.status === 'waiting' || b.status === 'blocked' ? b.needs : undefined, early: news.kind, news: true };
-            b.status = 'waiting';
-            b.needs = T(`Напоминание: вернулся раньше — ${news.ru}`, `Reminder: back early — ${news.en}`);
-            (b.history ??= []).push({ at: now, type: 'note', by: 'screen', note: T(`Вернулся раньше срока: ${news.ru}`, `Back before its time: ${news.en}`) });
-            // повтор остаётся по расписанию; разовое напоминание сработало — его больше нет
-            if (r.every) r.newsFrom = now;
-            else delete b.remind;
-            b.updatedAt = now;
-            continue;
-          }
-          if (!r?.at || b.archived || Date.parse(r.at) > t) continue;
-          // срок прошёл больше двух минут назад — экран был выключен или компьютер спал
-          fired.push({ id: b.id, who: r.who, title: b.title, note: r.note, late: t - Date.parse(r.at) > 120_000 });
-          if (r.who === 'claude') {
-            fs.mkdirSync(mdir, { recursive: true });
-            const n = nextMessageNumber(dir());
-            const m = { id: `m-${String(n).padStart(3, '0')}`, at: now, source: 'text', via: 'screen', remind: b.id, text: T(`Напоминание для Claude: вернуться к задаче «${b.title}» (${b.id})${r.note ? ` — ${r.note}` : ''}.`, `A reminder for Claude: come back to the task “${b.title}” (${b.id})${r.note ? ` — ${r.note}` : ''}.`), auto: true, fragments: [] };
-            writeJson(path.join(mdir, `${m.id}.json`), m);
-          } else {
-            // сработало тебе: пузырь золотой, пока не скажешь «Готово» или не отложишь (действие remindDone)
-            // повторное срабатывание (отложил — снова пришло): пузырь уже золотой от напоминания, прежний статус берём из прошлой отметки.
-            // Отметка могла остаться от давнего напоминания — тогда она не в счёт, статус берём настоящий
-            const again = b.reminded && b.status === 'waiting' && String(b.needs ?? '').startsWith('Напоминание:') ? b.reminded : null;
-            b.reminded = { at: now, note: r.note ?? '', before: again ? (again.before ?? 'new') : b.status, needsBefore: again ? again.needsBefore : b.status === 'waiting' || b.status === 'blocked' ? b.needs : undefined, ...(r.news ? { news: true } : {}) };
-            b.status = 'waiting';
-            b.needs = `Напоминание: ${r.note || b.title}`;
-          }
-          (b.history ??= []).push({ at: now, kind: 'remind', by: 'screen', note: r.who === 'claude' ? 'напоминание для Claude' : 'напоминание тебе' });
-          if (r.every) {
-            const next = new Date(r.at);
-            while (+next <= t || (r.every === 'weekdays' && (next.getDay() === 0 || next.getDay() === 6))) {
-              if (r.every === 'day' || r.every === 'weekdays') next.setDate(next.getDate() + 1);
-              else if (r.every === 'week') next.setDate(next.getDate() + 7);
-              else next.setMonth(next.getMonth() + 1);
-            }
-            r.at = next.toISOString();
-          } else delete b.remind;
-          b.updatedAt = now;
-        }
-        if (fired.length) {
-          g.updatedAt = now;
-          writeJson(graphFile, g);
-        }
-        return { fired };
-      }
       // «Разбить на части» (hold-split): пузырь начинает кипеть, Claude получает просьбу комментарием и будится сторожем
       case 'split': {
         withBubble((b) => {
@@ -1944,6 +1864,11 @@ export function screenData(): Plugin {
         const project = at > 0 ? data.slice(0, at) : root;
         return send(res, 200, await myClaude(project, readRules() as { text: string }[]));
       }
+      // Мои проекты с Экраном (пузырь projects-widget): подключённые проекты, их версии против полки и запущен ли экран — только чтение
+      if (url === '/api/projects' && req.method === 'GET') {
+        const home = process.env.SCREEN_RELEASES ? path.dirname(path.resolve(process.env.SCREEN_RELEASES)) : path.join(process.env.HOME ?? root, '.ekran');
+        return send(res, 200, await projectsInfo(home));
+      }
       if (url === '/api/usage' && req.method === 'POST') {
         usage((await readBody(req))?.events);
         return send(res, 200, { ok: true });
@@ -2173,37 +2098,15 @@ export function screenData(): Plugin {
         setTimeout(look, 1500).unref?.();
         server.httpServer?.once('close', () => clearInterval(every));
       }
-      // напоминания: раз в 30 секунд смотрим сроки; есть пришедший — правим данные под тем же замком, что и действия экрана
-      const tick = async () => {
-        try {
-          const g = readJson<any>(path.join(dir(), 'graph.json'), null);
-          const t = Date.now();
-          const due = g?.bubbles?.some((b: any) => b.remind?.at && !b.archived && Date.parse(b.remind.at) <= t);
-          // спрятанные «до новостей» — смотрим, нет ли по ним нового (комментарии читаем, только если такие есть)
-          const hid = (g?.bubbles ?? []).filter((b: any) => b.remind?.news);
-          const cms = hid.length ? readJson<any[]>(path.join(dir(), 'comments.json'), []) : [];
-          if (!due && !hid.some((b: any) => snoozeNews(b, cms, t))) return;
-          guardVersion(dir());
-          const release = await acquireAsync(dir(), 'экран: напоминание');
-          let res: any;
-          try {
-            res = act({ type: 'remindTick' });
-          } finally {
-            release();
-          }
-          const quiet = process.env.SCREEN_OFF === '1' || /^\/(private\/)?(tmp|var\/folders)\//.test(dir()) || readJson<any>(path.join(dir(), 'settings.json'), {})?.notifyWaiting === false;
-          if (!quiet && process.platform === 'darwin') {
-            const q = (x: string) => String(x).replace(/[\\"]/g, ' ').slice(0, 160);
-            const say = (title: string, sub: string, text: string) => spawn('osascript', ['-e', `display notification "${q(text)}" with title "${q(title)}" subtitle "${q(sub)}"`], { detached: true, stdio: 'ignore' }).unref();
-            const mine = ((res?.fired ?? []) as { who: string; title: string; note?: string; late?: boolean }[]).filter((f) => f.who !== 'claude');
-            const late = mine.filter((f) => f.late);
-            // пока экран был выключен, сработало несколько — одно уведомление вместо пачки (решение 243)
-            if (late.length > 1) say('Экран: напоминания', `Пока экран был выключен, сработало ${late.length}`, late.map((f) => f.title).join(' · '));
-            for (const f of mine) if (!(late.length > 1 && f.late)) say('Экран: напоминание', f.title, f.note || 'Пора вернуться к задаче');
-          }
-        } catch {
-          /* замок занят или данные читаются — попробуем через полминуты */
-        }
+      // напоминания: раз в 30 секунд — одна на всю программу проверка сроков (screen remind tick, пузырь screen-schema).
+      // Её же зовёт сторож чата, поэтому сроки срабатывают и при закрытом экране; уведомление показывает тот, кто сработал
+      let remindBusy = false;
+      const tick = () => {
+        if (remindBusy) return;
+        remindBusy = true;
+        execFile(process.execPath, [path.join(root, 'screen', 'tools', 'screen.mjs'), 'remind', 'tick', '--quiet'], { cwd: root, timeout: 30_000, env: process.env }, () => {
+          remindBusy = false;
+        });
       };
       const timer = setInterval(() => void tick(), 30_000);
       timer.unref?.();

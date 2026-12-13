@@ -16,6 +16,7 @@ import { Lightbox } from '../report/blocks';
 import { isVideoSrc } from '../report/CompareBoard';
 import { PlayFrame } from './PlayFrame';
 import { AudioPlayer } from '../report/AudioPlayer';
+import { ProjectsList } from '../report/Projects';
 import '../views/morning.css';
 import './chrome.css';
 
@@ -29,7 +30,8 @@ export function useMood(): Mood | 'stalled' {
     const live = graph?.bubbles.filter((b) => !b.archived && !asleep(b)) ?? [];
     const turn = graph ? claudeTurn(graph, reports, comments) : new Set<string>();
     if (live.some((b) => b.status === 'waiting' && !turn.has(b.id))) return 'waiting';
-    if (live.some((b) => b.status === 'blocked')) return 'problem';
+    // нажал «Сделал» — ход за Claude, «есть заблокированное» уже неправда (как у «ждёт» строкой выше, пузырь why-new)
+    if (live.some((b) => b.status === 'blocked' && !turn.has(b.id))) return 'problem';
     // «Claude работает» — только когда кто-то правда действует; задача «в работе» при молчащем чате — не работа (пузырь stale-work)
     if (live.some((b) => b.status === 'working')) return acting ? 'working' : 'stalled';
     return live.length ? 'done' : 'idle';
@@ -482,13 +484,15 @@ export function Dock() {
  * Что виджет показывает, кроме картинок: главную часть отчёта, если она — список, цифры или шаги со сроками.
  * Главная — первая такая часть на виду (не сноска и не свёрнутая), стоящая раньше галерей. Список проверки («Что проверено и как») не в счёт.
  */
-type ShelfMain = Extract<Block, { type: 'checklist' | 'stats' | 'timeline' | 'video' | 'audio' | 'table' | 'play' }>;
+type ShelfMain = Extract<Block, { type: 'checklist' | 'stats' | 'timeline' | 'video' | 'audio' | 'table' | 'play' | 'projects' }>;
 /** Виджет сам выбирает вид по главной части (пузырь auto-widget, мысль из проекта): видео — плеер, таблица — таблица,
     мини-программа — работает прямо в виджете, звук — плеер. Включено для всех (пользователь дал согласие на выпуск, 07.12.2026). */
 const RICH = true;
 function mainOf(blocks: Block[] | undefined): ShelfMain | null {
   for (const b of blocks ?? []) {
     if (b.under || b.role === 'more') continue;
+    // мои проекты с Экраном (пузырь projects-widget): живой список, свежий без правки отчёта
+    if (b.type === 'projects') return b;
     if (RICH) {
       if ((b.type === 'video' || b.type === 'audio') && typeof b.src === 'string' && b.src) return b;
       if (b.type === 'play' && typeof b.src === 'string' && b.src && !b.src.startsWith('app:')) return b;
@@ -671,6 +675,7 @@ function ShelfMainView({ main, onOpen, id }: { main: ShelfMain; onOpen: () => vo
   if (main.type === 'video') return <ShelfVideo src={main.src} poster={main.poster} />;
   if (main.type === 'audio') return <div className="shelf-audio"><AudioPlayer src={main.src} caption={main.caption} /></div>;
   if (main.type === 'table') return <ShelfTable b={main} onOpen={onOpen} />;
+  if (main.type === 'projects') return <ProjectsList b={main} compact />;
   if (main.type === 'play')
     return (
       <div className="shelf-play">

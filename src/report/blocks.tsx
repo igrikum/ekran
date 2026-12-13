@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import type { Block, Bubble, Comment, Knob, MediaRef } from '../types';
 import { CompareBoard, isVideoSrc } from './CompareBoard';
 import { actions, useStore, useT } from '../store';
-import { fmtTime, hash01, media } from '../lib';
+import { answersOf, fmtTime, hash01, media } from '../lib';
 import { Icon } from '../ui/Icon';
 import { Viewer } from '../ui/Viewer';
 import { Persona, type Mood } from '../ui/Persona';
@@ -13,6 +13,7 @@ import { VideoPlayer } from './VideoPlayer';
 import { StatusGlyph, STATUS_META } from '../ui/status';
 import './art.css';
 import { useDraft } from '../draft';
+import { ProjectsList } from './Projects';
 
 /* ───────────── текст с лёгкой разметкой: **жирный**, `код`, [ссылка](url), голые URL ───────────── */
 
@@ -829,7 +830,7 @@ function Needs({ b, bubbleId, comments }: { b: Extract<Block, { type: 'needs' }>
       </div>
       <ol>
         {b.items.map((q, i) => {
-          const given = comments.filter((c) => c.answerTo === q.id && c.author === 'user');
+          const given = comments.filter((c) => answersOf(c).includes(q.id) && c.author === 'user');
           const last = given[given.length - 1];
           return (
             <li key={q.id} className={last ? 'answered' : ''}>
@@ -956,7 +957,7 @@ function Piece({ b }: { b: Extract<Block, { type: 'piece' }> }) {
   const t = useT();
   return (
     <figure className="piece">
-      <iframe className="piece-frame" title={b.caption || t('Кусок Экрана', 'A piece of Ekran')} src={b.part ? `/?shot=1&embed=1&part=${encodeURIComponent(b.part)}#/` : `/?shot=1&embed=1&only=${(b.bubbles ?? []).map(encodeURIComponent).join(',')}#/`} style={{ height: b.height ?? (b.part === 'my-claude' ? 640 : b.part === 'brand' ? 76 : 260) }} tabIndex={-1} />
+      <iframe className="piece-frame" title={b.caption || t('Кусок Экрана', 'A piece of Ekran')} src={b.part ? `/?shot=1&embed=1&part=${encodeURIComponent(b.part)}#/` : `/?shot=1&embed=1&only=${(b.bubbles ?? []).map(encodeURIComponent).join(',')}#/`} style={{ height: b.height ?? (b.part === 'my-claude' ? 640 : b.part === 'brand' ? 76 : b.part === 'action-plate' ? 170 : 260) }} tabIndex={-1} />
       {b.caption && <figcaption className="play-cap">{b.caption}</figcaption>}
     </figure>
   );
@@ -1168,6 +1169,8 @@ export function BlockView({ block, bubbleId, comments }: { block: Block; bubbleI
       return <Piece b={block} />;
     case 'live':
       return <Live b={block} />;
+    case 'projects':
+      return <ProjectsList b={block} />;
     case 'persona':
       return <PersonaStates />;
     default:

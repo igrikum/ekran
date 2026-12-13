@@ -59,3 +59,6 @@
 .idea-card.is-old:hover { opacity: 1; }
 
 .ideas-foot { margin: 6px 4px 120px; font-size: 12px; color: var(--ink-3); text-align: center; }
+/* идея без своей сценки: её пузырь с графа (пузырь idea-pics) */
+.idea-ball-wrap { position: absolute; inset: 0; display: grid; place-items: center; padding-bottom: 8px; }
+.idea-ball { position: relative; left: auto; top: auto; pointer-events: none; cursor: default; }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence } from 'motion/react';
 import { actions, get, useStore, useT } from '../store';
-import { IDEA_HUE, agoShort, ideaStale, media, plural } from '../lib';
+import { IDEA_HUE, agoShort, groupId, groupsOf, ideaStale, media, plural } from '../lib';
 import type { Block, Bubble } from '../types';
 import { Art } from '../report/blocks';
 import { Sort } from './Sort';
@@ -21,7 +21,25 @@ import './ideas.css';
  * Сценка карточки рисуется, когда карточка подъезжает к окну (ревизия 02.12.2026): раньше при открытии окна
  * разом запускались все рисунки и живые сценки. Нарисованная остаётся — листать назад не мигает.
  */
-function Scene({ scene, title }: { scene: Extract<Block, { type: 'art' | 'play' }> | undefined; title: string }) {
+/**
+ * Своей сценки у идеи ещё нет — на карточке её настоящий пузырь с графа: то же стекло, цвет группы, название.
+ * Раньше здесь было пустое пятно, и у проектов, где чат не знал про сценку к идее, вся страница была из пятен
+ * (пузырь idea-pics, 13.12.2026: «в идеях рисунки не создаются, когда пузырь становится идеей»).
+ */
+function IdeaBall({ title, hue }: { title: string; hue: number }) {
+  return (
+    <div className="idea-ball-wrap">
+      <div className="bubble hue idea-ball" style={{ ['--h' as string]: hue, ['--r' as string]: 62 }}>
+        <div className="bubble-body">
+          <span className="bubble-glass" />
+          <span className="bubble-title">{title}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Scene({ scene, title, hue }: { scene: Extract<Block, { type: 'art' | 'play' }> | undefined; title: string; hue: number }) {
   const box = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState(typeof IntersectionObserver === 'undefined');
   useEffect(() => {
@@ -31,7 +49,8 @@ function Scene({ scene, title }: { scene: Extract<Block, { type: 'art' | 'play' 
     io.observe(el);
     return () => io.disconnect();
   }, [seen, scene]);
-  if (!scene || !seen) return <div className="idea-blank" ref={box} />;
+  if (!scene) return <IdeaBall title={title} hue={hue} />;
+  if (!seen) return <div className="idea-blank" ref={box} />;
   return scene.type === 'art' ? (
     <div className="idea-zoom">
       <Art b={scene} />
@@ -90,6 +109,10 @@ export function IdeasView() {
   const sceneOf = (b: Bubble) =>
     reports[b.id]?.blocks.find((x): x is Extract<Block, { type: 'art' | 'play' }> => x.type === 'art' || (x.type === 'play' && !x.src.startsWith('app:')));
 
+  // цвет пузыря на карточке — цвет его группы на графе
+  const hues = useMemo(() => new Map(groupsOf(graph).map((c) => [c.id, c.hue])), [graph]);
+  const hueOf = (b: Bubble) => hues.get(groupId(graph, b)) ?? 265;
+
   const close = () => actions.toggleIdeas();
   return (
     // окно из строки внизу — то же, что у Входящих и Галереи (решение 297)
@@ -117,7 +140,7 @@ export function IdeasView() {
             return (
               <article key={b.id} className={`idea-card${old ? ' is-old' : ''}`} data-qa={b.id} style={{ ['--h' as string]: IDEA_HUE }} onClick={() => actions.openBubble(b.id)} onContextMenu={menuAt(b.id)}>
                 <div className="idea-scene" aria-hidden>
-                  <Scene scene={scene} title={b.title} />
+                  <Scene scene={scene} title={b.title} hue={hueOf(b)} />
                 </div>
                 <div className="idea-body">
                   <h3>{b.title}</h3>

@@ -54,7 +54,10 @@ const remember = (abs, dir) => {
 };
 export const backupRoot = (data) => {
   const abs = path.resolve(data);
-  const base = process.env.SCREEN_BACKUPS || path.join(os.homedir(), '.ekran', 'backups');
+  // Только полный путь: «SCREEN_BACKUPS=0» (кто-то хотел выключить копии) клал их в папку «0» внутри программы,
+  // и выпуск стоял на «незаписанных правках» (13.12.2026). Копии не выключаются — неполный путь значит обычное место.
+  const env = process.env.SCREEN_BACKUPS;
+  const base = env && path.isAbsolute(env) ? env : path.join(os.homedir(), '.ekran', 'backups');
   const byPath = `${path.basename(abs)}-${crypto.createHash('sha1').update(abs).digest('hex').slice(0, 8)}`;
   let known = null;
   try {

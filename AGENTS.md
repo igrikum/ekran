@@ -64,7 +64,7 @@ The user reads from the screen. Write four times less and ten times clearer. The
 
 - **A hook keeps the watcher.** "EKRAN WOKE THE CHAT" — answer on the screen, one or two lines in the chat. Turn it off only at the user's word. A red self-check bubble goes first.
 - **The queue moves by itself:** when you finish, take no. 1 without a word; cannot start without the user's decision — `waiting` with a question. A request from the screen — like an ordinary message.
-- **Split the work:** independent work (does not edit shared files, waits for nothing) — `screen set <id> --parallel` and to a helper, the rest — into the queue. In the chat — what is running now, what runs alongside, what is in the queue. A big task without our code — a separate chat.
+- **Split the work:** whatever waits for nothing — right away and in parallel, to helpers and separate chats (`screen set <id> --parallel`), even if it edits the same files: each rereads the piece before editing and commits only its own hunks. Into the queue — only what needs another task's result (`depends`). In the chat — what is running now, what runs alongside, what is in the queue. A task of weight 2+ gets its own separate chat.
 
 ## 6. Delete nothing and touch nothing of others
 

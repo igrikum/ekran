@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Bubble as B, Status } from '../types';
 import { actions, get, reducedMotion, resolvedTheme, set, track, useStore, useT, type Side } from '../store';
-import { answeredOf, passedOf, STATUS_HUE, byTopic, changesSince, clamp, claudeTurn, fmtDay, groupId, groupsAsTopics, groupsOf, radiusByLinks, radiusOf, shownAt, statusAt, queueOf, remindWhen, firedText, turnLineOf, type TurnLine, doneAt, agoShort, asleep, dueInfo, stepsOf, tryOn } from '../lib';
+import { answeredOf, openQsOf, passedOf, stopLine, userStopOf, STATUS_HUE, byTopic, changesSince, clamp, claudeTurn, fmtDay, groupId, groupsAsTopics, groupsOf, radiusByLinks, radiusOf, shownAt, statusAt, queueOf, remindWhen, firedText, turnLineOf, type TurnLine, doneAt, agoShort, asleep, dueInfo, stepsOf, tryOn } from '../lib';
 import { Engine, sizeScale, type ClusterIn, type NodeIn } from './engine';
 import { StatusGlyph, STATUS_META } from '../ui/status';
 import { Icon } from '../ui/Icon';
@@ -1173,7 +1173,7 @@ export function GraphView({ side }: { side: Side }) {
 
   // помощники Claude, работающие прямо сейчас: по пузырям
   const helpers = useStore((s) => s.data.helpers);
-  const queue = useMemo(() => (graph ? queueOf(graph) : new Map()), [graph]);
+  const queue = useMemo(() => (graph ? queueOf(graph, turn) : new Map()), [graph, turn]);
   const awake = useStore((st) => !!st.data.watch?.alive);
   // Строка «что делается сейчас» для пузыря: действие главного чата или, если задачу ведёт помощник, его действие.
   const nowLine = useStore((s) => s.data.now);
@@ -1185,12 +1185,14 @@ export function GraphView({ side }: { side: Side }) {
   // Подписи под пузырями считаются один раз и не пересчитываются на каждую смену строки «что делается»:
   // от неё зависят только задачи в работе — их подпись считается при каждом кадре отрисовки (ревизия 02.12.2026)
   const helpersOn = useCallback((id: string) => (side === 'front' ? (helpersBy.get(id) ?? []) : []), [side, helpersBy]);
+  const msgs = useStore((s) => s.data.messages);
   const baseLines = useMemo(() => {
     const m = new Map<string, TurnLine | null>();
     if (side !== 'front' || time != null) return m;
-    for (const b of bubbles) if (b.status !== 'working') m.set(b.id, turnLineOf(graph, b, { turn: turn.has(b.id), awake, lang, queue, helpers: helpersOn(b.id).filter((h) => !h.chat).length, result: reports[b.id]?.tldr || b.summary, brief: true }));
+    // открытые вопросы — той же меркой, что поле ввода: без них подпись гадала «нужен твой ответ», а отчёт писал «Claude не сказал, что нужно» (пузырь why-new)
+    for (const b of bubbles) if (b.status !== 'working') m.set(b.id, turnLineOf(graph, b, { turn: turn.has(b.id), turns: turn, awake, lang, queue, openQs: b.status === 'waiting' || b.status === 'blocked' ? openQsOf(reports[b.id], comments, b.id, msgs).shown.length : undefined, helpers: helpersOn(b.id).filter((h) => !h.chat).length, result: reports[b.id]?.tldr || b.summary, brief: true }));
     return m;
-  }, [bubbles, graph, side, time, turn, awake, lang, queue, helpersOn, reports]);
+  }, [bubbles, graph, side, time, turn, awake, lang, queue, helpersOn, reports, comments, msgs]);
 
   const now = Date.now();
   const rangeFrom = range === 'today' ? new Date().setHours(0, 0, 0, 0) : range === 'week' ? now - 7 * 864e5 : 0;
@@ -1250,7 +1252,7 @@ export function GraphView({ side }: { side: Side }) {
           const hsAll = helpersOn(b.id);
           const hs = hsAll.filter((h) => !h.chat).length;
           const chatH = hsAll.find((h) => h.chat);
-          const line = side === 'front' && time == null ? (b.status === 'working' ? turnLineOf(graph, b, { turn: turn.has(b.id), awake, lang, now: nowLine, queue, helpers: hs, result: reports[b.id]?.tldr || b.summary, brief: true }) : (baseLines.get(b.id) ?? null)) : null;
+          const line = side === 'front' && time == null ? (b.status === 'working' ? turnLineOf(graph, b, { turn: turn.has(b.id), awake, lang, now: nowLine, queue, helpers: hs, chat: !!chatH, result: reports[b.id]?.tldr || b.summary, brief: true }) : (baseLines.get(b.id) ?? null)) : null;
           // на Изнанке и в прошлом подпись — то, чем задача была: её итог или описание
           const caption = side === 'front' && time == null ? (line?.text ?? '') : reports[b.id]?.tldr || b.summary;
           return (
@@ -1296,6 +1298,8 @@ export function GraphView({ side }: { side: Side }) {
           const name = (bid: string) => `«${graph.bubbles.find((x) => x.id === bid)?.title ?? bid}»`;
           const helpers = back ? [] : (helpersBy.get(b.id) ?? []);
           const q = !back && b.status === 'new' ? queue.get(b.id) : undefined;
+          // новая задача, чья цепочка стоит на твоём ответе, в очередь не входит — подсказка говорит, где ответить (пузырь why-new)
+          const stop = !back && time == null && b.status === 'new' ? userStopOf(graph, b, turn) : null;
           const now: string = back
             ? b.archived?.reason
               ? `${t('Убрано', 'Archived')}: ${b.archived.reason}`
@@ -1309,7 +1313,9 @@ export function GraphView({ side }: { side: Side }) {
                   ? t('Ты ответил — я уже берусь', 'You answered — I am on it')
                   : t('Ты ответил — увижу при твоём сообщении в чате', "You answered — I'll see it with your next chat message")
                 : needs
-                  ? `${t('Ждёт тебя', 'Waiting for you')}: ${needs}`
+                  ? `${st === 'blocked' ? t('Нужно твоё действие', 'Your action is needed') : t('Ждёт тебя', 'Waiting for you')}: ${needs}`
+                  : stop
+                    ? stopLine(stop, lang !== 'en')
                   : q
                     ? q.waits.length
                       ? `${t('В очереди', 'Queued')}, ${t('ждёт', 'waits for')} ${q.waits.map(name).join(', ')}`

@@ -33,6 +33,11 @@ export function loadText(url: string) {
   return p;
 }
 
+/* Набор деталей для сценок (public/kit/ek.html, пузырь art-mech 13.12.2026): окно Claude, пузырь, граф Экрана, телефон, папка,
+   рука-указка — в стекле и цветах Экрана. Встаёт в каждую сценку сам: рисунок собирается из готовых деталей, а не с пустого листа.
+   Имена в нём с приставкой ek-, поэтому старые сценки со своими стилями он не задевает. */
+const KIT = `${import.meta.env.BASE_URL}kit/ek.html`;
+
 const BRIDGE = `<script>(()=>{const send=(m)=>parent.postMessage(Object.assign({ekranPlay:1},m),'*');window.ekran={take:(text)=>{if(navigator.userActivation&&!navigator.userActivation.isActive)return;send({type:'take',text:String(text)})}};const fit=()=>{const b=document.body;const cs=getComputedStyle(b);send({type:'height',h:Math.ceil(b.getBoundingClientRect().height+parseFloat(cs.marginTop)+parseFloat(cs.marginBottom))})};const watch=()=>{new ResizeObserver(fit).observe(document.body);fit()};document.body?watch():addEventListener('DOMContentLoaded',watch);addEventListener('load',fit);})();<\/script>`;
 
 export function PlayFrame({
@@ -67,6 +72,15 @@ export function PlayFrame({
   const [seen, setSeen] = useState(!lazy);
   const [got, setGot] = useState<{ url: string; html: string | null } | null>(null);
   const [h, setH] = useState(height);
+  // набор деталей: пока грузится — undefined, не загрузился — null (сценка откроется без него)
+  const [kit, setKit] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let stale = false;
+    void loadText(KIT).then((t) => !stale && setKit(t));
+    return () => {
+      stale = true;
+    };
+  }, []);
   const take = useRef(onTake);
   take.current = onTake;
 
@@ -88,7 +102,7 @@ export function PlayFrame({
 
   const html = got && got.url === url ? got.html : null;
   const doc = useMemo(() => {
-    if (!html) return '';
+    if (!html || kit === undefined) return '';
     const cs = getComputedStyle(document.documentElement);
     const vars = PLAY_VARS.map((v) => `${v}:${cs.getPropertyValue(v).trim() || 'initial'}`).join(';');
     const lang = document.documentElement.lang || 'ru';
@@ -97,8 +111,8 @@ export function PlayFrame({
     // Сценка — картинка с кнопками, а не программа с выходом в сеть: запросы из неё закрыты, чужие скрипты и вложенные страницы тоже.
     // Картинки, видео и шрифты грузить можно. Раньше песочница сеть не закрывала, хотя должна была (обзор 30.11).
     const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src * data: blob:; media-src * data: blob:; font-src * data:; style-src 'unsafe-inline' ${location.origin}; script-src 'unsafe-inline' 'unsafe-eval' ${location.origin}; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">`;
-    return `<!doctype html><html lang="${lang}" data-theme="${theme}" data-motion="${motion || 'full'}" data-src="${name}"><head><meta charset="utf-8">${csp}${base}${BRIDGE}${head}</head><body>${html}</body></html>`;
-  }, [html, theme, motion, head, url]);
+    return `<!doctype html><html lang="${lang}" data-theme="${theme}" data-motion="${motion || 'full'}" data-src="${name}"><head><meta charset="utf-8">${csp}${base}${BRIDGE}${kit ?? ''}${head}</head><body>${html}</body></html>`;
+  }, [html, kit, theme, motion, head, url]);
 
   useEffect(() => {
     const on = (e: MessageEvent) => {

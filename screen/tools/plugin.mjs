@@ -10,7 +10,7 @@
  *   ekran start [--name "…"] [--lang ru|en]   включить Экран в этом проекте (навык /ekran:start)
  *   ekran open                               запустить сервер экрана, если не запущен, и назвать адрес
  *   ekran status                             где данные, какой порт, жив ли сервер, какая версия
- *   ekran hook <событие>                     для hooks.json: SessionStart | UserPromptSubmit | Stop | PreToolUse | PostToolUse | SubagentStop | Notification | StopFailure
+ *   ekran hook <событие>                     для hooks.json: SessionStart | UserPromptSubmit | Stop | PreToolUse | PostToolUse | SubagentStop | Notification | StopFailure | Interrupt
  *   ekran watch-loop                         для monitors.json: сторож по кругу, каждое пробуждение — строка Claude
  *   ekran serve                              сервер экрана в этом окне (для проверки руками)
  *   ekran <любая команда Экрана>              то же, что screen <команда>, на данных этого проекта
@@ -188,7 +188,7 @@ switch (cmd) {
     // Тот же полный набор, что у рабочей папки и проектов, подключённых screen attach (решение 323; 12.12.2026, пузырь
     // screen-schema): строка «что делается сейчас», замок кода по железным правилам, значки помощников, окно разрешения,
     // пауза лимита. Вход хука читается один раз и отдаётся каждой команде.
-    if (['PreToolUse', 'PostToolUse', 'SubagentStop', 'Notification', 'StopFailure'].includes(ev)) {
+    if (['PreToolUse', 'PostToolUse', 'SubagentStop', 'Notification', 'StopFailure', 'Interrupt'].includes(ev)) {
       let input = '';
       try {
         input = fs.readFileSync(0, 'utf8');
@@ -208,6 +208,8 @@ switch (cmd) {
       } else if (ev === 'PostToolUse') pass([tool === 'Agent' ? 'helper' : 'now', '--hook']);
       else if (ev === 'SubagentStop') pass(['helper', '--hook']);
       else if (ev === 'Notification') pass(['perm', '--hook']);
+      // ты нажал «стоп» (пузырь stop-clears-ring)
+      else if (ev === 'Interrupt') pass(['interrupt', '--hook']);
       else pass(['limit', '--hook']);
       process.exit(0);
     }

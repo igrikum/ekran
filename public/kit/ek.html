@@ -1,0 +1,304 @@
+<!-- Набор деталей для сценок в отчётах (пузырь art-mech, 13.12.2026). Встаёт сам в <head> каждой сценки play.
+     Зачем: рисунки выходили безвкусными, потому что каждый начинался с пустого листа, а цвета писались по памяти.
+     Здесь готовые детали Экрана в его стекле: окно Claude, пузырь, граф Экрана, сводка в чате, телефон, папка, терминал,
+     строка шагов, рука-указка. Все имена с приставкой ek-, чтобы не задеть старые сценки. Цвета — только переменные Экрана.
+     Как брать — docs/report-rules.md, раздел «Рисунок». -->
+<style>
+.ek-scene{font:500 12px/1.35 -apple-system,"SF Pro Text",system-ui,sans-serif;color:var(--ink);display:flex;flex-direction:column;gap:10px;padding:4px 2px 6px;user-select:none;-webkit-user-select:none}
+.ek-scene *,.ek-scene *::before,.ek-scene *::after{box-sizing:border-box}
+/* сброс кнопок — без веса (:where), чтобы .ek-btn и .ek-seg его перебивали */
+:where(.ek-scene) button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+/* сцена: стеклянный фон Экрана */
+.ek-stage{position:relative;height:var(--sh,300px);border-radius:18px;padding:14px;display:flex;gap:14px;overflow:hidden;isolation:isolate;
+ background:radial-gradient(420px 260px at 8% -10%,color-mix(in oklab,var(--ek-tint,var(--accent)) 13%,transparent),transparent 70%),linear-gradient(180deg,var(--bg-0),var(--bg-1));box-shadow:inset 0 0 0 .5px var(--hairline)}
+.ek-gl{background:var(--glass);-webkit-backdrop-filter:blur(18px) saturate(180%);backdrop-filter:blur(18px) saturate(180%);border:.5px solid var(--glass-edge);box-shadow:var(--glass-shadow)}
+.ek-col{flex:1;min-width:0;display:flex;flex-direction:column;gap:9px}
+.ek-lab{font-size:10px;font-weight:700;color:var(--ink-3);letter-spacing:.04em;text-transform:uppercase;display:flex;align-items:center;gap:6px}
+.ek-sub{font-size:11.5px;color:var(--ink-2);line-height:1.4}
+/* строка шагов: номер, крупная фраза, точки */
+.ek-steps{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 4px}
+.ek-steps .ek-n{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:750;font-size:14px;color:#fff;background:var(--ek-tint,var(--accent));box-shadow:0 4px 12px -4px color-mix(in oklab,var(--ek-tint,var(--accent)) 70%,transparent)}
+:root[data-theme=dark] .ek-steps .ek-n{color:#0b1020}
+.ek-steps .ek-say{flex:1;font-size:16px;font-weight:700;letter-spacing:-.01em;line-height:1.25}
+.ek-steps .ek-dots{display:flex;gap:5px}
+.ek-steps .ek-dots i{width:7px;height:7px;border-radius:50%;background:var(--fill-2);transition:background .3s,transform .3s}
+.ek-steps .ek-dots i.on{background:var(--ek-tint,var(--accent));transform:scale(1.15)}
+.ek-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 12px;border-radius:14px;font-size:12px;font-weight:620;color:var(--ink-2);background:var(--fill-2);transition:transform .15s,opacity .3s}
+.ek-btn:active{transform:scale(.95)}
+.ek-btn.pri{color:#fff;background:var(--accent)}
+:root[data-theme=dark] .ek-btn.pri{color:#0b1020}
+.ek-btn.used{opacity:.45;pointer-events:none}
+/* переключатель: Было / Стало и любые два-три режима */
+.ek-seg{display:flex;padding:3px;border-radius:15px;background:var(--fill-2);flex:none}
+.ek-seg button{height:26px;padding:0 12px;border-radius:13px;font-size:12px;font-weight:640;color:var(--ink-2);transition:background .25s,color .25s}
+.ek-seg button.on{color:var(--ink);background:var(--card);box-shadow:0 1px 3px rgba(20,24,50,.14),inset 0 0 0 .5px var(--hairline)}
+:root[data-theme=dark] .ek-seg button.on{background:var(--fill-2)}
+/* появление */
+.ek-pop{opacity:0;transform:translateY(8px) scale(.98);transition:opacity .4s,transform .5s cubic-bezier(.32,.72,0,1)}
+.ek-pop.on{opacity:1;transform:none}
+/* окно Claude: группы чатов слева, разговор справа */
+.ek-claude{flex:1.4;min-width:0;display:flex;border-radius:14px;overflow:hidden;background:var(--card);box-shadow:0 0 0 .5px var(--hairline),0 14px 30px -20px rgba(30,40,90,.55)}
+.ek-side{width:46%;max-width:200px;flex:none;padding:10px 8px;display:flex;flex-direction:column;gap:2px;overflow:hidden;background:color-mix(in oklab,var(--ink) 4%,transparent);font-size:11.5px}
+.ek-grp{display:flex;align-items:flex-start;gap:6px;padding:5px 6px;border-radius:8px;font-weight:650;color:var(--ink-2);line-height:1.25}
+.ek-grp svg{flex:none;margin-top:1px;opacity:.6}
+.ek-grp.open{color:var(--ink)}
+.ek-row{flex:none;padding:4px 6px;margin-left:18px;border-radius:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink-2);transition:background .3s,color .3s,box-shadow .3s,max-height .4s,opacity .4s,padding .4s}
+.ek-row.cur{background:var(--fill-2);color:var(--ink);font-weight:620}
+.ek-row.glow{box-shadow:inset 0 0 0 1.5px var(--accent);color:var(--ink)}
+.ek-row.add{color:var(--accent);font-weight:650}
+.ek-row.ek-hide{max-height:0;padding-top:0;padding-bottom:0;opacity:0}
+.ek-row.ok{color:var(--ok);font-weight:700;font-size:11px;white-space:normal}
+.ek-talk{flex:1;min-width:0;padding:12px;display:flex;flex-direction:column;gap:8px;position:relative}
+.ek-talk .ek-title{font-size:12px;font-weight:700}
+.ek-msg{font-size:12px;line-height:1.4;max-width:94%}
+.ek-msg.me{align-self:flex-end;max-width:80%;padding:6px 10px;border-radius:12px;background:var(--fill-2)}
+.ek-input{margin-top:auto;height:28px;flex:none;border-radius:10px;box-shadow:inset 0 0 0 1px var(--hairline);display:flex;align-items:center;padding:0 10px;color:var(--ink-3);font-size:11px}
+/* сводка Экрана в чате */
+.ek-note{border-radius:12px;padding:10px 11px;display:flex;flex-direction:column;gap:7px;background:color-mix(in oklab,var(--accent) 7%,var(--card));box-shadow:inset 0 0 0 .5px color-mix(in oklab,var(--accent) 35%,var(--hairline))}
+.ek-note .ek-who{display:flex;align-items:center;gap:6px;font-size:10.5px;font-weight:700;color:var(--ink-3)}
+.ek-note .ek-who i{width:14px;height:14px;border-radius:50%;flex:none;background:radial-gradient(circle at 35% 30%,#fff,color-mix(in oklab,var(--accent) 55%,#fff))}
+.ek-note p{margin:0;font-size:12px;line-height:1.4}
+.ek-note .ek-btn{align-self:flex-start}
+/* граф Экрана: стеклянная панель, пузыри внутри */
+.ek-graph{flex:1;min-width:0;border-radius:14px;position:relative;overflow:hidden;display:flex;flex-direction:column}
+.ek-graph .ek-cap{display:flex;align-items:baseline;gap:6px;padding:10px 12px 0;font-size:11.5px;font-weight:700}
+.ek-graph .ek-cap s{text-decoration:none;font-weight:600;font-size:10.5px;color:var(--ink-3)}
+.ek-field{position:relative;flex:1;container-type:inline-size}
+.ek-empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--ink-3);font-size:11.5px;transition:opacity .3s}
+/* пузырь — то же стекло, что на графе */
+.ek-bubble{--d:clamp(56px,28cqw,92px);--sg:clamp(-1,calc((var(--h,250) - 95)*1000),1);--h2:calc(var(--h,250) + 36*var(--sg));
+ width:var(--d);height:var(--d);flex:none;border-radius:50%;display:grid;place-items:center;padding:10px;text-align:center;font-size:10.5px;font-weight:680;line-height:1.15;color:oklch(.3 .1 var(--h,250));
+ background:radial-gradient(circle at 33% 22%,rgba(255,255,255,.97),rgba(255,255,255,0) 32%),radial-gradient(circle at 72% 86%,oklch(.84 .13 var(--h2)),transparent 58%),radial-gradient(circle at 50% 42%,oklch(.94 .05 var(--h,250)),oklch(.77 .15 var(--h,250)));
+ box-shadow:inset 0 0 0 .5px oklch(.74 .12 var(--h,250)/.65),inset 0 -7px 14px oklch(.7 .16 var(--h2)/.35),0 6px 16px -6px oklch(.58 .18 var(--h,250)/.55),0 0 26px 1px oklch(.72 .16 var(--h,250)/.3);
+ transition:opacity .4s,transform .5s cubic-bezier(.3,1.5,.5,1)}
+:root[data-theme=dark] .ek-bubble{color:#fff;text-shadow:0 1px 2px oklch(.25 .1 var(--h,250)/.6);
+ background:radial-gradient(circle at 33% 22%,rgba(255,255,255,.6),rgba(255,255,255,0) 30%),radial-gradient(circle at 72% 86%,oklch(.66 .17 var(--h2)),transparent 58%),radial-gradient(circle at 50% 42%,oklch(.6 .16 var(--h,250)),oklch(.4 .14 var(--h,250)));
+ box-shadow:inset 0 0 0 .7px oklch(.8 .12 var(--h,250)/.5),0 0 22px 2px oklch(.62 .18 var(--h,250)/.55),0 0 44px 6px oklch(.6 .17 var(--h,250)/.25)}
+.ek-field .ek-bubble{position:absolute;left:0;top:0;margin:calc(var(--d)/-2) 0 0 calc(var(--d)/-2)}
+.ek-bubble.ek-off{opacity:0;transform:scale(.4)}
+/* телефон */
+.ek-phone{width:150px;flex:none;align-self:center;height:calc(100% - 4px);max-height:270px;border-radius:26px;padding:8px;background:#15171f;box-shadow:0 18px 34px -18px rgba(0,0,0,.6),inset 0 0 0 1.5px rgba(255,255,255,.12)}
+.ek-phone>.ek-screen{height:100%;border-radius:19px;overflow:hidden;background:linear-gradient(180deg,var(--bg-0),var(--bg-1));padding:22px 9px 9px;display:flex;flex-direction:column;gap:7px;position:relative}
+.ek-phone>.ek-screen::before{content:"";position:absolute;left:50%;top:7px;width:44px;height:11px;margin-left:-22px;border-radius:6px;background:#15171f}
+/* папка и файл */
+.ek-folder{display:inline-flex;flex-direction:column;align-items:center;gap:5px;font-size:11px;font-weight:620;color:var(--ink-2);max-width:96px;text-align:center}
+.ek-folder i{width:52px;height:40px;border-radius:6px;position:relative;background:linear-gradient(180deg,oklch(.8 .1 245),oklch(.68 .13 250));box-shadow:0 6px 14px -8px oklch(.5 .15 250/.7)}
+.ek-folder i::before{content:"";position:absolute;left:0;top:-6px;width:22px;height:9px;border-radius:4px 4px 0 0;background:oklch(.74 .11 248)}
+.ek-folder.file i{width:38px;height:48px;border-radius:5px;background:var(--card);box-shadow:inset 0 0 0 1px var(--hairline),0 6px 14px -8px rgba(30,40,90,.5)}
+.ek-folder.file i::before{display:none}
+/* ответ команды в терминале */
+.ek-term{font:500 11px/1.55 ui-monospace,"SF Mono",Menlo,monospace;padding:9px 10px;border-radius:10px;background:#15171f;color:#d8dbe6;white-space:pre-wrap}
+.ek-term b{font-weight:500;color:#7ee2a8}
+.ek-term s{text-decoration:none;color:#ff9b8f}
+/* карточка */
+.ek-card{border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px;background:var(--card);box-shadow:inset 0 0 0 .5px var(--hairline)}
+.ek-card b{font-size:12px;font-weight:700}
+.ek-line{height:7px;border-radius:4px;background:var(--fill-2)}
+/* рука-указка */
+.ek-hand{position:absolute;left:0;top:0;z-index:30;width:24px;height:24px;pointer-events:none;opacity:0;transition:opacity .25s;filter:drop-shadow(0 2px 3px rgba(0,0,0,.3))}
+.ek-hand.on{opacity:1}
+.ek-hand svg{display:block;transition:transform .15s}
+.ek-hand.dn svg{transform:scale(.85)}
+/* летящая строка: из списка в граф */
+.ek-fly{position:absolute;z-index:20;padding:4px 8px;border-radius:7px;font-size:11.5px;font-weight:620;white-space:nowrap;color:var(--ink);background:var(--card);box-shadow:0 0 0 1.5px var(--accent),0 10px 20px -8px rgba(30,40,90,.5);pointer-events:none}
+@media (prefers-reduced-motion:reduce){.ek-scene *{transition:none!important;animation:none!important}}
+:root[data-motion=reduced] .ek-scene *{transition:none!important;animation:none!important}
+</style>
+<script>
+(() => {
+  const FOLDER = '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M1 3.5h4l1 1.2h5v5.3H1z" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
+  const HAND = '<svg width="24" height="24" viewBox="0 0 24 24"><path d="M5 2.5v15.2l3.9-3.6 2.6 6 2.7-1.2-2.6-5.9 5.4-.3z" fill="#fff" stroke="#111" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+  const list = (s) => String(s || '').split('|').map((x) => x.trim()).filter(Boolean);
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const el = (tag, cls, parent, html) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (html != null) e.innerHTML = html;
+    if (parent) parent.appendChild(e);
+    return e;
+  };
+  /* Детали собираются из разметки. Окно Claude:
+     <div class="ek-claude" data-groups="Экран Claude|Мой сайт|Моя студия" data-open="Моя студия" data-chats="Разговор 1|Разговор 2" data-cur="Разговор 1">
+       …разговор: .ek-msg, .ek-msg.me, .ek-note…</div> */
+  const build = {
+    'ek-claude'(e) {
+      const talk = el('div', 'ek-talk');
+      while (e.firstChild) talk.appendChild(e.firstChild);
+      const side = el('div', 'ek-side', e);
+      el('div', 'ek-lab', side, esc(e.dataset.label || 'Группы чатов')).style.margin = '2px 6px 4px';
+      const open = e.dataset.open;
+      for (const g of list(e.dataset.groups)) {
+        el('div', 'ek-grp' + (g === open ? ' open' : ''), side, FOLDER + '<span>' + esc(g) + '</span>').dataset.name = g;
+        if (g !== open) continue;
+        for (const c of list(e.dataset.chats)) el('div', 'ek-row' + (c === e.dataset.cur ? ' cur' : ''), side, esc(c)).dataset.name = c;
+        if (e.dataset.add !== 'no') el('div', 'ek-row add', side, '+ Новый чат').dataset.name = '+';
+      }
+      if (e.dataset.title) talk.prepend(el('div', 'ek-title', null, esc(e.dataset.title)));
+      if (!talk.querySelector('.ek-input')) el('div', 'ek-input', talk, esc(e.dataset.input || 'Написать Claude…'));
+      e.appendChild(talk);
+    },
+    /* Сводка Экрана в чате: <div class="ek-note" data-who="Экран студии" data-btn="Разложить">текст</div> */
+    'ek-note'(e) {
+      const p = el('p', '', null, e.innerHTML);
+      e.innerHTML = '';
+      el('div', 'ek-who', e, '<i></i>' + esc(e.dataset.who || 'Экран'));
+      e.appendChild(p);
+      if (e.dataset.btn) el('button', 'ek-btn pri', e, esc(e.dataset.btn));
+    },
+    /* Граф Экрана: <div class="ek-graph ek-gl" data-title="Экран студии" data-sub="свой" data-empty="пока пусто"> */
+    'ek-graph'(e) {
+      const kids = [...e.children];
+      const cap = el('div', 'ek-cap', e, esc(e.dataset.title || 'Экран') + (e.dataset.sub ? ' <s>' + esc(e.dataset.sub) + '</s>' : ''));
+      const field = el('div', 'ek-field', e);
+      if (e.dataset.empty) el('div', 'ek-empty', field, esc(e.dataset.empty));
+      kids.forEach((k) => field.appendChild(k));
+      e.prepend(cap);
+    },
+    /* Пузырь: <div class="ek-bubble" data-h="210" data-x="34%" data-y="40%">Название</div> */
+    'ek-bubble'(e) {
+      if (e.dataset.h) e.style.setProperty('--h', e.dataset.h);
+      if (e.dataset.d) e.style.setProperty('--d', e.dataset.d + 'px');
+      if (e.dataset.x != null) e.style.left = e.dataset.x;
+      if (e.dataset.y != null) e.style.top = e.dataset.y;
+    },
+    /* Телефон: <div class="ek-phone">…экран…</div> */
+    'ek-phone'(e) {
+      const s = el('div', 'ek-screen');
+      while (e.firstChild) s.appendChild(e.firstChild);
+      e.appendChild(s);
+    },
+    /* Папка или файл: <div class="ek-folder" data-name="AI_Studio_Israel"></div>, файл — class="ek-folder file" */
+    'ek-folder'(e) {
+      e.innerHTML = '<i></i><span>' + esc(e.dataset.name || '') + '</span>';
+    },
+  };
+  const ready = () => {
+    for (const [cls, f] of Object.entries(build))
+      for (const e of document.querySelectorAll('.' + cls + ':not([data-ek-built])')) {
+        e.setAttribute('data-ek-built', '');
+        f(e);
+      }
+  };
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduced';
+  const STOP = Symbol('stop');
+  const ek = {
+    calm,
+    ready,
+    $: (s, r = document) => (ready(), r.querySelector(s)),
+    $$: (s, r = document) => (ready(), [...r.querySelectorAll(s)]),
+    /** строка чата или группа по названию внутри окна Claude */
+    row: (win, name) => (ready(), [...win.querySelectorAll('.ek-row,.ek-grp')].find((x) => x.dataset.name === name)),
+    el,
+    /** место элемента внутри сцены */
+    box(e, stage) {
+      const a = e.getBoundingClientRect(), b = stage.getBoundingClientRect();
+      return { x: a.left - b.left, y: a.top - b.top, w: a.width, h: a.height, cx: a.left - b.left + a.width / 2, cy: a.top - b.top + a.height / 2 };
+    },
+    /** строка шагов: ek.steps(элемент .ek-steps, ['фраза 1', 'фраза 2']) → set(n) */
+    steps(e, says) {
+      ready();
+      e.innerHTML = '<div class="ek-n"></div><div class="ek-say"></div><div class="ek-dots">' + says.map(() => '<i></i>').join('') + '</div>' + (e.dataset.again !== 'no' ? '<button class="ek-btn">Ещё раз</button>' : '');
+      const set = (n) => {
+        e.querySelector('.ek-n').textContent = n + 1;
+        e.querySelector('.ek-say').textContent = says[n];
+        [...e.querySelectorAll('.ek-dots i')].forEach((d, i) => d.classList.toggle('on', i <= n));
+      };
+      set(0);
+      return { set, again: e.querySelector('.ek-btn') };
+    },
+    /**
+     * Показ по шагам, который можно начать заново: ek.show(async (s) => { await s.wait(500); … }, { again: кнопка }).
+     * s.wait прерывает старый показ, когда начался новый. Запускается сам, когда у страницы появился размер.
+     */
+    show(fn, { again, reset } = {}) {
+      let run = 0;
+      const go = async () => {
+        const id = ++run;
+        ready();
+        reset && reset();
+        const s = { wait: (ms) => new Promise((ok, no) => setTimeout(() => (id === run ? ok() : no(STOP)), calm ? 0 : ms)), live: () => id === run };
+        try {
+          await fn(s);
+        } catch (e) {
+          if (e !== STOP) throw e;
+        }
+      };
+      if (again) again.onclick = go;
+      const start = () => (document.body.clientWidth ? go() : requestAnimationFrame(start));
+      document.readyState === 'loading' ? addEventListener('DOMContentLoaded', start) : start();
+      return go;
+    },
+    /** плавно за ms: f(0..1) */
+    tween(ms, f) {
+      if (calm) return f(1), Promise.resolve();
+      const t0 = performance.now();
+      return new Promise((ok) => {
+        const k = (t) => {
+          const p = Math.min(1, (t - t0) / ms);
+          f(p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+          p < 1 ? requestAnimationFrame(k) : ok();
+        };
+        requestAnimationFrame(k);
+      });
+    },
+    /** рука-указка в сцене: h.tap(элемент) — подвести и нажать, h.hide() */
+    hand(stage) {
+      const c = el('div', 'ek-hand', stage, HAND);
+      let x = stage.clientWidth / 2, y = stage.clientHeight + 10;
+      const to = async (nx, ny, ms = 700) => {
+        c.classList.add('on');
+        const x0 = x, y0 = y;
+        await ek.tween(ms, (p) => {
+          x = x0 + (nx - x0) * p;
+          y = y0 + (ny - y0) * p;
+          c.style.transform = `translate(${x}px,${y}px)`;
+        });
+      };
+      return {
+        to,
+        async tap(e, s) {
+          const r = ek.box(e, stage);
+          await to(r.x + Math.min(r.w / 2, 40), r.cy - 4);
+          c.classList.add('dn');
+          s ? await s.wait(140) : await new Promise((ok) => setTimeout(ok, calm ? 0 : 140));
+          c.classList.remove('dn');
+        },
+        hide() {
+          c.classList.remove('on');
+        },
+        reset() {
+          c.classList.remove('on');
+          x = stage.clientWidth / 2;
+          y = stage.clientHeight + 10;
+        },
+      };
+    },
+    /** строка летит из списка в граф и становится пузырём: ek.fly(строка, граф, {h, x: '34%', y: '40%'}, сцена) */
+    async fly(from, graph, o, stage) {
+      const field = graph.querySelector('.ek-field') || graph;
+      const f = ek.box(field, stage), r = ek.box(from, stage);
+      const tx = f.x + (parseFloat(o.x) / 100) * f.w, ty = f.y + (parseFloat(o.y) / 100) * f.h;
+      const e = el('div', 'ek-fly', stage, esc(o.t || from.textContent));
+      await ek.tween(750, (p) => {
+        e.style.transform = `translate(${r.x + (tx - 40 - r.x) * p}px,${r.y + (ty - 10 - r.y) * p - Math.sin(p * Math.PI) * 30}px) scale(${1 - 0.25 * p})`;
+        e.style.opacity = 1 - Math.max(0, p - 0.7) / 0.3;
+      });
+      e.remove();
+      const b = ek.bubble(field, { t: o.t || from.textContent, h: o.h, x: o.x, y: o.y });
+      return b;
+    },
+    /** новый пузырь в поле графа: {t, h, x, y} — x, y в процентах */
+    bubble(field, o) {
+      const b = el('div', 'ek-bubble ek-off', field, esc(o.t));
+      b.style.setProperty('--h', o.h ?? 250);
+      b.style.left = o.x;
+      b.style.top = o.y;
+      b.getBoundingClientRect();
+      b.classList.remove('ek-off');
+      return b;
+    },
+  };
+  window.ek = ek;
+  document.readyState === 'loading' ? addEventListener('DOMContentLoaded', ready) : ready();
+})();
+</script>

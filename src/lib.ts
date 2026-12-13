@@ -277,7 +277,9 @@ export function commentsOf(comments: Comment[], id: string): Comment[] {
   return m.get(id) ?? NONE;
 }
 /** На какие вопросы отчёта пузыря пользователь уже ответил (номера вопросов). */
-export const answeredOf = (comments: Comment[], id: string) => new Set(commentsOf(comments, id).filter((c) => c.author === 'user' && c.answerTo).map((c) => c.answerTo));
+/** На какие вопросы отвечает комментарий: одна фраза может закрыть сразу несколько (answerTo + answersAlso). */
+export const answersOf = (c: Comment): string[] => (c.answerTo ? [c.answerTo, ...(c.answersAlso ?? [])] : []);
+export const answeredOf = (comments: Comment[], id: string) => new Set(commentsOf(comments, id).filter((c) => c.author === 'user').flatMap(answersOf));
 
 /**
  * Вопросы, которые пользователь обошёл (замечания из проекта, 07.12.2026, три за день: «если я не ответил на вопросы, что-то пошло
@@ -290,13 +292,15 @@ export function passedOf(report: Report | undefined, comments: Comment[], bubble
   const out = new Set<string>();
   let last = 0;
   // в счёт — только сообщения, слова которых привязаны к этому пузырю: письмо про другое чужих вопросов не снимает (проект, 07.12.2026)
-  for (const m of messages) if (!(m as { foreign?: boolean }).foreign && !m.wish && (m.fragments ?? []).some((f) => f.bubble === bubbleId)) last = Math.max(last, +new Date(m.at) || 0);
+  // напоминание, которое поставил Claude, — не слова пользователя: вопросы оно не обходит (пузырь why-new)
+  for (const m of messages) if (!(m as { foreign?: boolean }).foreign && !m.wish && !(m as { remind?: unknown }).remind && (m.fragments ?? []).some((f) => f.bubble === bubbleId)) last = Math.max(last, +new Date(m.at) || 0);
   const mine = commentsOf(comments, bubbleId).filter((c) => c.author === 'user' && !c.answerTo).map((c) => +new Date(c.at));
   for (const bl of report?.blocks ?? []) {
     if (bl.type !== 'needs') continue;
     const blockAt = +new Date(bl.changedAt ?? bl.addedAt ?? 0) || 0;
     for (const q of bl.items) {
-      const at = Math.max(blockAt, +new Date(q.kept?.at ?? 0) || 0);
+      // keep и later — Claude перепроверил вопрос: обойдённым он снова станет только от слов пользователя после этого (как passedQs)
+      const at = Math.max(blockAt, +new Date(q.kept?.at ?? 0) || 0, +new Date(q.later?.at ?? 0) || 0);
       if (at && (last > at || mine.some((x) => x > at))) out.add(q.id);
     }
   }
@@ -345,12 +349,57 @@ export function blockersOf(graph: Graph, b: Bubble): Bubble[] {
     .filter((t): t is Bubble => !!t && t.status !== 'done' && !t.archived);
 }
 
+/**
+ * Где цепочка «ждёт задачу» упирается в пользователя: первая незаконченная задача по связям depends (и дальше по цепочке),
+ * которая ждёт его ответа или действия. Пока она стоит, Claude эту задачу не возьмёт — значит, она не «в очереди».
+ * turn — пузыри, где пользователь своё уже сделал (claudeTurn): там ход за Claude, цепочка не стоит.
+ * Раньше карточка писала «Следующая на очереди. Возьмусь сразу после», а вся цепочка ждала ответа (пузырь why-new).
+ */
+export function userStopOf(graph: Graph, b: Bubble, turn?: Set<string>): Bubble | null {
+  const seen = new Set([b.id]);
+  let level = blockersOf(graph, b);
+  while (level.length) {
+    const next: Bubble[] = [];
+    for (const x of level) {
+      if (seen.has(x.id)) continue;
+      seen.add(x.id);
+      if ((x.status === 'waiting' || x.status === 'blocked') && !turn?.has(x.id)) return x;
+      next.push(...blockersOf(graph, x));
+    }
+    level = next;
+  }
+  return null;
+}
+
+/** Строка под пузырём и в отчёте, когда цепочка стоит на пользователе: ответ нужен там, а не здесь. */
+export function stopLine(stop: Bubble, ru: boolean, brief?: boolean): string {
+  const act = stop.status === 'blocked';
+  if (brief) return ru ? `${act ? 'нужно твоё действие' : 'ответь'} в «${stop.title}»` : `${act ? 'your action is needed' : 'answer'} in “${stop.title}”`;
+  return ru ? `ждёт твоего ${act ? 'действия' : 'ответа'} в «${stop.title}»` : `waits for your ${act ? 'action' : 'answer'} in “${stop.title}”`;
+}
+
 /** Все вопросы к пользователю из блоков `needs` отчёта. */
 export function questionsOf(report: Report | undefined) {
-  const out: { id: string; question: string; blockId: string }[] = [];
-  for (const b of report?.blocks ?? []) if (b.type === 'needs') for (const q of b.items) out.push({ id: q.id, question: q.question, blockId: b.id });
+  const out: { id: string; question: string; blockId: string; dropped?: boolean }[] = [];
+  for (const b of report?.blocks ?? []) if (b.type === 'needs') for (const q of b.items) out.push({ id: q.id, question: q.question, blockId: b.id, ...(q.dropped ? { dropped: true } : {}) });
   return out;
 }
+
+/**
+ * Вопросы пузыря одной меркой для всего экрана и для команд (questions в screen.mjs):
+ * open — без ответа и не сняты; shown — из них те, что ещё стоят над полем ввода (не обойдены, см. passedOf).
+ * Раньше отчёт, «ход за Claude», граф и поле ввода считали открытые вопросы каждый по-своему, и экран
+ * в одном месте писал «ответь на вопрос справа», а справа вопроса не было (пузырь why-new).
+ */
+export function openQsOf(report: Report | undefined, comments: Comment[], bubbleId: string, messages: Message[] = []) {
+  const answered = answeredOf(comments, bubbleId);
+  const passed = passedOf(report, comments, bubbleId, messages);
+  const open = questionsOf(report).filter((q) => !q.dropped && !answered.has(q.id));
+  return { open, shown: open.filter((q) => !passed.has(q.id)) };
+}
+
+/** Когда пузырь последний раз встал «ждёт»: ответ из прошлого круга вопросов нового «ждёт» не закрывает. */
+export const waitSince = (b: Bubble) => +new Date([...(b.history ?? [])].reverse().find((e) => e.type === 'status' && e.to === b.status)?.at ?? 0) || 0;
 
 /**
  * Пузыри, где ход за Claude, хотя статус говорит другое: пользователь своё уже сделал —
@@ -370,10 +419,14 @@ export function claudeTurn(graph: Graph, reports: Record<string, Report>, commen
     }
     // сработавшее напоминание ждёт твоего «Готово» или «Отложить», а не ответа на вопрос — это не ход Claude
     if (b.status !== 'waiting' || b.reminded) continue;
-    const qs = questionsOf(reports[b.id]);
+    // ответил на все живые вопросы (снятые не в счёт) и хоть на один — после того, как пузырь встал «ждёт»:
+    // старый ответ из прошлого круга не делает ход Claude (та же мерка — overview().answered в screen.mjs, пузырь why-new)
+    const qs = questionsOf(reports[b.id]).filter((q) => !q.dropped);
     if (!qs.length) continue;
     const answered = answeredOf(comments, b.id);
-    if (qs.every((q) => answered.has(q.id))) out.add(b.id);
+    const since = waitSince(b);
+    const fresh = commentsOf(comments, b.id).some((c) => c.author === 'user' && answersOf(c).length > 0 && Math.floor(+new Date(c.at) / 1000) >= Math.floor(since / 1000));
+    if (fresh && qs.every((q) => answered.has(q.id))) out.add(b.id);
   }
   return out;
 }
@@ -446,8 +499,10 @@ export interface QueueSpot {
 /**
  * В каком порядке Claude возьмёт новые задачи. То, что в работе, в очередь не входит: у него свой значок.
  * Порядок: заданный явно (screen queue) → готовые раньше ждущих → по весу → по возрасту. Ждущая всегда стоит после той, кого ждёт.
+ * Задача, чья цепочка ждёт пользователя (userStopOf), в очередь не входит: сама она не сдвинется, номер и «следующая» были бы неправдой.
+ * Тот же расчёт — queueList в screen.mjs.
  */
-export function queueOf(graph: Graph): Map<string, QueueSpot> {
+export function queueOf(graph: Graph, turn?: Set<string>): Map<string, QueueSpot> {
   const out = new Map<string, QueueSpot>();
   const by = new Map(graph.bubbles.map((b) => [b.id, b]));
   const finished = (id: string) => {
@@ -460,7 +515,7 @@ export function queueOf(graph: Graph): Map<string, QueueSpot> {
   // цель с шагами в очередь не встаёт — встают её шаги, пока автопилот включён (решение 239; как queueList в screen.mjs)
   const auto = (b: Bubble) => (b.goal && by.get(b.goal)?.autopilot?.on ? 0 : 1);
   const list = graph.bubbles
-    .filter((b) => !b.archived && b.status === 'new' && !b.autopilot && !asleep(b) && !(b.goal && !by.get(b.goal)?.autopilot?.on))
+    .filter((b) => !b.archived && b.status === 'new' && !b.autopilot && !asleep(b) && !(b.goal && !by.get(b.goal)?.autopilot?.on) && !userStopOf(graph, b, turn))
     .sort((a, b) => (pos(a) === pos(b) ? 0 : pos(a) - pos(b)) || auto(a) - auto(b) || Math.min(dueRank(a), 3) - Math.min(dueRank(b), 3) || (waitsOf(a).length ? 1 : 0) - (waitsOf(b).length ? 1 : 0) || b.weight - a.weight || +new Date(a.createdAt) - +new Date(b.createdAt));
   // ждущая не может стоять раньше той, кого ждёт
   for (let pass = 0; pass < list.length; pass++) {
@@ -478,6 +533,113 @@ export function queueOf(graph: Graph): Map<string, QueueSpot> {
   }
   list.forEach((b, i) => out.set(b.id, { n: i + 1, of: list.length, waits: waitsOf(b) }));
   return out;
+}
+
+/** Что значит статус — одной строкой над действиями: статус ставит Claude, человек выбирает действие (решение 260). */
+const STATUS_HINT: Record<Status, { ru: string; en: string }> = {
+  idea: { ru: 'Идея: Claude её не возьмёт, пока не скажешь «берём». Не трогали две недели — тускнеет, месяц — уходит на Изнанку.', en: 'An idea: Claude won’t take it until you say “take it”. Untouched for two weeks it fades, after a month it goes to the Underside.' },
+  new: { ru: 'Ждёт Claude: возьмётся по очереди.', en: 'Waiting for Claude: it will be taken in turn.' },
+  working: { ru: 'Claude делает её сейчас.', en: 'Claude is working on it now.' },
+  waiting: { ru: 'Ждёт твоего ответа на вопрос в отчёте.', en: 'Waiting for your answer in the report.' },
+  blocked: { ru: 'Без тебя не сдвинуть: ответ — в отчёте.', en: 'Stuck without you: see the report.' },
+  done: { ru: 'Claude закончил и проверил. Посмотри и прими.', en: 'Claude finished and checked. Review and accept.' },
+};
+/** Подсказка под статусом. Новая задача, чья цепочка стоит на твоём ответе, — не «возьмётся по очереди» (пузырь bubble-stress). */
+export function statusHintOf(graph: Graph | null | undefined, bubble: Bubble, turns: Set<string>, lang: 'ru' | 'en'): string {
+  if (graph && bubble.status === 'new' && !bubble.archived && userStopOf(graph, bubble, turns)) return lang === 'en' ? 'Not queued yet: it waits for your answer in another task. Answer there, and Claude takes it in turn.' : 'Пока не в очереди: ждёт твоего ответа в другой задаче. Ответишь там — Claude возьмётся по очереди.';
+  // «ждёт» без вопроса и «нужно действие»: «ответ на вопрос в отчёте» звал искать вопрос, которого нет (находка S4 разбора проекта студии) — говорим, что нужно
+  const need = (bubble.needs ?? '').trim();
+  if ((bubble.status === 'waiting' || bubble.status === 'blocked') && turns.has(bubble.id)) return lang === 'en' ? 'You answered — Claude’s turn.' : 'Ты ответил — ход за Claude.';
+  if (need && bubble.status === 'waiting' && (bubble.noButtons || bubble.reminded)) return lang === 'en' ? `Waiting for you: ${need}` : `Ждёт тебя: ${need}`;
+  if (need && bubble.status === 'blocked') return lang === 'en' ? `Stuck without you: ${need}` : `Без тебя не сдвинуть: ${need}`;
+  return STATUS_HINT[bubble.status][lang];
+}
+
+/** Карточка «Твой ход» в отчёте: чей ход и что именно нужно. Чистая функция — её же проверяет стресс-тест статусов (screen/tools/stress.mjs). */
+export interface TurnCard {
+  tone: 'you' | 'claude' | 'done' | 'idle';
+  title: string;
+  text: string;
+}
+export function turnCardOf(
+  graph: Graph,
+  reports: Record<string, Report>,
+  comments: Comment[],
+  bubble: Bubble,
+  o: { turn: boolean; openQs: { id: string; question: string }[]; lang: 'ru' | 'en'; turns?: Set<string>; now?: number },
+): TurnCard | null {
+  const ru = o.lang !== 'en';
+  const t = (a: string, b: string) => (ru ? a : b);
+  const turns = o.turns ?? claudeTurn(graph, reports, comments);
+  // Цепочка «ждёт задачу» упирается в пользователя — ход за ним там, а не «возьмусь сразу после» (пузырь why-new)
+  const stop = bubble.status === 'new' || bubble.status === 'waiting' || bubble.status === 'blocked' ? userStopOf(graph, bubble, turns) : null;
+  const clean = (s: string) => s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+  const stopSays = () => {
+    const s = stop!;
+    // «Сначала A, а она ждёт B» — только если B и правда за A. Раньше бралась первая задача из тех, кого ждём, даже когда
+    // B стоит среди них напрямую: «Сначала «Стресс-тест», а она ждёт «Красная плашка»», хотя стресс-тест плашку не ждёт (пузырь bubble-stress)
+    const direct = blockersOf(graph, bubble);
+    const reaches = (from: Bubble) => {
+      const seen = new Set<string>();
+      let level = [from];
+      while (level.length) {
+        const next: Bubble[] = [];
+        for (const x of level) {
+          if (x.id === s.id) return true;
+          if (seen.has(x.id)) continue;
+          seen.add(x.id);
+          next.push(...blockersOf(graph, x));
+        }
+        level = next;
+      }
+      return false;
+    };
+    const first = direct.some((x) => x.id === s.id) ? undefined : direct.find(reaches);
+    const ask = s.needs ?? openQsOf(reports[s.id], comments, s.id).open[0]?.question;
+    const link = `[${t(`«${s.title}»`, `“${s.title}”`)}](#/b/${encodeURIComponent(s.id)})`;
+    const via = first && first.id !== s.id ? t(`Сначала «${first.title}», а она ждёт «${s.title}». `, `First “${first.title}”, and it waits for “${s.title}”. `) : '';
+    // ты сам отложил ту задачу до срока: она ждёт тебя, но не сейчас — так и говорим (пузырь bubble-stress)
+    const later = asleep(s, o.now) && s.remind ? t(`Ты отложил её до ${remindWhen(s.remind.at, o.lang)}. `, `You postponed it until ${remindWhen(s.remind.at, o.lang)}. `) : '';
+    return {
+      tone: 'you' as const,
+      title: s.status === 'blocked' ? t(`Нужно твоё действие в ${link}`, `Your action is needed in ${link}`) : t(`Ждёт твоего ответа в ${link}`, `Waits for your answer in ${link}`),
+      text: `${via}${later}${ask ? t(`Там вопрос: ${clean(ask)} `, `The question there: ${clean(ask)} `) : ''}${t('Ответишь там — эта задача сама встанет в очередь.', 'Answer there, and this task joins the queue by itself.')}`,
+    };
+  };
+  const name = (bid: string) => `«${graph.bubbles.find((x) => x.id === bid)?.title ?? bid}»`;
+  if (bubble.archived) return { tone: 'idle', title: bubble.archived.by === 'user' ? t('Принято', 'Accepted') : t('Снято', 'Dropped'), text: bubble.archived.reason ?? t('Лежит на Изнанке. От тебя ничего не нужно.', 'It is on the Underside. Nothing is needed from you.') };
+  // ответил — об этом уже говорит значок статуса наверху; отдельная карточка «Ты ответил — я берусь» была лишней (01.12.2026)
+  if (o.turn) return null;
+  if (asleep(bubble, o.now) && bubble.remind) {
+    // отложено до срока: не «в очереди» и не «нужно действие» — просто молчит до своего дня (пузырь later-hide)
+    const when = remindWhen(bubble.remind.at, o.lang);
+    return { tone: 'idle', title: t(`Отложено до ${when}`, `Postponed until ${when}`), text: bubble.remind.who === 'claude' ? t('Claude вернётся к задаче сам. От тебя ничего не нужно. Нужно раньше — напиши справа.', 'Claude comes back to it by itself. Nothing is needed from you. Need it sooner — say so on the right.') : t('В свой срок задача вернётся на граф сама.', 'On the date the task comes back to the graph by itself.') };
+  }
+  if (bubble.status === 'waiting' || bubble.status === 'blocked') {
+    // Просить ответ без вопроса нельзя: человек не понимает, чего от него хотят.
+    // Нет ни вопроса, ни слов «что нужно» — говорим, чего пузырь ждёт на деле: другую задачу или объяснения Claude.
+    const held = !o.openQs.length && !bubble.needs ? blockersOf(graph, bubble) : [];
+    if (o.openQs.length || bubble.needs) return { tone: 'you', title: o.openQs.length ? o.openQs[0].question : bubble.needs!, text: o.openQs.length ? t('Ответь справа — там кнопки.', 'Answer on the right — the buttons are there.') : bubble.status === 'blocked' ? t('Сделал — нажми кнопку на красной плашке над полем ввода.', 'Done it? Press the button on the red plate above the input box.') : t('Напиши справа или скажи в чате.', 'Write on the right or say it in chat.') };
+    if (held.length && stop) return stopSays();
+    if (held.length) return { tone: 'idle', title: t(`Ждёт задачу ${held.map((x) => `«${x.title}»`).join(', ')}`, `Waits for ${held.map((x) => `“${x.title}”`).join(', ')}`), text: t('От тебя здесь ничего не нужно.', 'Nothing is needed from you here.') };
+    return { tone: 'idle', title: t('Claude не написал, чего здесь ждёт', 'Claude did not say what this waits for'), text: t('Спроси его справа — ответит здесь же.', 'Ask on the right — the answer comes here.') };
+  }
+  if (bubble.status === 'done') {
+    // Закончена ли задача — главный вопрос вернувшегося. Отвечаем на него прямо, словами Claude, если он их оставил.
+    const why = [...(bubble.history ?? [])].reverse().find((e) => e.type === 'status' && e.to === 'done')?.note;
+    return { tone: 'done', title: t('Задача закончена. Осталось только принять', 'The task is finished. Just accept it'), text: `${why ? `${why.replace(/[.\s]+$/, '')}. ` : ''}${t('Кнопка «Принять» — справа. Не то — напиши там же, что не так.', 'The Accept button is on the right. If it is off, say what is wrong there.')}` };
+  }
+  if (bubble.status === 'idea') return { tone: 'idle', title: t('Это идея — делать ещё не решили', "It's an idea — not decided yet"), text: t('Это идея. Взять в работу или снять — справа.', 'An idea. Take it or drop it — on the right.') };
+  if (bubble.status === 'working') return { tone: 'claude', title: t('Задача ещё не закончена — я работаю', "Not finished yet — I'm working"), text: t('От тебя ничего не нужно. Когда закончу или понадобится решение, здесь это будет написано.', 'Nothing is needed from you. When I finish or need a decision, it will say so here.') };
+  // новая задача не в очереди: цепочка, которую она ждёт, стоит на твоём ответе
+  if (stop) return stopSays();
+  // новая задача стоит в очереди: говорим, какая она по счёту и чего ждёт
+  const spot = queueOf(graph, turns).get(bubble.id);
+  return {
+    tone: 'idle',
+    title: !spot ? t('Ещё не начато', 'Not started yet') : spot.n === 1 ? t('Следующая на очереди', 'Next in line') : t(`В очереди: ${spot.n}-я из ${spot.of}`, `Queued: #${spot.n} of ${spot.of}`),
+    text: spot?.waits.length ? t(`Ждёт задачу ${spot.waits.map(name).join(', ')}. Возьмусь сразу после неё.`, `Waits for ${spot.waits.map(name).join(', ')}. I will take it right after.`) : t('Возьмусь, когда закончу то, что в работе. Нужно раньше — напиши справа.', 'I will take it once the current work is done. Need it sooner — say so on the right.'),
+  };
 }
 
 /** Одна строка «чей ход и что нужно»: её показывают отчёт (рядом со статусом) и граф (под пузырём вблизи). */
@@ -505,6 +667,10 @@ export function turnLineOf(
     brief?: boolean;
     /** Сторож жив: ответ на экране дойдёт до чата сам. false — дойдёт только с сообщением в чат, и так и надо сказать. */
     awake?: boolean;
+    /** Пузыри, где ход за Claude (claudeTurn): цепочка через них не считается ждущей пользователя. */
+    turns?: Set<string>;
+    /** У задачи свой отдельный чат: молчит он — дело не в главном чате и не в его задаче. */
+    chat?: boolean;
   },
 ): TurnLine | null {
   if (bubble.archived) return null;
@@ -521,6 +687,9 @@ export function turnLineOf(
       // ни вопроса, ни слов «что нужно», а задача ждёт другую: от человека ничего не требуется — так и говорим
       if (!o.openQs) {
         const held = blockersOf(graph, bubble);
+        // задача, которую ждём, сама ждёт пользователя: ход за ним, а не «от тебя ничего не нужно» (пузырь why-new)
+        const stop = held.length ? userStopOf(graph, bubble, o.turns) : null;
+        if (stop) return { who: 'you', text: stopLine(stop, ru, o.brief) };
         if (held.length) return { who: 'idle', text: `${ru ? (o.brief ? 'после' : 'ждёт задачу') : o.brief ? 'after' : 'waits for'} «${held[0].title}»` };
       }
       if (o.openQs == null) return { who: 'you', text: ru ? 'нужен твой ответ: открой пузырь' : 'your answer is needed: open the bubble' };
@@ -531,6 +700,9 @@ export function turnLineOf(
       if (live) return { who: 'claude', text: live, live: true };
       // у помощника ещё нет своей строки, но задача не стоит: не говорить про неё «занят другим»
       if (o.helpers) return { who: 'claude', text: ru ? (o.helpers > 1 ? `работают субагенты: ${o.helpers}` : 'работает субагент') : o.helpers > 1 ? `subagents at work: ${o.helpers}` : 'a subagent is working', live: true };
+      // у задачи свой отдельный чат, и он молчит: «ждёт, пока Claude закончит другое» было бы неправдой —
+      // главный чат её не делает, ждать его нечего (пузырь why-new)
+      if (o.chat) return { who: 'idle', text: o.brief ? (ru ? 'чат задачи молчит — напиши в него' : 'the task chat is idle — write to it') : ru ? 'отдельный чат этой задачи сейчас молчит: напиши в него, и он продолжит' : "this task's own chat is idle now: write to it and it will carry on" };
       const other = main ? titleOf(main.bubble) : undefined;
       if (main && o.brief) return { who: 'claude', text: ru ? 'Claude сейчас на другой задаче' : 'Claude is on another task now' };
       if (main) return { who: 'claude', text: other ? (ru ? `ждёт, пока Claude закончит «${other}»` : `waits until Claude finishes “${other}”`) : main.text };
@@ -538,7 +710,10 @@ export function turnLineOf(
       return { who: 'idle', text: ru ? 'чат сейчас молчит: напиши ему, и он продолжит' : 'the chat is idle now: write to it and it will carry on' };
     }
     case 'new': {
-      const q = (o.queue ?? queueOf(graph)).get(bubble.id);
+      // цепочка упирается в пользователя: Claude сам не возьмёт, пока он не ответит там (пузырь why-new)
+      const stop = userStopOf(graph, bubble, o.turns);
+      if (stop) return { who: 'you', text: stopLine(stop, ru, o.brief) };
+      const q = (o.queue ?? queueOf(graph, o.turns)).get(bubble.id);
       if (q?.waits.length) return { who: 'claude', text: (o.brief ? (ru ? 'после ' : 'after ') : ru ? 'ждёт другую задачу: ' : 'waits for: ') + q.waits.map((id) => `«${titleOf(id) ?? id}»`).join(', ') };
       // шаг цели, которую ещё не запустили или поставили на паузу (решение 257): сам Claude его не возьмёт
       const goal = bubble.goal ? graph.bubbles.find((x) => x.id === bubble.goal) : null;
@@ -624,7 +799,7 @@ export const showVersion = (n: number) => `0.${n}`;
 export function firedText(r: { note?: string; early?: string } | undefined, lang: 'ru' | 'en'): string {
   const ru = lang === 'ru';
   const what: Record<string, [string, string]> = { report: ['Claude дописал отчёт', 'Claude updated the report'], reply: ['Claude ответил в разговоре', 'Claude replied in the thread'], status: ['Claude сменил статус', 'Claude changed the status'] };
-  if (r?.early) return `${ru ? 'Вернулся раньше' : 'Back early'}: ${(what[r.early] ?? what.report)[ru ? 0 : 1]}${r.note ? ` · ${r.note}` : ''}`;
+  if (r?.early) return `${ru ? 'Вернулся раньше' : 'Back early'}: ${(what[r.early] ?? what.report)[ru ? 0 : 1]}${r.note ? ` — ${r.note}` : ''}`;
   return r?.note || (ru ? 'Напоминание' : 'Reminder');
 }
 
@@ -798,10 +973,10 @@ export function dueRank(b: { due?: string; status?: string }): number {
 }
 
 /** Новое за флагом (правило 39): `?try=имя` в адресе (можно несколько через запятую) включает его только в этой вкладке. */
-export const tryOn = (name: string) => (new URLSearchParams(location.search).get('try') ?? '').split(',').includes(name);
+export const tryOn = (name: string) => (new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('try') ?? '').split(',').includes(name);
 
 /**
  * `?nomedia=1` — видео и звук без файла: так страницы открывает проверка без окна (smoke).
  * Chrome без окна с виртуальным временем ждёт загрузки ролика без конца, и проверка висела (замечание из подключённого проекта, 05.12.2026).
  */
-export const NOMEDIA = new URLSearchParams(location.search).has('nomedia');
+export const NOMEDIA = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nomedia');

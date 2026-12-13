@@ -55,7 +55,7 @@ export function ListView() {
   // «Вид» → порядок списка (решение 244)
   const listSort = useStore((s) => s.listSort) as ListSort;
   const turn = useMemo(() => claudeTurn(graph, reports, comments), [graph, reports, comments]);
-  const spots = useMemo(() => queueOf(graph), [graph]);
+  const spots = useMemo(() => queueOf(graph, turn), [graph, turn]);
 
   const fresh = useMemo(() => new Set(changesSince(graph, comments, since, lang, acks, unread).map((c) => c.bubble.id)), [graph, comments, since, lang, acks, unread]);
 
@@ -114,7 +114,8 @@ export function ListView() {
       else later.push({ key: `later-${later.length}`, title: `${t('Позже', 'Later')}, ${day}`, hint: later.length ? undefined : t('До срока этих задач нет на графе и в очереди Claude. В срок — или раньше, если Claude что-то сделал по задаче, — уведомление, и она вернётся золотой', 'Until their time these tasks are off the graph and out of Claude\'s queue. Then, or sooner if Claude did something on the task, you get a notification and it comes back gold'), color: 'var(--ink-3)', rows: [b] });
     }
     const idleStep = (b: Bubble) => b.status === 'new' && !!b.goal && !graph.bubbles.find((x) => x.id === b.goal)?.autopilot?.on;
-    const held = live.filter((b) => (b.status === 'new' || b.status === 'working') && !turn.has(b.id) && !idleStep(b) && blockersOf(graph, b).length > 0);
+    // «ждут другой пузырь» — только новые: задача в работе уже взята, её место — «в работе», как на графе и канбане (пузырь why-new)
+    const held = live.filter((b) => b.status === 'new' && !turn.has(b.id) && !idleStep(b) && blockersOf(graph, b).length > 0);
     const heldIds = new Set(held.map((b) => b.id));
     const n = (b: Bubble) => spots.get(b.id)?.n ?? Infinity;
     // свой порядок раздела (kanban-ticktick): тот же, что у колонки канбана; кого не двигали — по весу ниже

@@ -1,0 +1,29 @@
+<!-- Образец сценки на наборе деталей (public/kit/ek.html): новый чат проекта, сводка Экрана, прошлые разговоры становятся пузырями. Пузырь art-mech. -->
+<div class="ek-scene">
+ <div class="ek-steps" id="steps"></div>
+ <div class="ek-stage" id="stage">
+  <div class="ek-claude" id="win" data-groups="Мой сайт|Моя студия" data-open="Моя студия" data-chats="Новый чат|Разговор 1|Разговор 2">
+   <div class="ek-title ek-pop" id="ttl">Новый чат</div>
+   <div class="ek-note ek-pop" id="hello" data-who="Экран студии" data-btn="Разложить">Привет! Нашёл <b>2 прошлых разговора</b>. Разложить их пузырями?</div>
+  </div>
+  <div class="ek-graph ek-gl" id="graph" data-title="Экран студии" data-sub="свой, отдельный" data-empty="пока пусто"></div>
+ </div>
+</div>
+<script>
+const steps = ek.steps(ek.$('#steps'), ['Я подключил Экран к студии', 'Ты открываешь новый чат в её группе', 'Экран здоровается и находит прошлые разговоры', 'Разговоры становятся пузырями на его графе']);
+const stage = ek.$('#stage'), win = ek.$('#win'), graph = ek.$('#graph'), hand = ek.hand(stage);
+const fresh = ek.row(win, 'Новый чат'), old = [ek.row(win, 'Разговор 1'), ek.row(win, 'Разговор 2')], ok = ek.el('div', 'ek-row ok ek-hide');
+ek.row(win, 'Моя студия').after(ok); ok.textContent = '✓ Экран подключён';
+ek.show(async (s) => {
+  steps.set(0); await s.wait(700); ok.classList.remove('ek-hide'); await s.wait(1800);
+  steps.set(1); await hand.tap(ek.row(win, '+'), s); fresh.classList.remove('ek-hide'); fresh.classList.add('cur'); ek.$('#ttl').classList.add('on'); await s.wait(900);
+  steps.set(2); hand.hide(); ek.$('#hello').classList.add('on'); await s.wait(700); old.forEach((r) => r.classList.add('glow')); await s.wait(1600);
+  steps.set(3); const go = ek.$('#hello .ek-btn'); await hand.tap(go, s); go.classList.add('used'); hand.hide(); ek.$('.ek-empty', graph).style.opacity = 0;
+  await ek.fly(old[0], graph, { h: 210, x: '34%', y: '38%' }, stage); await s.wait(150);
+  await ek.fly(old[1], graph, { h: 300, x: '66%', y: '64%' }, stage);
+}, { again: steps.again, reset() {
+  hand.reset(); steps.set(0); ok.classList.add('ek-hide'); fresh.classList.add('ek-hide'); fresh.classList.remove('cur');
+  old.forEach((r) => r.classList.remove('glow')); ek.$$('.ek-pop').forEach((e) => e.classList.remove('on'));
+  ek.$('#hello .ek-btn').classList.remove('used'); ek.$('.ek-empty', graph).style.opacity = 1; ek.$$('.ek-field .ek-bubble', graph).forEach((b) => b.remove());
+} });
+</script>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { actions, get, reducedMotion, set, useStore, useT } from '../store';
-import { answeredOf, asleep, bubbleHue, passedOf, changesSince, groupOf, media, queueOf } from '../lib';
+import { answeredOf, asleep, bubbleHue, passedOf, changesSince, claudeTurn, groupOf, media, queueOf } from '../lib';
 import type { Block, Bubble, Comment, Message, Report } from '../types';
 import { Icon } from '../ui/Icon';
 import { Composer } from '../report/ReportSheet';
@@ -663,7 +663,7 @@ function EndCard({ wins, left, onBack }: { wins: Record<string, string>; left: n
   const total = answered + accepted + returned;
   const working = graph.bubbles.filter((b) => !b.archived && b.status === 'working').slice(0, 3);
   const queue = useMemo(() => {
-    const q = queueOf(graph);
+    const q = queueOf(graph, claudeTurn(graph, get().data.reports, get().data.comments));
     return graph.bubbles
       .filter((b) => q.has(b.id))
       .sort((a, b) => q.get(a.id)!.n - q.get(b.id)!.n)

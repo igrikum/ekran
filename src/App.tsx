@@ -12,6 +12,7 @@ import { UpdateBanner } from './ui/UpdateBanner';
 import { OfflineBanner } from './ui/OfflineBanner';
 import { PomoBreak } from './ui/Pomodoro';
 import { ReportSheet } from './report/ReportSheet';
+import { ActionPlatePiece } from './report/ActionPlate';
 import { Morning } from './views/Morning';
 import { Pics } from './views/Pics';
 import { Inbox } from './views/Inbox';
@@ -55,6 +56,9 @@ function useOutsideLinks() {
   }, []);
 }
 
+/** Окошко отчёта с куском «одна красная плашка» (piece, part: "action-plate") — решение 350. */
+const PLATE_PIECE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('part') === 'action-plate';
+
 export function App() {
   useOutsideLinks();
   const t = useT();
@@ -86,10 +90,21 @@ export function App() {
         // окошко в отчёте с новым за флагом (?try=…) — весь Экран, с шапкой: новое чаще всего в ней
         const tr = p.get('try');
         if (tr) document.documentElement.dataset.try = tr;
+        // любое окошко с отчётом (#/b/<id>), с флагом ?try= или без: только сам отчёт, без графа, шапки, листалки и подложки
+        // («зачем ты мне опять засунул это сюда?», 12.12.2026; 13.12 — снова, потому что прошлая починка срабатывала только с ?try=).
+        // Отчёт не закрывается: ушли с него — возвращаемся, иначе под ним снова весь граф
+        const home = location.hash;
+        if (home.startsWith('#/b/') && !p.get('part')) {
+          document.documentElement.dataset.part = 'report';
+          window.addEventListener('hashchange', () => {
+            if (!location.hash.startsWith('#/b/')) location.hash = home;
+          });
+        }
         if (p.get('my') === '1') set({ myOpen: true });
         // кусок шапки в отчёте (решение 292): только окно «Мой Claude» или только панель «Claude сейчас», без графа и кнопок
         const part = p.get('part');
-        if (part === 'my-claude' || part === 'brand') {
+        // и одна красная плашка «нужно твоё действие» (решение 350): сама деталь из кода, без поля ввода и отчёта
+        if (part === 'my-claude' || part === 'brand' || part === 'action-plate') {
           document.documentElement.dataset.part = part;
           if (part === 'my-claude') set({ myOpen: true });
         }
@@ -269,6 +284,7 @@ export function App() {
 
       </div>
       <Tip />
+      {PLATE_PIECE && <ActionPlatePiece />}
       {under === 'list' && <ListView />}
       {under === 'board' && <BoardView />}
       {/* живой кусок Экрана в отчёте: переключатель, как сливаются группы (решение 254) */}

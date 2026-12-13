@@ -11,6 +11,7 @@
     "check": "node screen/tools/screen.mjs check",
     "s": "node screen/tools/screen.mjs",
     "selftest": "node screen/tools/selftest.mjs",
+    "stress": "node screen/tools/stress.mjs",
     "doctor": "node screen/tools/screen.mjs doctor",
     "smoke": "node screen/tools/build.mjs && node screen/tools/smoke.mjs"
   },

@@ -219,6 +219,11 @@ a:hover { text-decoration: underline; }
 :root[data-part] body * { visibility: hidden; }
 :root[data-part='my-claude'] .my-panel, :root[data-part='my-claude'] .my-panel *, :root[data-part='brand'] .chrome-top > .brand, :root[data-part='brand'] .chrome-top > .brand * { visibility: visible; }
 :root[data-part='brand'] .chrome-top > .brand { pointer-events: none; }
+/* окошко нового в отчёте: только сам отчёт во всё окошко, без затемнения и графа под ним */
+:root[data-part='report'] .sheet-wrap, :root[data-part='report'] .sheet-wrap * { visibility: visible; }
+:root[data-part='report'] .sheet-scrim { display: none; }
+:root[data-part='report'] .sheet-wrap { padding: 0; }
+:root[data-part='report'] .sheet { width: 100%; max-width: none; height: 100%; max-height: none; border-radius: 0; }
 :root[data-part='my-claude'] .my-panel { max-height: calc(100% - 28px); }
 .embed-merge { position: fixed; z-index: 50; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 18px; }
 .embed-merge button { height: 28px; padding: 0 14px; border-radius: 14px; font-size: 13px; font-weight: 640; color: var(--ink-2); transition: background 0.2s, color 0.2s; }

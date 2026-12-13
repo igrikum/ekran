@@ -64,6 +64,8 @@ export interface Bubble {
   needs?: string;
   /** «Ждёт тебя» без кнопок — осознанно: почему (screen status … waiting --no-buttons "почему"). */
   noButtons?: string;
+  /** Чей ход держит задачу «в работе» (номер чата): конец хода другого чата её не сбрасывает, пока по ней есть движение (решение 351). */
+  workSid?: string;
   pinned?: boolean;
   /** Куда человек перетащил виджет: левый верхний угол в долях экрана. Нет — виджет стоит в колонке слева. */
   pinAt?: { x: number; y: number };
@@ -242,7 +244,7 @@ export type Block =
   /** `try` — у списка «Что проверено и как»: один шаг, которым пользователь проверит сам за минуту (куда нажать и что увидеть). */
   | (BlockBase & { type: 'checklist'; items: { text: string; done: boolean; note?: string }[]; try?: string })
   /** kept — Claude перепроверил обойдённый вопрос: всё ещё нужен (снова над полем, с причиной); dropped — неактуален, снят. */
-  | (BlockBase & { type: 'needs'; items: { id: string; question: string; options?: string[]; hint?: string; kept?: { at: string; why: string }; dropped?: { at: string; why: string } }[] })
+  | (BlockBase & { type: 'needs'; items: { id: string; question: string; options?: string[]; hint?: string; kept?: { at: string; why: string }; later?: { at: string; why: string }; dropped?: { at: string; why: string } }[] })
   | (BlockBase & { type: 'art'; src?: string; html?: string; caption?: string })
   /** Живой образец с ручками: рисунок кодом и 1–8 ручек. Ручка меняет CSS-переменную `--name` рисунка; «Взять» отправляет числа Claude. */
   | (BlockBase & { type: 'tune'; src?: string; html?: string; caption?: string; knobs: Knob[] })
@@ -250,9 +252,12 @@ export type Block =
   | (BlockBase & { type: 'play'; src: string; caption?: string; height?: number })
   // кусок Экрана (решение 292): в ответе — сами пузыри из кода Экрана, одни, без остального экрана
   /** Кусок Экрана (решение 292): названные пузыри — или часть шапки: окно «Мой Claude» (part: 'my-claude'), панель «Claude сейчас» (part: 'brand'). */
-  | (BlockBase & { type: 'piece'; bubbles?: string[]; part?: 'my-claude' | 'brand'; caption?: string; height?: number })
+  | (BlockBase & { type: 'piece'; bubbles?: string[]; part?: 'my-claude' | 'brand' | 'action-plate'; caption?: string; height?: number })
   /** Живой кусок настоящего Экрана (решение 254): копия на копии данных, адрес только на этом компьютере. */
   | (BlockBase & { type: 'live'; src: string; caption?: string; height?: number })
+  /** Мои проекты с Экраном (пузырь projects-widget): живой список подключённых проектов и их версий, Экран берёт его сам.
+      names — показывать проект под другим именем: { "my-site": "Мой сайт" }. */
+  | (BlockBase & { type: 'projects'; names?: Record<string, string>; caption?: string })
   | (BlockBase & { type: 'persona' });
 
 export type BlockType = Block['type'];
@@ -281,6 +286,8 @@ export interface Comment {
   blockId?: string;
   /** Ответ на вопрос из блока needs. */
   answerTo?: string;
+  /** Те же слова отвечают ещё и на эти вопросы (Claude записал одну фразу ответом на несколько). */
+  answersAlso?: string[];
   author: 'user' | 'claude';
   text: string;
   at: string;

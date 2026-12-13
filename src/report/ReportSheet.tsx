@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import type { Block, Bubble, Comment, Report, Status } from '../types';
 import { BubbleActions } from '../ui/BubbleActions';
 import { actions, get, reducedMotion, set, useStore, useT } from '../store';
-import { type TurnLine, asleep, blockersOf, byTopic, commentsOf, chainOf, claudeTurn, fmtTime, fmtWhen, groupOf, isImageName, media, neighborsOf, newSwipe, passedOf, pinchOnEnd, queueOf, questionsOf, remindWhen, stepsOf, swipeFeed, tryOn, turnLineOf, upload } from '../lib';
+import { type TurnLine, answersOf, asleep, blockersOf, byTopic, commentsOf, chainOf, claudeTurn, fmtTime, fmtWhen, groupOf, isImageName, media, neighborsOf, newSwipe, openQsOf, passedOf, pinchOnEnd, queueOf, questionsOf, remindWhen, stepsOf, statusHintOf, stopLine, swipeFeed, tryOn, turnCardOf, turnLineOf, upload, userStopOf } from '../lib';
 
 /** Холст, которым поле ввода меряет ширину текста: один на всю страницу. */
 const measure: { canvas?: HTMLCanvasElement } = {};
@@ -36,6 +36,7 @@ import '../views/pics.css';
 import './report.css';
 import { useDraft } from '../draft';
 import { SelectAsk } from './SelectAsk';
+import { ActionPlate } from './ActionPlate';
 
 
 /** Жест листания один на все отчёты: после перехода к соседу хвост того же взмаха не должен листнуть ещё раз. */
@@ -332,16 +333,18 @@ function Sheet({ bubble }: { bubble: Bubble }) {
   const turn = useMemo(() => claudeTurn(graph, reports, comments).has(bubble.id), [graph, reports, comments, bubble.id]);
   // что задача трогала (решение 233): файлы, которые Claude писал и правил, пока работал над ней
   const touched = useStore((s) => (s.settings.showTouched ? s.data.touched?.[bubble.id] : undefined));
-  const openQs = useMemo(() => {
-    const answered = new Set(mine.filter((c) => c.author === 'user' && c.answerTo).map((c) => c.answerTo));
-    return questionsOf(report).filter((q) => !answered.has(q.id));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [report, comments]);
+  // те вопросы, что стоят над полем ввода справа: без ответа, не сняты и не обойдены — одна мерка с полем ввода и графом (пузырь why-new)
+  const msgs = useStore((s) => s.data.messages);
+  const openQs = useMemo(() => openQsOf(report, comments, bubble.id, msgs).shown, [report, comments, bubble.id, msgs]);
+  // помощники на задаче — тот же счёт, что под пузырём на графе: иначе здесь «чат молчит», а там «работает субагент»
+  const helpersHere = useStore((s) => (s.data.helpers ?? []).filter((h) => h.bubble === bubble.id && !h.chat).length);
+  const ownChat = useStore((s) => (s.data.helpers ?? []).some((h) => h.bubble === bubble.id && h.chat));
   // Одна строка наверху отчёта: чей ход и что именно нужно. Чаще всего пользователь спрашивал именно это:
   // «Что мне здесь делать? Что от меня ждётся? Или ты сейчас сам над этим работаешь?»
   const nowLine = useStore((s) => s.data.now);
   const awake = useStore((st) => !!st.data.watch?.alive);
-  const turnLine = useMemo(() => turnLineOf(graph, bubble, { turn, awake, lang, now: nowLine, openQs: openQs.length }), [bubble, graph, turn, awake, openQs.length, nowLine, lang]);
+  const turns = useMemo(() => claudeTurn(graph, reports, comments), [graph, reports, comments]);
+  const turnLine = useMemo(() => turnLineOf(graph, bubble, { turn, awake, lang, now: nowLine, openQs: openQs.length, turns, helpers: helpersHere, chat: ownChat }), [bubble, graph, turn, awake, openQs.length, nowLine, lang, turns, helpersHere, ownChat]);
   // главная фраза уже начинается с названия пузыря — второй раз его не ставим
   const leadHasTitle = (report?.tldr ?? bubble.summary).trim().toLowerCase().startsWith(bubble.title.trim().toLowerCase().replace(/[.!?:…]+$/, ''));
   const toBlock = (id: string) => {
@@ -584,7 +587,7 @@ function Sheet({ bubble }: { bubble: Bubble }) {
                       {statusOpen && (
                         <Pop onClose={() => setStatusOpen(false)} align="left">
                           {/* статус — отчёт Claude о работе, не кнопка (решение 260); здесь — что можно сделать с задачей */}
-                          <p className="status-explain">{STATUS_HINT[bubble.status][lang]}</p>
+                          <p className="status-explain">{statusHintOf(graph, bubble, turns, lang)}</p>
                           <BubbleActions bubble={bubble} onDone={() => setStatusOpen(false)} where="отчёта" />
                         </Pop>
                       )}
@@ -667,7 +670,8 @@ function Sheet({ bubble }: { bubble: Bubble }) {
                 <div className="sheet-empty">
                   <Persona mood={bubble.status === 'working' ? 'working' : bubble.status === 'new' ? 'thinking' : 'idle'} size={52} still={shot} />
                   <p>
-                    {bubble.status === 'new'
+                    {/* «не приступал» — только если пузырь правда ни разу не был в работе: вернули на доделку без отчёта — это не так (пузырь why-new) */}
+                    {bubble.status === 'new' && !(bubble.history ?? []).some((e) => e.type === 'status' && (e.to === 'working' || e.to === 'done'))
                       ? t('К этому пузырю я ещё не приступал. Отчёт появится, когда начну.', "I haven't started on this one yet. A report will appear once I do.")
                       : t('Отчёта пока нет — он появится здесь, когда работа продвинется.', 'No report yet — it will appear here as work progresses.')}
                   </p>
@@ -951,62 +955,17 @@ function useWide() {
 
 /** Часть «Твой ход»: чей сейчас ход и что именно нужно. Кнопок здесь нет — ответить и принять можно справа, в одном месте. */
 function TurnStrip({ bubble, turn, openQs }: { bubble: Bubble; turn: boolean; openQs: { id: string; question: string; blockId: string }[] }) {
-  const t = useT();
   const lang = useStore((s) => s.settings.lang);
   const graph = useStore((s) => s.data.graph);
-  let tone: 'you' | 'claude' | 'done' | 'idle' = 'idle';
-  let title: string;
-  let text: string;
-  if (bubble.archived) {
-    title = bubble.archived.by === 'user' ? t('Принято', 'Accepted') : t('Снято', 'Dropped');
-    text = bubble.archived.reason ?? t('Лежит на Изнанке. От тебя ничего не нужно.', 'It is on the Underside. Nothing is needed from you.');
-  } else if (turn) {
-    // ответил — об этом уже говорит значок статуса наверху; отдельная карточка «Ты ответил — я берусь» была лишней (01.12.2026)
-    return null;
-  } else if (asleep(bubble) && bubble.remind) {
-    // отложено до срока: не «в очереди» и не «нужно действие» — просто молчит до своего дня (пузырь later-hide)
-    const when = remindWhen(bubble.remind.at, lang);
-    title = t(`Отложено до ${when}`, `Postponed until ${when}`);
-    text = bubble.remind.who === 'claude' ? t('Claude вернётся к задаче сам. От тебя ничего не нужно. Нужно раньше — напиши справа.', 'Claude comes back to it by itself. Nothing is needed from you. Need it sooner — say so on the right.') : t('В свой срок задача вернётся на граф сама.', 'On the date the task comes back to the graph by itself.');
-  } else if (bubble.status === 'waiting' || bubble.status === 'blocked') {
-    // Просить ответ без вопроса нельзя: человек не понимает, чего от него хотят.
-    // Нет ни вопроса, ни слов «что нужно» — говорим, чего пузырь ждёт на деле: другую задачу или объяснения Claude.
-    const held = graph && !openQs.length && !bubble.needs ? blockersOf(graph, bubble) : [];
-    if (openQs.length || bubble.needs) {
-      tone = 'you';
-      title = openQs.length ? openQs[0].question : bubble.needs!;
-      text = openQs.length ? t('Ответь справа — там кнопки.', 'Answer on the right — the buttons are there.') : t('Напиши справа или скажи в чате.', 'Write on the right or say it in chat.');
-    } else if (held.length) {
-      title = t(`Ждёт задачу ${held.map((x) => `«${x.title}»`).join(', ')}`, `Waits for ${held.map((x) => `“${x.title}”`).join(', ')}`);
-      text = t('От тебя здесь ничего не нужно.', 'Nothing is needed from you here.');
-    } else {
-      title = t('Claude не написал, чего здесь ждёт', 'Claude did not say what this waits for');
-      text = t('Спроси его справа — ответит здесь же.', 'Ask on the right — the answer comes here.');
-    }
-  } else if (bubble.status === 'done') {
-    tone = 'done';
-    // Закончена ли задача — главный вопрос вернувшегося. Отвечаем на него прямо, словами Claude, если он их оставил.
-    const why = [...(bubble.history ?? [])].reverse().find((e) => e.type === 'status' && e.to === 'done')?.note;
-    title = t('Задача закончена. Осталось только принять', 'The task is finished. Just accept it');
-    text = `${why ? `${why.replace(/[.\s]+$/, '')}. ` : ''}${t('Кнопка «Принять» — справа. Не то — напиши там же, что не так.', 'The Accept button is on the right. If it is off, say what is wrong there.')}`;
-  } else if (bubble.status === 'idea') {
-    title = t('Это идея — делать ещё не решили', "It's an idea — not decided yet");
-    text = t('Это идея. Взять в работу или снять — справа.', 'An idea. Take it or drop it — on the right.');
-  } else if (bubble.status === 'working') {
-    tone = 'claude';
-    title = t('Задача ещё не закончена — я работаю', "Not finished yet — I'm working");
-    text = t('От тебя ничего не нужно. Когда закончу или понадобится решение, здесь это будет написано.', 'Nothing is needed from you. When I finish or need a decision, it will say so here.');
-  } else {
-    // новая задача стоит в очереди: говорим, какая она по счёту и чего ждёт
-    const spot = graph ? queueOf(graph).get(bubble.id) : undefined;
-    const name = (bid: string) => `«${graph?.bubbles.find((x) => x.id === bid)?.title ?? bid}»`;
-    title = !spot ? t('Ещё не начато', 'Not started yet') : spot.n === 1 ? t('Следующая на очереди', 'Next in line') : t(`В очереди: ${spot.n}-я из ${spot.of}`, `Queued: #${spot.n} of ${spot.of}`);
-    text = spot?.waits.length
-      ? t(`Ждёт задачу ${spot.waits.map(name).join(', ')}. Возьмусь сразу после неё.`, `Waits for ${spot.waits.map(name).join(', ')}. I will take it right after.`)
-      : t('Возьмусь, когда закончу то, что в работе. Нужно раньше — напиши справа.', 'I will take it once the current work is done. Need it sooner — say so on the right.');
-  }
+  const reports = useStore((s) => s.data.reports);
+  const comments = useStore((s) => s.data.comments);
+  // Что сказать — общая чистая функция (turnCardOf в lib.ts): её же проверяет стресс-тест статусов (пузырь bubble-stress)
+  const card = useMemo(() => (graph ? turnCardOf(graph, reports, comments, bubble, { turn, openQs, lang }) : null), [graph, reports, comments, bubble, turn, openQs, lang]);
+  if (!card) return null;
+  const { tone, title, text } = card;
   return (
-    <div className={`turn turn-${tone}`}>
+    // своя задача ждёт твоего дела — карточка в тон красной плашки (в узком окне, где разговор ниже); тон для проверок прежний
+    <div className={`turn turn-${tone}${tone === 'you' && bubble.status === 'blocked' && bubble.needs && !openQs.length ? ' turn-act' : ''}`}>
       <div>
         <b>
           <Inline text={title} />
@@ -1104,7 +1063,7 @@ function Talk({
   const messages = useStore((s) => s.data.messages);
   const passed = useMemo(() => passedOf(report ?? undefined, comments, bubble.id, messages), [report, comments, bubble.id, messages]);
   const open = useMemo(() => {
-    const answered = new Set(comments.filter((c) => c.author === 'user' && c.answerTo).map((c) => c.answerTo));
+    const answered = new Set(comments.filter((c) => c.author === 'user').flatMap(answersOf));
     const out: { id: string; blockId: string; question: string; hint?: string; options?: string[] }[] = [];
     for (const b of report?.blocks ?? []) if (b.type === 'needs') for (const q of b.items) if (!answered.has(q.id) && !q.dropped && !passed.has(q.id)) out.push({ id: q.id, blockId: b.id, question: q.question, hint: q.kept ? t(`Ещё нужен: ${q.kept.why}`, `Still needed: ${q.kept.why}`) : q.hint, options: q.options });
     return bubble.archived ? [] : out;
@@ -1123,7 +1082,7 @@ function Talk({
   const quiet = useMemo(() => {
     // задача отложена до срока: над полем ввода не просить ни действия, ни ответа (пузырь later-quiet)
     if (asleep(bubble)) return true;
-    const answered = new Set(comments.filter((c) => c.author === 'user' && c.answerTo).map((c) => c.answerTo));
+    const answered = new Set(comments.filter((c) => c.author === 'user').flatMap(answersOf));
     return (report?.blocks ?? []).some((b) => b.type === 'needs' && b.items.some((q) => !answered.has(q.id) && (q.dropped || passed.has(q.id))));
   }, [report, comments, passed, bubble]);
   // Написанное в поле — обычное сообщение, а не ответ на вопрос: раньше при одном открытом вопросе всё написанное
@@ -1243,26 +1202,32 @@ function Talk({
           </div>
         </div>
       )}
-      {/* Нужно твоё действие (или ждёт тебя без кнопок): что от тебя нужно — тоже над чатом, как вопрос, с кнопкой «Сделал»
+      {/* Ждёт тебя без кнопок: что от тебя нужно — тоже над чатом, как вопрос
           (журнал проекта, 04.12.2026: «почему здесь предупреждение? Ну над чатом же должно быть»). */}
-      {!open.length && !quiet && !done && !idea && !turn && (bubble.status === 'blocked' || bubble.status === 'waiting') && bubble.needs && (
+      {!open.length && !bubble.archived && !quiet && !done && !idea && !turn && bubble.status === 'waiting' && bubble.needs && (
         <div className="move-wrap">
           <div className="move-card ask">
             <div className="move-q">
               <b className="selectable">
                 <Inline text={bubble.needs} />
               </b>
-              <span>{bubble.status === 'blocked' ? t('Задача стоит, пока это не сделано. Сделал — нажми, Claude продолжит.', 'The task is on hold until this is done. Done it? Press, and Claude carries on.') : t('Ответь здесь, в чате, — Claude продолжит.', 'Answer here in the chat and Claude carries on.')}</span>
-              {bubble.status === 'blocked' && (
-                <div className="move-options">
-                  <button disabled={busy === 'did'} onClick={() => { setBusy('did'); void actions.comment(bubble.id, t('Сделал', 'Done it')).finally(() => setBusy(null)); }}>
-                    {t('Сделал', 'Done it')}
-                  </button>
-                </div>
-              )}
+              <span>{t('Ответь здесь, в чате, — Claude продолжит.', 'Answer here in the chat and Claude carries on.')}</span>
             </div>
           </div>
         </div>
+      )}
+      {/* Нужно твоё действие — своя красная плашка, сестра оранжевой с вопросом (решение 350). Снятый или обойдённый вопрос
+          её не прячет — дело от этого не сделано; на Изнанке её нет (снимок из studio.example, 13.12.2026: пузырь красный, над полем пусто,
+          «а ты че красный пузырь, тебе че надо?»). Прячет только срок «отложено». */}
+      {!open.length && !bubble.archived && !asleep(bubble) && !done && !idea && !turn && bubble.status === 'blocked' && bubble.needs && (
+        <ActionPlate
+          needs={bubble.needs}
+          busy={busy === 'did'}
+          onPress={(text) => {
+            setBusy('did');
+            void actions.comment(bubble.id, text, { quote: bubble.needs }).finally(() => setBusy(null));
+          }}
+        />
       )}
       {(open.length > 0 || done || idea || turn) && tucked && (
         <button className={`move-tucked${open.length ? ' ask' : done ? ' ok' : ''}`} onClick={() => setTucked(false)} title={t('Показать снова', 'Show again')}>
@@ -1998,15 +1963,6 @@ function StepNav({ bubble }: { bubble: Bubble }) {
   );
 }
 
-/** Что значит статус — одной строкой над действиями: статус ставит Claude, человек выбирает действие (решение 260). */
-const STATUS_HINT: Record<Status, { ru: string; en: string }> = {
-  idea: { ru: 'Идея: Claude её не возьмёт, пока не скажешь «берём». Не трогали две недели — тускнеет, месяц — уходит на Изнанку.', en: 'An idea: Claude won’t take it until you say “take it”. Untouched for two weeks it fades, after a month it goes to the Underside.' },
-  new: { ru: 'Ждёт Claude: возьмётся по очереди.', en: 'Waiting for Claude: it will be taken in turn.' },
-  working: { ru: 'Claude делает её сейчас.', en: 'Claude is working on it now.' },
-  waiting: { ru: 'Ждёт твоего ответа на вопрос в отчёте.', en: 'Waiting for your answer in the report.' },
-  blocked: { ru: 'Без тебя не сдвинуть: ответ — в отчёте.', en: 'Stuck without you: see the report.' },
-  done: { ru: 'Claude закончил и проверил. Посмотри и прими.', en: 'Claude finished and checked. Review and accept.' },
-};
 
 /** Твои слова в разговоре пузыря (решение 278): длинные свёрнуты до нескольких строк, «Показать целиком» разворачивает. */
 function LongText({ text }: { text: string }) {

@@ -55,7 +55,7 @@ const EKCMD = /(^|[\s;&|(`'"])ekran-[a-z0-9-]+(\s|$|['"])|\/\.ekran\/[^/'"]+\/sc
 const DEVCMD = /SCREEN_DATA=|SCREEN_OFF=1|SCREEN_DEV=|selftest|smoke|mktemp|build\.mjs/;
 /** Выпуск и обновление версий — сама работа над Экраном (или просьба пользователя «обнови»), а не его расход на пузыри и отчёты.
     Раньше в рабочей папке Экрана каждый выпуск шёл в «шаги ради Экрана» (пузырь ek-budget, 12.12.2026). */
-const DEVSUB = new Set(['publish', 'update', 'export', 'versions', 'attach', 'detach', 'upgrade']);
+const DEVSUB = new Set(['publish', 'update', 'export', 'versions', 'attach', 'detach', 'upgrade', 'pause']);
 /**
  * Вызов Bash только ради Экрана? Нет, если в нём склеена настоящая работа: правка кода, git, поиск по файлам, сборка.
  * CLAUDE.md велит склеивать команды Экрана с работой в один вызов — такой шаг всё равно случился бы, и раньше счётчик

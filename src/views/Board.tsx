@@ -168,7 +168,7 @@ function Board({ turn, fresh, sleeping }: { turn: Set<string>; fresh: Set<string
   const lane = useRef<HTMLDivElement>(null);
   const [fade, setFade] = useState({ l: false, r: false });
 
-  const spots = useMemo(() => queueOf(graph), [graph]);
+  const spots = useMemo(() => queueOf(graph, turn), [graph, turn]);
 
   const cols = useMemo(() => {
     const out: Record<Col, Bubble[]> = { queue: [], working: [], waiting: [], done: [] };
@@ -760,6 +760,7 @@ function Card(p: {
   const t = useT();
   const { b, col, q } = p;
   const work = useWorkLine(b);
+  const awake = useStore((s) => !!s.data.watch?.alive);
   const ask = q[0];
   const fired = col === 'waiting' && !!b.reminded && b.status === 'waiting';
   const when = p.past && b.archived ? fmtWhen(b.archived.at, p.lang) : b.due && b.status !== 'done' ? `⚑ ${dueInfo(b.due, p.lang).text}` : fmtWhen(b.updatedAt, p.lang);
@@ -793,7 +794,8 @@ function Card(p: {
         </b>
       </header>
       {p.past ? null : p.turn ? (
-        <span className="kb-turn">{t('Ты ответил — Claude продолжит', 'You answered — Claude carries on')}</span>
+        // сторож не ждёт — «Claude продолжит» было бы неправдой: ответ дойдёт с сообщением в чат (как на графе и в отчёте, пузырь why-new)
+        <span className="kb-turn">{awake ? t('Ты ответил — Claude продолжит', 'You answered — Claude carries on') : t('Ты ответил — увижу, когда напишешь в чат', "You answered — I'll see it when you write in the chat")}</span>
       ) : fired ? (
         <FiredInline b={b} />
       ) : col === 'waiting' ? (

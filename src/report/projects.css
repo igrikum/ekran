@@ -1,0 +1,34 @@
+/* Мои проекты с Экраном (пузырь projects-widget): живой список в отчёте и в виджете */
+.projects { --late: oklch(0.66 0.17 45); display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink); }
+[data-theme='dark'] .projects { --late: oklch(0.76 0.15 50); }
+.projects.is-empty { color: var(--ink-3); font-size: 12px; padding: 4px 2px; }
+.projects-sum { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--ink-3); padding: 0 2px; }
+.projects-sum .is-fresh { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); font-weight: 560; }
+.projects-sum .is-late { color: var(--late); font-weight: 600; }
+.projects ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.projects li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 12px; transition: background 0.18s; }
+.projects li:hover { background: var(--fill); }
+.projects li.is-late { background: color-mix(in oklab, var(--late) 11%, transparent); }
+.projects-dot { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ink-4); }
+.projects-dot.is-on { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ok) 22%, transparent); }
+.projects-main { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.projects-main b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.projects-sub { display: flex; gap: 10px; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; }
+.projects-sub a { color: var(--ink-3); text-decoration: none; font-variant-numeric: tabular-nums; }
+.projects-sub a:hover { color: var(--accent); text-decoration: underline; }
+.projects-sub span { overflow: hidden; text-overflow: ellipsis; }
+.projects-ver { display: inline-flex; align-items: baseline; gap: 4px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 620; font-variant-numeric: tabular-nums; color: var(--ok); background: color-mix(in oklab, var(--ok) 13%, transparent); }
+.projects li.is-late .projects-ver { color: #fff; background: var(--late); }
+.projects-ver em { font-style: normal; font-weight: 500; opacity: 0.85; }
+
+/* в виджете — плотнее: колонка узкая */
+.projects.is-compact { font-size: 12.5px; gap: 4px; padding-top: 2px; }
+.projects.is-compact li { padding: 5px 6px; gap: 8px; }
+.projects.is-compact .projects-sub { gap: 8px; font-size: 11px; }
+.projects.is-compact .projects-ver { padding: 2px 7px; font-size: 11.5px; }
+.projects:not(.is-compact) { max-width: 620px; }
+/* на паузе (пузырь project-pause): не обновляется — серым, без зелёного */
+.projects li.is-paused { color: var(--ink-3); }
+.projects li.is-paused .projects-main b { font-weight: 520; }
+.projects li.is-paused .projects-ver { color: var(--ink-3); background: var(--fill); }
+.projects-sub .projects-pause { color: var(--ink-2); }

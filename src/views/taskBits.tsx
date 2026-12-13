@@ -47,7 +47,9 @@ export function useWorkLine(b: Bubble): TurnLine | null {
   const now = useStore((s) => (working ? s.data.now : undefined));
   const helpers = useStore((s) => (working ? s.data.helpers : undefined));
   if (!graph || !working) return null;
-  return turnLineOf(graph, b, { turn: false, lang, now, helpers: helpers?.filter((h) => h.bubble === b.id).length ?? 0, brief: true });
+  // отдельный чат — не субагент: как под пузырём на графе, молчащий чат так и называется
+  const mine = helpers?.filter((h) => h.bubble === b.id) ?? [];
+  return turnLineOf(graph, b, { turn: false, lang, now, helpers: mine.filter((h) => !h.chat).length, chat: mine.some((h) => h.chat), brief: true });
 }
 
 /** Вопрос и кнопки ответа. Ответ — тем же действием, что кнопка в отчёте. */
