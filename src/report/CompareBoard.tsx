@@ -24,6 +24,9 @@ const fmtClock = (s: number) => {
 };
 type El = HTMLVideoElement | HTMLImageElement;
 type Zone = 'tile' | 'chip';
+/** focus годится, только если это область внутри кадра в долях: иначе доска открывается как обычно, целым кадром. */
+const okFocus = (f?: CompareFocus): f is CompareFocus =>
+  !!f && [f.x, f.y, f.w, f.h].every((v) => typeof v === 'number' && Number.isFinite(v)) && f.w > 0 && f.h > 0 && f.x >= 0 && f.y >= 0 && f.x + f.w <= 1.001 && f.y + f.h <= 1.001;
 const natural = (el: El) => (el instanceof HTMLVideoElement ? [el.videoWidth, el.videoHeight] : [el.naturalWidth, el.naturalHeight]);
 
 /**
@@ -33,7 +36,10 @@ const natural = (el: El) => (el instanceof HTMLVideoElement ? [el.videoWidth, el
  * Видео играют только по нажатию и по умолчанию молча. Значок звука (решение 21B) включает звук у одного ролика —
  * того, на который навёл (или того, что показан один); остальные молчат. Громкость — тонкий ползунок у значка, при наведении.
  */
-export function CompareBoard({ items, caption }: { items: MediaRef[]; caption?: string }) {
+/** Место, к которому доска открывается приближенной: доли кадра от левого верхнего угла (0…1). */
+export type CompareFocus = { x: number; y: number; w: number; h: number; label?: string };
+
+export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; caption?: string; focus?: CompareFocus }) {
   const t = useT();
   const n = items.length;
   const hasVideo = items.some((i) => isVideoSrc(i.src));
@@ -51,6 +57,10 @@ export function CompareBoard({ items, caption }: { items: MediaRef[]; caption?: 
   // общий вид на всех: сдвиг в долях размера плитки и масштаб
   // Общий вид на всех. s = 1 — картинка заполняет плитку целиком; cx, cy — какая точка кадра стоит в центре плитки (0…1).
   const [view, setView] = useState({ s: 1, cx: 0.5, cy: 0.5 });
+  // Пузырь compare-focus (14.12.2026): на доску кладут целые кадры, а нужное место задаёт focus — доска открывается
+  // приближенной к нему на всех кадрах сразу; отдалился или сдвинул — дальше вид твой. Пока не трогали, вид считается
+  // от focus заново: пропорции кадра и плитки становятся известны только после загрузки и замера.
+  const [aim, setAim] = useState(() => okFocus(focus));
   const [ta, setTa] = useState(16 / 9); // пропорция одной плитки, меряется на экране
   const [ratio, setRatio] = useState(16 / 9);
   const [playing, setPlaying] = useState(false);
@@ -93,15 +103,24 @@ export function CompareBoard({ items, caption }: { items: MediaRef[]; caption?: 
   const bw = ratio >= ta ? ratio / ta : 1;
   const bh = ratio >= ta ? 1 : ta / ratio;
   const sMin = Math.min(1 / bw, 1 / bh);
-  const mw = bw * view.s;
-  const mh = bh * view.s;
+  // место из focus: видна вся область и немного вокруг, её середина — в середине плитки
+  const focusView = () => {
+    const f = focus!;
+    const s = clamp(0.75 * Math.min(1 / (bw * Math.max(f.w, 0.01)), 1 / (bh * Math.max(f.h, 0.01))), sMin, MAX_ZOOM);
+    return { s, cx: clamp(f.x + f.w / 2, 0, 1), cy: clamp(f.y + f.h / 2, 0, 1) };
+  };
+  const v0 = aim && okFocus(focus) ? focusView() : view;
+  // любое движение рукой — вид дальше свой, focus больше не ведёт
+  const setV = (v: typeof view) => (setAim(false), setView(v));
+  const mw = bw * v0.s;
+  const mh = bh * v0.s;
   const inside = (c: number, m: number) => (m <= 1 ? 0.5 : clamp(c, 0.5 / m, 1 - 0.5 / m));
-  const cx = inside(view.cx, mw);
-  const cy = inside(view.cy, mh);
+  const cx = inside(v0.cx, mw);
+  const cy = inside(v0.cy, mh);
   const pannable = mw > 1.002 || mh > 1.002;
-  const moved = Math.abs(view.s - 1) > 0.01 || Math.abs(cx - 0.5) > 0.004 || Math.abs(cy - 0.5) > 0.004;
+  const moved = Math.abs(v0.s - 1) > 0.01 || Math.abs(cx - 0.5) > 0.004 || Math.abs(cy - 0.5) > 0.004;
   const mediaStyle = { width: `${mw * 100}%`, height: `${mh * 100}%`, left: `${(0.5 - cx * mw) * 100}%`, top: `${(0.5 - cy * mh) * 100}%` };
-  live.current = { view: { s: view.s, cx, cy }, full, loop, range, order, bw, bh, sMin };
+  live.current = { view: { s: v0.s, cx, cy }, full, loop, range, order, bw, bh, sMin };
 
   // границы шторки делят кадр поровну между теми, кто в ней остался
   const wipeCount = inWipe.length;
@@ -215,9 +234,10 @@ export function CompareBoard({ items, caption }: { items: MediaRef[]; caption?: 
     // точка кадра под курсором остаётся под курсором
     const px = v.cx + (ux - 0.5) / (w0 * v.s);
     const py = v.cy + (uy - 0.5) / (h0 * v.s);
-    setView({ s: s2, cx: px - (ux - 0.5) / (w0 * s2), cy: py - (uy - 0.5) / (h0 * s2) });
+    setV({ s: s2, cx: px - (ux - 0.5) / (w0 * s2), cy: py - (uy - 0.5) / (h0 * s2) });
   };
-  const resetView = () => setView({ s: 1, cx: 0.5, cy: 0.5 });
+  const resetView = () => setV({ s: 1, cx: 0.5, cy: 0.5 });
+  const toFocus = () => okFocus(focus) && setAim(true);
   // пропорция плитки зависит от ширины окна, числа рядов и вида — меряем её на экране
   useLayoutEffect(() => {
     const st = stage.current;
@@ -271,7 +291,7 @@ export function CompareBoard({ items, caption }: { items: MediaRef[]; caption?: 
     if (Math.abs(e.clientX - p.x) + Math.abs(e.clientY - p.y) > 4) p.moved = true;
     if (!pannable || !p.moved) return;
     // тянешь картинку — она едет за курсором сразу во всех плитках
-    setView({ s: view.s, cx: inside(p.vx - (e.clientX - p.x) / (p.w * mw), mw), cy: inside(p.vy - (e.clientY - p.y) / (p.h * mh), mh) });
+    setV({ s: v0.s, cx: inside(p.vx - (e.clientX - p.x) / (p.w * mw), mw), cy: inside(p.vy - (e.clientY - p.y) / (p.h * mh), mh) });
   };
   const onUp = () => {
     const p = pan.current;
@@ -506,6 +526,7 @@ export function CompareBoard({ items, caption }: { items: MediaRef[]; caption?: 
     const mine =
       e.key === '?' ||
       ['KeyG', 'KeyW', 'KeyZ', 'KeyS', 'Enter', 'Digit0'].includes(c) ||
+      (c === 'KeyF' && okFocus(focus)) ||
       /^Digit[1-9]$/.test(c) ||
       (hasVideo && (['Space', 'ArrowLeft', 'ArrowRight', 'KeyL'].includes(c) || e.key === ',' || e.key === '.'));
     if (mine) e.stopPropagation();
@@ -519,6 +540,7 @@ export function CompareBoard({ items, caption }: { items: MediaRef[]; caption?: 
     if (c === 'KeyW') return setMode(wipe ? 'grid' : 'wipe'), setSolo(null);
     if (c === 'KeyL' && hasVideo) return setLoop((l) => !l);
     if (c === 'KeyZ') return resetView();
+    if (c === 'KeyF' && okFocus(focus)) return toFocus();
     if (c === 'KeyS') return snapshot();
     if (c === 'Enter') return full ? setFull(false) : openFull();
     if (c === 'Digit0') return allBack();
@@ -535,7 +557,8 @@ export function CompareBoard({ items, caption }: { items: MediaRef[]; caption?: 
     ['G / W', t('рядом / шторка', 'side by side / wipe')],
     ['1–9', t('рядом: показать только этот, шторка: убрать или вернуть', 'grid: only this one, wipe: take out or put back')],
     ['0', t('вернуть все', 'bring all back')],
-    ['Z', t('вернуть масштаб', 'reset zoom')],
+    ['Z', t('весь кадр', 'whole frame')],
+    ...(okFocus(focus) ? ([['F', t('снова к месту, о котором речь', 'back to the place in question')]] as [string, string][]) : []),
     ['S', t('сохранить вид в PNG', 'save the view as a PNG')],
     ...(hasVideo
       ? ([
@@ -573,10 +596,17 @@ export function CompareBoard({ items, caption }: { items: MediaRef[]; caption?: 
               </div>
             )}
             <span className="cmp-space" />
-            {moved && (
-              <button type="button" className="cmp-chipbtn" onClick={resetView} title={t('Вернуть как было (Z)', 'Reset the view (Z)')}>
-                {Math.round(view.s * 100)}%
+            {/* Одна кнопка на месте прежней: приближено — «весь кадр»; весь кадр, а у доски есть своё место — «к месту» */}
+            {moved ? (
+              <button type="button" className="cmp-chipbtn" onClick={resetView} title={t('Весь кадр (Z)', 'Whole frame (Z)')}>
+                {Math.round(v0.s * 100)}%
               </button>
+            ) : (
+              okFocus(focus) && (
+                <button type="button" className="cmp-icon cmp-aim" onClick={toFocus} aria-label={t('К месту', 'To the place')} title={`${t('К месту', 'To the place')}${focus!.label ? `: ${focus!.label}` : ''} (F)`}>
+                  <Ico d="M8 1.8v2.6M8 11.6v2.6M1.8 8h2.6M11.6 8h2.6M8 11.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z" />
+                </button>
+              )
             )}
             <button type="button" className={`cmp-icon${help ? ' on' : ''}`} onClick={() => setHelp(!help)} aria-label={t('Клавиши', 'Keys')} title={t('Клавиши и жесты', 'Keys and gestures')}>
               <Icon name="keyboard" size={16} />

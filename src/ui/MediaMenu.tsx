@@ -5,16 +5,18 @@ import { get, set, useStore, useT } from '../store';
 import { openPic } from '../views/Pics';
 import { Icon } from './Icon';
 import { CompareBoard } from '../report/CompareBoard';
+import { AudioPlayer } from '../report/AudioPlayer';
 import './overlays.css';
 
 /**
- * Меню по правой кнопке на картинке и видео Экрана (media-menu, пожелание из подключённого проекта 05.12.2026).
+ * Меню по правой кнопке на картинке, видео и звуке Экрана (media-menu, пожелание из подключённого проекта 05.12.2026;
+ * звук — audio-menu, 14.12.2026: весь плеер, с волной, кнопками и ползунком, кроме текста записи — там обычное «Копировать»).
  * Одно на все места — отчёт, доска сравнения, окно «Медиа», виджеты: слушает правую кнопку на всей странице
  * и узнаёт файл по адресу /media/…. Чужие картинки (из сети) и всё остальное получают обычное меню браузера.
  * Alt + правая кнопка — тоже обычное меню: вдруг нужно именно оно.
  */
 
-type Hit = { name: string; kind: 'video' | 'image'; x: number; y: number; video: HTMLVideoElement | null; bubble: string | null };
+type Hit = { name: string; kind: 'video' | 'image' | 'audio'; x: number; y: number; video: HTMLVideoElement | null; bubble: string | null };
 
 /** Имя файла в медиа по адресу элемента; null — не наш файл. */
 export function mediaNameOf(url: string | null | undefined): string | null {
@@ -30,20 +32,23 @@ export function mediaNameOf(url: string | null | undefined): string | null {
 }
 
 const VIDEO = /\.(mp4|webm|mov|m4v)$/i;
+const AUDIO = /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac|aiff?|weba)$/i;
 const baseName = (name: string) => name.split('/').pop() ?? name;
 
 /** Что под курсором: сам элемент, а если щёлкнули по кнопкам поверх видео — видео под ними. */
 function hitAt(target: EventTarget | null, x: number, y: number): Hit | null {
   const el = target instanceof Element ? target : null;
   if (!el) return null;
-  let media = el.closest<HTMLElement>('img, video');
+  // текст записи под звуком — обычный текст: там нужно своё «Копировать» браузера
+  if (el.closest('.audiop-transcript, .audiop-caption')) return null;
+  let media = el.closest<HTMLElement>('img, video, audio');
   if (!media) {
-    const host = el.closest<HTMLElement>('.videop, .cmp-tile, .pic-frame, .shelf-pic, .vw-thumb');
-    media = host?.querySelector<HTMLElement>('video, img') ?? null;
+    const host = el.closest<HTMLElement>('.videop, .audiop, .cmp-tile, .pic-frame, .shelf-pic, .vw-thumb');
+    media = host?.querySelector<HTMLElement>('video, audio, img') ?? null;
   }
   if (!media) return null;
   // у превью видео (картинка-обложка) настоящий файл лежит в data-src
-  const real = media.dataset.src ?? (media instanceof HTMLVideoElement ? media.currentSrc || media.getAttribute('src') : media instanceof HTMLImageElement ? media.currentSrc || media.src : null);
+  const real = media.dataset.src ?? (media instanceof HTMLMediaElement ? media.currentSrc || media.getAttribute('src') : media instanceof HTMLImageElement ? media.currentSrc || media.src : null);
   const raw = media.dataset.src;
   const name = mediaNameOf(real) ?? (raw && !/^(https?:|data:|blob:|\/)/.test(raw) ? mediaNameOf(`/media/${raw}`) : null);
   if (!name) return null;
@@ -51,7 +56,7 @@ function hitAt(target: EventTarget | null, x: number, y: number): Hit | null {
   // «Перейти к месту в отчёте» — только снаружи отчёта: в окне «Медиа» и в виджете
   const inReport = !!el.closest('.sheet-wrap');
   const bubble = inReport ? null : (el.closest<HTMLElement>('[data-bubble]')?.dataset.bubble ?? el.closest<HTMLElement>('.shelf[data-id]')?.dataset.id ?? null);
-  return { name, kind: VIDEO.test(name) ? 'video' : 'image', x, y, video, bubble };
+  return { name, kind: media instanceof HTMLAudioElement || AUDIO.test(name) ? 'audio' : VIDEO.test(name) ? 'video' : 'image', x, y, video, bubble };
 }
 
 const post = async (url: string, body: unknown) => {
@@ -78,7 +83,8 @@ export function MediaMenu() {
   const [hit, setHit] = useState<Hit | null>(null);
   const [pick, setPick] = useState<string | null>(null); // первый файл для «Сравнить с…»
   const [pair, setPair] = useState<[string, string] | null>(null);
-  const shot = useStore((s) => s.shot);
+  // в куске отчёта «меню звука» пункты настоящие: кусок показывает меню целиком, как в отчёте
+  const shot = useStore((s) => s.shot) && !MENU_PIECE;
 
   useEffect(() => {
     const onMenu = (e: MouseEvent) => {
@@ -208,7 +214,7 @@ export function MediaMenu() {
           {local && !shot && (
             <button onClick={openApp}>
               <Icon name="external" size={16} />
-              {hit.kind === 'video' ? t('Открыть в плеере', 'Open in player') : t('Открыть в программе', 'Open in app')}
+              {hit.kind === 'image' ? t('Открыть в программе', 'Open in app') : t('Открыть в плеере', 'Open in player')}
             </button>
           )}
           <button onClick={save}>
@@ -233,21 +239,26 @@ export function MediaMenu() {
               {t(`Сохранить этот кадр (${stamp(v.currentTime).replace('-', ':')})`, `Save this frame (${stamp(v.currentTime).replace('-', ':')})`)}
             </button>
           )}
-          <hr />
-          <button onClick={compare}>
-            <Icon name="split" size={16} />
-            {pick && pick !== name ? t(`Сравнить с «${baseName(pick)}»`, `Compare with “${baseName(pick)}”`) : pick === name ? t('Выбрано для сравнения', 'Picked for comparing') : t('Сравнить с…', 'Compare with…')}
-          </button>
-          {pick && (
-            <button
-              onClick={() => {
-                setPick(null);
-                close();
-              }}
-            >
-              <Icon name="close" size={16} />
-              {t('Не сравнивать', "Don't compare")}
-            </button>
+          {/* доска сравнения показывает кадры: звук на ней не сравнить */}
+          {(hit.kind !== 'audio' || hit.bubble) && <hr />}
+          {hit.kind !== 'audio' && (
+            <>
+              <button onClick={compare}>
+                <Icon name="split" size={16} />
+                {pick && pick !== name ? t(`Сравнить с «${baseName(pick)}»`, `Compare with “${baseName(pick)}”`) : pick === name ? t('Выбрано для сравнения', 'Picked for comparing') : t('Сравнить с…', 'Compare with…')}
+              </button>
+              {pick && (
+                <button
+                  onClick={() => {
+                    setPick(null);
+                    close();
+                  }}
+                >
+                  <Icon name="close" size={16} />
+                  {t('Не сравнивать', "Don't compare")}
+                </button>
+              )}
+            </>
           )}
           {hit.bubble && (
             <button onClick={goTo}>
@@ -316,5 +327,27 @@ function ComparePair({ items, onClose }: { items: [string, string]; onClose: () 
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** Кусок отчёта «меню звука» (piece, part: "audio-menu"): настоящий плеер и это же меню, открытое на волне. */
+export const MENU_PIECE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('part') === 'audio-menu';
+
+export function AudioMenuPiece() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // меню открывается тем же путём, что от правой кнопки; закрыл — правой кнопкой по плееру снова
+    const id = setTimeout(() => {
+      const st = ref.current?.querySelector('.audiop-stage');
+      if (!st) return;
+      const r = st.getBoundingClientRect();
+      st.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + r.width * 0.4, clientY: r.top + r.height * 0.55 }));
+    }, 400);
+    return () => clearTimeout(id);
+  }, []);
+  return (
+    <div ref={ref} className="menu-piece">
+      <AudioPlayer src="player-sample-2.m4a" />
+    </div>
   );
 }

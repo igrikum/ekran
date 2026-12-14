@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { holdPlayMedia, PLAY_MEDIA_BRIDGE, PLAY_MEDIA_MAX, readPlayMedia } from './playMedia';
 
 /* Живая страничка в песочнице: общий механизм для блока `play` в отчёте и для сценок окна «Что нового».
    Страничка со своим кодом работает в iframe без доступа к экрану, сети и данным (sandbox="allow-scripts"): ей передаются
@@ -111,14 +112,26 @@ export function PlayFrame({
     // Сценка — картинка с кнопками, а не программа с выходом в сеть: запросы из неё закрыты, чужие скрипты и вложенные страницы тоже.
     // Картинки, видео и шрифты грузить можно. Раньше песочница сеть не закрывала, хотя должна была (обзор 30.11).
     const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src * data: blob:; media-src * data: blob:; font-src * data:; style-src 'unsafe-inline' ${location.origin}; script-src 'unsafe-inline' 'unsafe-eval' ${location.origin}; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">`;
-    return `<!doctype html><html lang="${lang}" data-theme="${theme}" data-motion="${motion || 'full'}" data-src="${name}"><head><meta charset="utf-8">${csp}${base}${BRIDGE}${kit ?? ''}${head}</head><body>${html}</body></html>`;
+    // картинки и видео из media сценка получает через Экран (playMedia.ts): сама она до сервера не достаёт
+    return `<!doctype html><html lang="${lang}" data-theme="${theme}" data-motion="${motion || 'full'}" data-src="${name}"><head><meta charset="utf-8">${csp}${base}${BRIDGE}${PLAY_MEDIA_BRIDGE}${kit ?? ''}${head}</head><body>${holdPlayMedia(html)}</body></html>`;
   }, [html, kit, theme, motion, head, url]);
 
   useEffect(() => {
+    const asked = new Set<string>();
     const on = (e: MessageEvent) => {
       if (!frame.current || e.source !== frame.current.contentWindow) return;
-      const m = e.data as { ekranPlay?: number; type?: string; h?: number; text?: string };
+      const m = e.data as { ekranPlay?: number; type?: string; h?: number; text?: string; id?: number; path?: string };
       if (!m || m.ekranPlay !== 1) return;
+      // сценка просит файл из media: Экран читает его сам (только GET /media/…, только картинка, видео, звук) и отдаёт содержимое
+      if (m.type === 'media' && typeof m.id === 'number' && typeof m.path === 'string') {
+        const to = e.source as Window;
+        const id = m.id;
+        const back = (r: Blob | string) => to.postMessage(typeof r === 'string' ? { ekranPlay: 1, type: 'media', id, error: r } : { ekranPlay: 1, type: 'media', id, blob: r }, '*');
+        asked.add(m.path);
+        if (asked.size > PLAY_MEDIA_MAX) return back('сценка просит слишком много файлов');
+        void readPlayMedia(m.path).then(back);
+        return;
+      }
       if (m.type === 'height' && typeof m.h === 'number') setH(Math.max(120, Math.min(1400, m.h)));
       if (m.type === 'take' && typeof m.text === 'string' && m.text.trim() && take.current) void take.current(m.text.trim().slice(0, 4000));
     };

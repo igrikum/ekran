@@ -957,7 +957,7 @@ function Piece({ b }: { b: Extract<Block, { type: 'piece' }> }) {
   const t = useT();
   return (
     <figure className="piece">
-      <iframe className="piece-frame" title={b.caption || t('Кусок Экрана', 'A piece of Ekran')} src={b.part ? `/?shot=1&embed=1&part=${encodeURIComponent(b.part)}#/` : `/?shot=1&embed=1&only=${(b.bubbles ?? []).map(encodeURIComponent).join(',')}#/`} style={{ height: b.height ?? (b.part === 'my-claude' ? 640 : b.part === 'brand' ? 76 : b.part === 'action-plate' ? 170 : 260) }} tabIndex={-1} />
+      <iframe className="piece-frame" title={b.caption || t('Кусок Экрана', 'A piece of Ekran')} src={b.part ? `/?shot=1&embed=1&part=${encodeURIComponent(b.part)}#/` : `/?shot=1&embed=1&only=${(b.bubbles ?? []).map(encodeURIComponent).join(',')}#/`} style={{ height: b.height ?? (b.part === 'my-claude' ? 640 : b.part === 'brand' ? 76 : b.part === 'action-plate' ? 170 : b.part === 'audio-menu' ? 270 : 260) }} tabIndex={-1} />
       {b.caption && <figcaption className="play-cap">{b.caption}</figcaption>}
     </figure>
   );
@@ -1129,7 +1129,7 @@ export function BlockView({ block, bubbleId, comments }: { block: Block; bubbleI
     case 'compare': {
       // Всегда доска сравнения (решение 21D): простой шторки больше нет. Старое «до / после» — те же две картинки на доске.
       const list = block.items?.length ? block.items : [block.before, block.after].flatMap((x, k) => (x?.src ? [{ ...x, label: x.label ?? (document.documentElement.lang === 'en' ? (k ? 'After' : 'Before') : k ? 'Стало' : 'Было') }] : []));
-      return list.length >= 2 ? <CompareBoard items={list} caption={block.caption} /> : null;
+      return list.length >= 2 ? <CompareBoard items={list} caption={block.caption} focus={block.focus} /> : null;
     }
     case 'gallery':
       return <Gallery b={block} />;

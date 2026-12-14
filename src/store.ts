@@ -419,6 +419,7 @@ export async function load(quiet = false): Promise<void> {
       quietChat: raw.quietChat !== false,
       summaryAuto: raw.summaryAuto === true,
       updateCheck: raw.updateCheck !== false,
+      permSound: raw.permSound !== false,
     };
     const d = params.get('detail');
     if (d === 'brief' || d === 'normal' || d === 'full') settings.detail = d;

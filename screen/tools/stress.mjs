@@ -448,7 +448,9 @@ function inspect(phase) {
   }
   if (phase && phase.side) {
     const b = by.get(phase.side);
-    if (phase.second && b && !b.archived && b.status === 'working' && read(F.chats, []).some((c) => c.bubble === b.id && c.session === phase.sid)) report('отдельный чат кончил ход, а задача в работе', b.id, '', seen);
+    // его помощник ещё трудится над задачей — «в работе» по праву, как у главного чата (решение 354)
+    const helped = [...read(F.helpers, []).filter((h) => h?.bubble && fresh(h.at, 3600e3)).map((h) => h.bubble), ...Object.entries(read(F.now, {})?.helpers ?? {}).filter(([k, h]) => k !== `chat:${phase.sid}` && h?.bubble && fresh(h.at, 15 * 60e3)).map(([, h]) => h.bubble)].includes(b?.id);
+    if (phase.second && b && !b.archived && b.status === 'working' && !helped && read(F.chats, []).some((c) => c.bubble === b.id && c.session === phase.sid)) report('отдельный чат кончил ход, а задача в работе', b.id, '', seen);
   }
   // 8. сводка Claude и экран говорят одно и то же
   const p = cli(['prime', '--json']);

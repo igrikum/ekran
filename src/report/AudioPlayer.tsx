@@ -204,6 +204,7 @@ export function AudioPlayer({ src, caption, transcript }: { src: string; caption
       <audio
         ref={audio}
         src={NOMEDIA ? undefined : url}
+        data-src={url}
         preload="metadata"
         onLoadedMetadata={(e) => setDur(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
         onDurationChange={(e) => setDur(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}

@@ -224,7 +224,8 @@ export type Block =
   | (BlockBase & { type: 'text'; md: string })
   | (BlockBase & { type: 'answer'; text: string; note?: string })
   /** Сравнение — всегда доска (решение 21D): items, от двух до шести картинок или видео. before / after — старые отчёты: экран показывает их той же доской (Было / Стало). */
-  | (BlockBase & { type: 'compare'; before?: MediaRef; after?: MediaRef; items?: MediaRef[]; caption?: string })
+  /** focus — место, к которому доска открывается приближенной (доли кадра: x, y — левый верхний угол, w, h — размер; label — подпись). Кадры на доске — всегда целые. */
+  | (BlockBase & { type: 'compare'; before?: MediaRef; after?: MediaRef; items?: MediaRef[]; caption?: string; focus?: { x: number; y: number; w: number; h: number; label?: string } })
   | (BlockBase & { type: 'gallery'; items: MediaRef[]; layout?: 'grid' | 'strip' | 'hero' | 'float' })
   | (BlockBase & { type: 'video'; src: string; poster?: string; caption?: string })
   | (BlockBase & { type: 'audio'; src: string; caption?: string; transcript?: string })
@@ -252,7 +253,7 @@ export type Block =
   | (BlockBase & { type: 'play'; src: string; caption?: string; height?: number })
   // кусок Экрана (решение 292): в ответе — сами пузыри из кода Экрана, одни, без остального экрана
   /** Кусок Экрана (решение 292): названные пузыри — или часть шапки: окно «Мой Claude» (part: 'my-claude'), панель «Claude сейчас» (part: 'brand'). */
-  | (BlockBase & { type: 'piece'; bubbles?: string[]; part?: 'my-claude' | 'brand' | 'action-plate'; caption?: string; height?: number })
+  | (BlockBase & { type: 'piece'; bubbles?: string[]; part?: 'my-claude' | 'brand' | 'action-plate' | 'action-plate-chat' | 'audio-menu'; caption?: string; height?: number })
   /** Живой кусок настоящего Экрана (решение 254): копия на копии данных, адрес только на этом компьютере. */
   | (BlockBase & { type: 'live'; src: string; caption?: string; height?: number })
   /** Мои проекты с Экраном (пузырь projects-widget): живой список подключённых проектов и их версий, Экран берёт его сам.
@@ -352,12 +353,14 @@ export interface Settings {
   updateCheck: boolean;
   /** «Пока тебя не было» само при каждом открытии Экрана. Выключено по умолчанию (пользователь, 26.11.2026: «каждый раз вылезает, бесит»). */
   summaryAuto: boolean;
+  /** Тихий звук, когда чат ждёт разрешения в окне Claude (пузырь perm-sound): только во вкладке на виду и не чаще раза в минуту. Включено по умолчанию. */
+  permSound: boolean;
   /** Помидор: сколько работать и отдыхать (минуты) и где он сейчас. Живой счёт — на странице, сюда сохраняется время от времени. */
   /** sound — тихий сигнал в конце работы и перерыва (по умолчанию есть); done и day — сколько помидоров сделано сегодня. */
   pomo?: { work: number; rest: number; run: 'off' | 'run' | 'pause'; phase: 'work' | 'rest'; left: number; snoozed: boolean; sound?: boolean; done?: number; day?: string };
 }
 
-export const DEFAULT_SETTINGS: Settings = { detail: 'normal', theme: 'auto', density: 'normal', bubbleSize: 'weight', bubbleColor: 'status', wheel: 'auto', motion: 'auto', lang: 'ru', content: 'ru', voice: 'auto', voiceLang: 'auto', helpDev: true, whatsNewAuto: false, quietChat: true, notifyWaiting: true, showTouched: false, summaryAuto: false, updateCheck: true };
+export const DEFAULT_SETTINGS: Settings = { detail: 'normal', theme: 'auto', density: 'normal', bubbleSize: 'weight', bubbleColor: 'status', wheel: 'auto', motion: 'auto', lang: 'ru', content: 'ru', voice: 'auto', voiceLang: 'auto', helpDev: true, whatsNewAuto: false, quietChat: true, notifyWaiting: true, showTouched: false, summaryAuto: false, updateCheck: true, permSound: true };
 
 /** Одно действие Claude обычными словами и пузырь, к которому оно относится. */
 export interface NowLine {

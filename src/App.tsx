@@ -23,7 +23,7 @@ import { MyClaudeSheet } from './ui/MyClaude';
 import { ViewSheet } from './ui/ViewTool';
 import { RemindSheet } from './ui/RemindSheet';
 import { QuickMenu } from './ui/QuickMenu';
-import { MediaMenu } from './ui/MediaMenu';
+import { AudioMenuPiece, MENU_PIECE, MediaMenu } from './ui/MediaMenu';
 import { Help } from './ui/Help';
 import { Toast } from './ui/Toast';
 import { Persona } from './ui/Persona';
@@ -57,7 +57,8 @@ function useOutsideLinks() {
 }
 
 /** Окошко отчёта с куском «одна красная плашка» (piece, part: "action-plate") — решение 350. */
-const PLATE_PIECE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('part') === 'action-plate';
+// "action-plate-chat" — та же плашка, когда просят написать в чате: без кнопки (решение 354)
+const PLATE_PIECE = typeof location !== 'undefined' && /^action-plate(-chat)?$/.test(new URLSearchParams(location.search).get('part') ?? '');
 
 export function App() {
   useOutsideLinks();
@@ -104,8 +105,8 @@ export function App() {
         // кусок шапки в отчёте (решение 292): только окно «Мой Claude» или только панель «Claude сейчас», без графа и кнопок
         const part = p.get('part');
         // и одна красная плашка «нужно твоё действие» (решение 350): сама деталь из кода, без поля ввода и отчёта
-        if (part === 'my-claude' || part === 'brand' || part === 'action-plate') {
-          document.documentElement.dataset.part = part;
+        if (part === 'my-claude' || part === 'brand' || part === 'action-plate' || part === 'action-plate-chat' || part === 'audio-menu') {
+          document.documentElement.dataset.part = part === 'action-plate-chat' ? 'action-plate' : part;
           if (part === 'my-claude') set({ myOpen: true });
         }
         return;
@@ -285,6 +286,7 @@ export function App() {
       </div>
       <Tip />
       {PLATE_PIECE && <ActionPlatePiece />}
+      {MENU_PIECE && <AudioMenuPiece />}
       {under === 'list' && <ListView />}
       {under === 'board' && <BoardView />}
       {/* живой кусок Экрана в отчёте: переключатель, как сливаются группы (решение 254) */}
