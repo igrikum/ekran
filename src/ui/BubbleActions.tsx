@@ -53,7 +53,7 @@ export function BubbleActions({ bubble, onDone, where }: { bubble: Bubble; onDon
           <>
             <button className="bact-main" data-hint={t('Взять из идей: задача встаёт в очередь, Claude за неё возьмётся.', 'Take it out of the ideas: the task joins the queue and Claude will pick it up.')} onClick={() => run(() => actions.status(bubble.id, 'new', 'Взято из идей'))}>
               <Icon name="check" size={15} stroke={2.4} />
-              {t('Взять в работу', 'Take it')}
+              {t('Берём', 'Take it')}
             </button>
             <button data-hint={t('Идея не нужна — уходит на Изнанку. Не удаляется, вернуть можно.', 'The idea is not needed: it goes to the Underside. Not deleted, you can bring it back.')} onClick={() => run(() => actions.cancel(bubble.id, 'идея снята'))}>
               <Icon name="archive" size={15} />

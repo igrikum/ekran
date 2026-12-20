@@ -65,6 +65,12 @@ export function useDraft<T>(key: string | null, empty: T): [T, (v: T | ((p: T) =
   return [value, set, clear];
 }
 
+/** Положить значение в черновик поля, которого сейчас нет на экране: откроется пузырь — поле уже в этом виде
+ *  (вариант «Поправить» в списке или на графе открывает отчёт с полем «что поменять», пузырь logic-audit-3). */
+export function putDraft<T>(key: string, value: T, empty: T) {
+  save(key, value, empty);
+}
+
 /** Дописать текст в черновик поля, которого сейчас нет на экране (например, расшифровка микрофона пришла,
  *  когда пузырь уже закрыли): вернулся в пузырь — текст в поле. */
 export function appendDraft(key: string, text: string) {

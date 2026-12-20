@@ -70,6 +70,8 @@ On the screen: on coming back, the user sees a strip "Since you last looked: add
 
 **Is the task finished** — the main question of someone who comes back. When you set `done`, say in `--note` what exactly is finished: the screen will show it in the "Your move" part next to the words "The task is finished. Just accept it". The program will not accept `done` without a check: it needs a `checklist` "What was checked and how" with at least one done item (what was not done — `done: false` with a note) and, if there is something to check by hand, `try`. An answer report (`form: answer`) needs none; otherwise `--unverified "why"` — the reason shows on the screen.
 
+**A complaint from a project** (a message headed "A remark about the program from the project «…»" or a journal line) makes `done` mean "fixed here", not "fixed for you"; the line under the bubble says so. "Reached you" is `screen reached <bubble> --in "<project>" "what you pressed and saw"`, only after a release and that project's update. **The summary is not stronger than the check:** "surely", "stable", "no longer", "in all projects" are refused while the check has a "not checked there" item or the fix has not reached the complaint's project. **"Again" in the bubble's words** — first a part "Why the previous fix didn't hold"; in the main Ekran also an item about a selftest probe that repeats the case (`--first-time` if it really is the first time). A week after "fixed here" `obey` looks for the same complaint; if it came, a red bubble "Didn't hold" appears.
+
 **Text.** A sentence is up to 25 words, one thought. Name a thing by what the user sees ("the button in the panel"), not by your own term. No "soft mode", "shelf version", "hook", "session".
 
 

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { actions, get, set, useStore, useT } from '../store';
-import { byTopic, changesSince, claudeTurn, dueInfo, goalProgress, groupMembers, groupsOf, queueOf, remindWhen, splitRemindSpeech } from '../lib';
+import { byTopic, changesSince, claudeTurn, dueInfo, goalProgress, groupMembers, groupsOf, queueOf, readyIn, remindWhen, splitRemindSpeech } from '../lib';
 import { MicButton } from './MicButton';
 import { Icon } from './Icon';
 import { BubbleActions } from './BubbleActions';
@@ -11,7 +11,7 @@ import './overlays.css';
 /** Быстрые действия по долгому нажатию или правому клику на пузыре. */
 export function QuickMenu() {
   const menu = useStore((s) => s.menu);
-  return <AnimatePresence>{menu && (menu.group ? <GroupMenu key={`g:${menu.id}`} {...menu} /> : <Menu key={menu.id} {...menu} />)}</AnimatePresence>;
+  return <AnimatePresence>{menu && (menu.group ? <GroupMenu key={`g:${menu.id}:${menu.accept ? 'a' : ''}`} {...menu} /> : <Menu key={menu.id} {...menu} />)}</AnimatePresence>;
 }
 
 function Menu({ id, x, y, at }: { id: string; x: number; y: number; at?: boolean }) {
@@ -118,7 +118,7 @@ function Menu({ id, x, y, at }: { id: string; x: number; y: number; at?: boolean
           </button>
           {(where === 'board' || where === 'list') &&
             (() => {
-              const spots = queueOf(graph, claudeTurn(graph, get().data.reports, comments));
+              const spots = queueOf(graph, claudeTurn(graph, get().data.reports, comments, get().data.messages));
               const col = spots.has(b.id) ? 'queue' : b.status === 'working' ? 'working' : b.status === 'waiting' || b.status === 'blocked' ? 'waiting' : b.status === 'done' ? 'done' : null;
               if (!col) return null;
               const first = col === 'queue' ? [...spots.entries()].sort((a, c) => a[1].n - c[1].n)[0]?.[0] === b.id : graph.order?.[col]?.[0] === b.id;
@@ -220,19 +220,37 @@ function Menu({ id, x, y, at }: { id: string; x: number; y: number; at?: boolean
  * Меню группы (решение 306): правая кнопка по названию группы или по свёрнутой капле. Раньше правая кнопка по капле
  * попадала в спрятанный под ней пузырь — то открывала его меню, то ничего. Теперь у группы своё меню, всегда одно и то же.
  */
-function GroupMenu({ id, x, y }: { id: string; x: number; y: number }) {
+function GroupMenu({ id, x, y, accept }: { id: string; x: number; y: number; accept?: boolean }) {
   const t = useT();
   const graph = useStore((s) => s.data.graph)!;
+  const reports = useStore((s) => s.data.reports);
   const folded = useStore((s) => s.folded.includes(id));
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x, y });
   const close = () => set({ menu: null });
   const title = groupsOf(graph).find((g) => g.id === id)?.title ?? id;
   const n = groupMembers(graph, id).length;
+  // «Принять готовые» (пузырь group-accept): сначала вопрос на месте пункта — случайный щелчок не принимает 13 задач разом;
+  // галочка у названия группы открывает меню сразу с вопросом
+  const ready = useMemo(() => readyIn(graph, reports, id), [graph, reports, id]);
+  const [ask, setAsk] = useState(!!accept);
+  const [busy, setBusy] = useState(false);
+  const acceptAll = async () => {
+    if (get().shot || document.documentElement.dataset.embed === '1') return close();
+    setBusy(true);
+    try {
+      await actions.acceptGroup(ready.map((b) => b.id));
+      close();
+    } catch (e) {
+      setBusy(false);
+      actions.did((e as Error).message, (e as Error).message);
+    }
+  };
+  const names = ready.slice(0, 3).map((b) => (b.title.length > 34 ? `${b.title.slice(0, 33).trimEnd()}…` : b.title));
   useLayoutEffect(() => {
     const r = { width: ref.current!.offsetWidth, height: ref.current!.offsetHeight };
     setPos({ x: Math.max(10, Math.min(x, window.innerWidth - r.width - 10)), y: Math.max(10, Math.min(y, window.innerHeight - r.height - 10)) });
-  }, [x, y]);
+  }, [x, y, ask]);
   useEffect(() => {
     const off = (e: PointerEvent) => {
       if (!(e.target as HTMLElement).closest('.qmenu')) close();
@@ -258,6 +276,30 @@ function GroupMenu({ id, x, y }: { id: string; x: number; y: number }) {
         {title}
         <span className="qmenu-n">{n}</span>
       </div>
+      {ready.length > 0 &&
+        (ask ? (
+          <div className="qmenu-accept" role="group" aria-label={t('Принять готовые', 'Accept the finished')}>
+            <div className="qmenu-accept-q">{t(`Принять готовые: ${ready.length}?`, `Accept ${ready.length} finished?`)}</div>
+            <div className="qmenu-accept-list">
+              {names.join(', ')}
+              {ready.length > names.length && t(` и ещё ${ready.length - names.length}`, ` and ${ready.length - names.length} more`)}
+            </div>
+            {n > ready.length && <div className="qmenu-accept-left">{t(`Остальные ${n - ready.length} останутся на графе`, `The other ${n - ready.length} stay on the graph`)}</div>}
+            <div className="bact-row qmenu-accept-row">
+              <button className="bact-main" disabled={busy} onClick={() => void acceptAll()}>
+                <Icon name="check" size={15} stroke={2.4} />
+                {t(`Принять ${ready.length}`, `Accept ${ready.length}`)}
+              </button>
+              <button onClick={() => (accept ? close() : setAsk(false))}>{t('Нет', 'No')}</button>
+            </div>
+          </div>
+        ) : (
+          <button role="menuitem" className="qmenu-accept-item" onClick={() => setAsk(true)}>
+            <Icon name="check" size={16} stroke={2.2} />
+            <span className="qmenu-label">{t('Принять готовые', 'Accept the finished')}</span>
+            <span className="qmenu-n">{ready.length}</span>
+          </button>
+        ))}
       <button role="menuitem" onClick={() => (close(), actions.fold(id))}>
         <Icon name={folded ? 'right' : 'down'} size={16} />
         {folded ? t('Развернуть группу', 'Unfold the group') : t('Свернуть группу', 'Fold the group')}
@@ -271,4 +313,40 @@ function GroupMenu({ id, x, y }: { id: string; x: number; y: number }) {
       )}
     </motion.div>
   );
+}
+
+/**
+ * Кусок отчёта «Принять готовые» (piece, part: "group-accept", пузырь group-accept): настоящее название группы с галочкой
+ * и настоящее меню группы, открытое на вопросе. Группа — та, где больше всего готовых. В окошке отчёта «Принять» ничего не меняет.
+ */
+export const GROUP_PIECE = typeof location !== 'undefined' && new URLSearchParams(location.search).get('part') === 'group-accept';
+
+export function GroupAcceptPiece() {
+  const graph = useStore((s) => s.data.graph);
+  const reports = useStore((s) => s.data.reports);
+  const key = useMemo(() => {
+    if (!graph) return null;
+    const best = groupsOf(graph)
+      .map((g) => ({ id: g.id, n: readyIn(graph, reports, g.id).length }))
+      .sort((a, b) => b.n - a.n)[0];
+    return best?.n ? best.id : null;
+  }, [graph, reports]);
+  useEffect(() => {
+    if (!key) return;
+    document.documentElement.dataset.pieceKey = key;
+    // название встаёт в угол окошка (стили в overlays.css), меню открывается под ним — тем же путём, что от галочки
+    // ждём только само название (оно появляется с графом), без лишней паузы: снимок отчёта видит меню сразу
+    let tries = 0;
+    let id = 0;
+    const open = () => {
+      const el = document.querySelector<HTMLElement>(`.cluster-label[data-key="${CSS.escape(key)}"]`);
+      if (!el) return void (tries++ < 60 && (id = window.setTimeout(open, 100)));
+      el.classList.add('is-piece');
+      const r = el.getBoundingClientRect();
+      set({ menu: { id: key, x: r.left, y: r.bottom + 6, group: true, accept: true } });
+    };
+    open();
+    return () => window.clearTimeout(id);
+  }, [key]);
+  return null;
 }

@@ -2,12 +2,13 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Bubble as B, Status } from '../types';
 import { actions, get, reducedMotion, resolvedTheme, set, track, useStore, useT, type Side } from '../store';
-import { answeredOf, openQsOf, passedOf, stopLine, userStopOf, STATUS_HUE, byTopic, changesSince, clamp, claudeTurn, fmtDay, groupId, groupsAsTopics, groupsOf, radiusByLinks, radiusOf, shownAt, statusAt, queueOf, remindWhen, firedText, turnLineOf, type TurnLine, doneAt, agoShort, asleep, dueInfo, stepsOf, tryOn } from '../lib';
+import { fixOpenKey, isFixOption, openQsOf, stopLine, userStopOf, STATUS_HUE, byTopic, changesSince, clamp, claudeTurn, fmtDay, groupId, groupsAsTopics, groupsOf, radiusByLinks, radiusOf, shownAt, statusAt, queueOf, remindWhen, firedText, turnLineOf, type TurnLine, doneAt, agoShort, asleep, dueInfo, stepsOf, tryOn, readyIn } from '../lib';
 import { Engine, sizeScale, type ClusterIn, type NodeIn } from './engine';
 import { StatusGlyph, STATUS_META } from '../ui/status';
 import { Icon } from '../ui/Icon';
 import { Persona } from '../ui/Persona';
 import './graph.css';
+import { putDraft } from '../draft';
 
 /** Памятки (решение 330): имя скилла → как назвать при наведении (screen/tools/memos.mjs). */
 const MEMO_NAMES: Record<string, [string, string]> = {
@@ -258,7 +259,8 @@ export function GraphView({ side }: { side: Side }) {
 
   // где ход за Claude: пользователь уже ответил на все вопросы пузыря
   const reports = useStore((s) => s.data.reports);
-  const turn = useMemo(() => claudeTurn(graph, reports, comments), [graph, reports, comments]);
+  const turnMsgs = useStore((s) => s.data.messages);
+  const turn = useMemo(() => claudeTurn(graph, reports, comments, turnMsgs), [graph, reports, comments, turnMsgs]);
   // Цвет пузыря (решение 284): по статусу задачи или по группе. По статусу красим только живой граф:
   // на Изнанке всё уже принято, а в прошлом статус был другой — там остаётся цвет группы.
   // Остров, подпись и свёрнутая группа всегда в цвете группы.
@@ -309,6 +311,14 @@ export function GraphView({ side }: { side: Side }) {
     }
     return [...out.values()];
   }, [bubbles, clusterOf, group, catById, graph, lang, hidden, side, turn, folded, timeOpen]);
+  // «Принять готовые» (пузырь group-accept): сколько в группе готовых задач с отчётом — зелёная галочка у названия.
+  // Нет таких — галочки нет; щелчок открывает меню группы сразу с вопросом «Принять готовые: N?»
+  const readyBy = useMemo(() => {
+    const m = new Map<string, number>();
+    if (side !== 'front' || !graph) return m;
+    for (const c of clusters) m.set(c.key, readyIn(graph, reports, c.key).length);
+    return m;
+  }, [side, clusters, graph, reports]);
 
   // Карточка группы: своё название и цвет. Открывается тремя точками у названия.
   const [edit, setEdit] = useState<{ key: string; x: number; y: number; above?: number } | null>(null);
@@ -568,7 +578,7 @@ export function GraphView({ side }: { side: Side }) {
     };
     root.addEventListener('wheel', onWheel, { passive: false });
 
-    let mode: 'none' | 'pan' | 'bubble' | 'dragging' | 'label' | 'labelDrag' | 'edit' | 'fold' = 'none';
+    let mode: 'none' | 'pan' | 'bubble' | 'dragging' | 'label' | 'labelDrag' | 'edit' | 'fold' | 'accept' = 'none';
     let id: string | null = null;
     let start = { x: 0, y: 0 };
     let last = { x: 0, y: 0, t: 0 };
@@ -912,6 +922,10 @@ export function GraphView({ side }: { side: Side }) {
         // стрелка у названия — свернуть группу; нажатие на свёрнутую плашку — развернуть (решение 271)
         mode = 'fold';
         id = ((ev.target as HTMLElement).closest('.cluster-label') as HTMLElement).dataset.key ?? null;
+      } else if ((ev.target as HTMLElement).closest('.cluster-accept')) {
+        // галочка у названия группы: принять её готовые задачи — сначала вопрос в меню группы (пузырь group-accept)
+        mode = 'accept';
+        id = ((ev.target as HTMLElement).closest('.cluster-label') as HTMLElement).dataset.key ?? null;
       } else if ((ev.target as HTMLElement).closest('.cluster-edit')) {
         // три точки у названия группы: открыть её карточку — название и цвет
         mode = 'edit';
@@ -991,6 +1005,12 @@ export function GraphView({ side }: { side: Side }) {
         }
       } else if (mode === 'fold') {
         if (travel < 5 && id) actions.fold(id);
+      } else if (mode === 'accept') {
+        const el = id ? labelOf(id) : null;
+        if (travel < 5 && el && id) {
+          const r = el.getBoundingClientRect();
+          set({ menu: { id, x: r.left, y: r.bottom + 6, group: true, accept: true } });
+        }
       } else if (mode === 'edit') {
         const el = id ? labelOf(id) : null;
         if (travel < 5 && el && id) {
@@ -1228,6 +1248,12 @@ export function GraphView({ side }: { side: Side }) {
             <span className="cluster-title">{c.title}</span>
             <span className="cluster-count">{c.count}</span>
             {c.waiting > 0 && side === 'front' && <span className="cluster-wait" title={t('ждут тебя', 'waiting for you')}>{c.waiting}</span>}
+            {side === 'front' && time == null && (readyBy.get(c.key) ?? 0) > 0 && (
+              <span className="cluster-accept" title={t(`Принять готовые: ${readyBy.get(c.key)}`, `Accept the finished: ${readyBy.get(c.key)}`)} aria-label={t('Принять готовые', 'Accept the finished')}>
+                <Icon name="check" size={11} stroke={3} />
+                {readyBy.get(c.key)}
+              </span>
+            )}
             {side === 'front' && (
               <span className="cluster-fold" title={folded.includes(c.key) ? t('Развернуть группу', 'Unfold the group') : t('Свернуть группу', 'Fold the group')}>
                 <Icon name={folded.includes(c.key) ? 'right' : 'down'} size={13} stroke={2} />
@@ -1328,10 +1354,8 @@ export function GraphView({ side }: { side: Side }) {
                         ? t('В работе', 'In progress')
                         : STATUS_META[st][lang];
           // открытый вопрос с вариантами — прямо здесь, ответ одной кнопкой (решение 231)
-          const answered = answeredOf(comments, b.id);
-          // снятый и обойдённый вопрос не ждёт ответа — та же мерка, что под полем ввода
-          const passedQ = passedOf(rep, comments, b.id, get().data.messages);
-          const openQs = back || time != null ? [] : (rep?.blocks ?? []).flatMap((bl) => (bl.type === 'needs' ? bl.items.filter((q) => !answered.has(q.id) && !q.dropped && !passedQ.has(q.id) && (q.options?.length ?? 0) > 0).map((q) => ({ ...q, blockId: bl.id })) : []));
+          // снятый, обойдённый и отложенный Claude вопрос не ждёт ответа — та же мерка, что под полем ввода (openQsOf)
+          const openQs = back || time != null ? [] : openQsOf(rep, comments, b.id, get().data.messages).shown.filter((q) => (q.options?.length ?? 0) > 0);
           const oq = openQs[0];
           // сработавшее напоминание тебе: в подсказке «Готово» и «Отложить» — пузырь открывать не нужно
           const fired = !back && time == null && b.reminded && b.status === 'waiting' ? b.reminded : null;
@@ -1413,6 +1437,11 @@ export function GraphView({ side }: { side: Side }) {
                           ev.stopPropagation();
                           tipLive.current = false;
                           setTip(null);
+                          // «Поправить» голым словом не уходит: открывается отчёт с полем «что поменять» (пузырь logic-audit-3)
+                          if (isFixOption(o)) {
+                            putDraft(fixOpenKey(b.id), oq.id, '');
+                            return actions.openBubble(b.id);
+                          }
                           void actions.comment(b.id, o, { answerTo: oq.id, blockId: oq.blockId });
                         }}
                       >

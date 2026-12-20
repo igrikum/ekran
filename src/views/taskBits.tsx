@@ -1,5 +1,6 @@
 import { get, actions, set, useStore, useT } from '../store';
-import { answeredOf, firedText, passedOf, turnLineOf, type TurnLine } from '../lib';
+import { firedText, fixOpenKey, isFixOption, openQsOf as qsOf, turnLineOf, type TurnLine } from '../lib';
+import { putDraft } from '../draft';
 import type { Bubble, Comment, Report } from '../types';
 import { Icon } from '../ui/Icon';
 import { Inline } from '../report/blocks';
@@ -19,10 +20,8 @@ export interface OpenQ {
 
 /** Вопросы отчёта, на которые пользователь ещё не ответил. */
 export function openQsOf(b: Bubble, reports: Record<string, Report>, comments: Comment[]): OpenQ[] {
-  const answered = answeredOf(comments, b.id);
-  // обойдённый (написал, не ответив) и снятый вопрос не ждёт ответа — та же мерка, что под полем ввода
-  const passed = passedOf(reports[b.id], comments, b.id, get().data.messages);
-  return (reports[b.id]?.blocks ?? []).flatMap((bl) => (bl.type === 'needs' ? bl.items.filter((q) => !answered.has(q.id) && !q.dropped && !passed.has(q.id)).map((q) => ({ ...q, blockId: bl.id })) : []));
+  // обойдённый (написал, не ответив), снятый и отложенный Claude вопрос не ждёт ответа — та же мерка, что под полем ввода (lib openQsOf)
+  return qsOf(reports[b.id], comments, b.id, get().data.messages).shown;
 }
 
 /** Вариант, записанный ссылкой на пузырь, — его название. */
@@ -57,6 +56,11 @@ export function AskInline({ b, q, more }: { b: Bubble; q: OpenQ; more?: number }
   const t = useT();
   const answer = (o: string) => {
     if (dry()) return say(t(`Только показ: ответ «${o}» ушёл бы Claude`, `Preview only: the answer “${o}” would go to Claude`));
+    // «Поправить» голым словом не уходит: открывается отчёт с полем «что поменять» под вопросом (пузырь logic-audit-3)
+    if (isFixOption(o)) {
+      putDraft(fixOpenKey(b.id), q.id, '');
+      return actions.openBubble(b.id);
+    }
     void actions.comment(b.id, o, { blockId: q.blockId, answerTo: q.id });
   };
   return (

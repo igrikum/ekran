@@ -6,7 +6,7 @@
 .projects-sum .is-fresh { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); font-weight: 560; }
 .projects-sum .is-late { color: var(--late); font-weight: 600; }
 .projects ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.projects li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 12px; transition: background 0.18s; }
+.projects li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 12px; transition: background 0.18s; }
 .projects li:hover { background: var(--fill); }
 .projects li.is-late { background: color-mix(in oklab, var(--late) 11%, transparent); }
 .projects-dot { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ink-4); }
@@ -19,6 +19,12 @@
 .projects-sub span { overflow: hidden; text-overflow: ellipsis; }
 .projects-ver { display: inline-flex; align-items: baseline; gap: 4px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 620; font-variant-numeric: tabular-nums; color: var(--ok); background: color-mix(in oklab, var(--ok) 13%, transparent); }
 .projects li.is-late .projects-ver { color: #fff; background: var(--late); }
+/* оценка послушности из десяти (пузырь obey-score): зелёная от девяти, красная ниже */
+.projects-ver { grid-column: 4; }
+.projects-score { grid-column: 3; display: inline-flex; align-items: center; gap: 3px; padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 620; font-variant-numeric: tabular-nums; color: var(--ok); background: color-mix(in oklab, var(--ok) 13%, transparent); }
+.projects-score::after { content: '/10'; font-weight: 500; opacity: 0.7; }
+.projects-score.is-low { color: #fff; background: var(--bad); }
+.projects.is-compact .projects-score { padding: 2px 6px; font-size: 11.5px; }
 .projects-ver em { font-style: normal; font-weight: 500; opacity: 0.85; }
 
 /* в виджете — плотнее: колонка узкая */
@@ -32,3 +38,4 @@
 .projects li.is-paused .projects-main b { font-weight: 520; }
 .projects li.is-paused .projects-ver { color: var(--ink-3); background: var(--fill); }
 .projects-sub .projects-pause { color: var(--ink-2); }
+.projects li.is-gone .projects-main b { text-decoration: line-through; text-decoration-color: var(--ink-4); }

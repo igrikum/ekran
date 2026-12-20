@@ -26,16 +26,17 @@ export function useMood(): Mood | 'stalled' {
   const comments = useStore((s) => s.data.comments);
   // кто-то действует прямо сейчас: строка «сейчас» главного чата, помощника или отдельного чата, запущенный помощник
   const acting = useStore((s) => !!s.data.now?.main || (s.data.now?.helpers?.length ?? 0) > 0 || (s.data.helpers ?? []).some((h) => !h.chat));
+  const msgs = useStore((s) => s.data.messages);
   return useMemo(() => {
     const live = graph?.bubbles.filter((b) => !b.archived && !asleep(b)) ?? [];
-    const turn = graph ? claudeTurn(graph, reports, comments) : new Set<string>();
+    const turn = graph ? claudeTurn(graph, reports, comments, msgs) : new Set<string>();
     if (live.some((b) => b.status === 'waiting' && !turn.has(b.id))) return 'waiting';
     // нажал «Сделал» — ход за Claude, «есть заблокированное» уже неправда (как у «ждёт» строкой выше, пузырь why-new)
     if (live.some((b) => b.status === 'blocked' && !turn.has(b.id))) return 'problem';
     // «Claude работает» — только когда кто-то правда действует; задача «в работе» при молчащем чате — не работа (пузырь stale-work)
     if (live.some((b) => b.status === 'working')) return acting ? 'working' : 'stalled';
     return live.length ? 'done' : 'idle';
-  }, [graph, reports, comments, acting]);
+  }, [graph, reports, comments, acting, msgs]);
 }
 
 /**
@@ -424,7 +425,8 @@ export function Dock() {
   const side = useStore((s) => s.side);
   const view = useStore((s) => s.view);
   // ход перешёл к Claude — у виджета тот же спокойный значок, что был бы у пузыря
-  const turn = useMemo(() => (graph ? claudeTurn(graph, reports, comments) : new Set<string>()), [graph, reports, comments]);
+  const msgs = useStore((s) => s.data.messages);
+  const turn = useMemo(() => (graph ? claudeTurn(graph, reports, comments, msgs) : new Set<string>()), [graph, reports, comments, msgs]);
   if (!graph || side === 'back' || view !== 'graph') return null;
   // Плашки «Фокус дня» больше нет: задачу в фокусе показывает кольцо на пузыре и строка «что делается сейчас» наверху.
   // принятый пузырь уходит с графа, а его виджет остаётся, пока пузырь закреплён

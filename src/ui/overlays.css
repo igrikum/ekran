@@ -194,3 +194,21 @@ button.sr:hover { background: var(--fill); }
 /* кусок отчёта «меню звука» (piece, part: "audio-menu"): только плеер и его меню */
 .menu-piece { position: fixed; inset: 0; padding: 12px 14px; }
 :root[data-part='audio-menu'] .menu-piece, :root[data-part='audio-menu'] .menu-piece *, :root[data-part='audio-menu'] .mmenu, :root[data-part='audio-menu'] .mmenu * { visibility: visible; }
+/* «Принять готовые» в меню группы (пузырь group-accept): вопрос встаёт на место пункта, а не поверх; кнопки — как «Принять» у пузыря */
+.qmenu-accept-item .qmenu-n { margin-left: auto; font-size: 12.5px; font-weight: 650; color: var(--ok); font-variant-numeric: tabular-nums; }
+.qmenu-accept-item svg { color: var(--ok); }
+.qmenu-accept { display: flex; flex-direction: column; gap: 4px; margin: 0 0 4px; padding: 9px 10px 8px; border-radius: 12px; background: color-mix(in oklab, var(--ok) 10%, transparent); max-width: 272px; }
+.qmenu-accept-q { font-size: 14px; font-weight: 650; color: var(--ink); }
+.qmenu-accept-list { font-size: 12.5px; line-height: 1.38; color: var(--ink-2); }
+.qmenu-accept-left { font-size: 12.5px; line-height: 1.38; color: var(--ink-3); }
+.qmenu .qmenu-accept-row { flex-direction: row; gap: 5px; margin-top: 4px; }
+/* в вопросе главная кнопка — залитая, как «Принять» в отчёте, а не строкой меню */
+.qmenu .qmenu-accept-row button { flex: none; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 11px; font-size: 13.5px; font-weight: 620; background: var(--fill); }
+.qmenu .qmenu-accept-row button.bact-main { flex: 1; color: var(--on-color); background: var(--ok); }
+.qmenu .qmenu-accept-row button.bact-main:hover { background: var(--ok); filter: brightness(1.06); }
+.qmenu .qmenu-accept-row button.bact-main:disabled { opacity: 0.6; }
+/* кусок отчёта «Принять готовые» (piece, part: "group-accept"): только название группы в углу и её меню */
+:root[data-part='group-accept'] .cluster-label.is-piece, :root[data-part='group-accept'] .cluster-label.is-piece *, :root[data-part='group-accept'] .qmenu, :root[data-part='group-accept'] .qmenu * { visibility: visible; }
+:root[data-part='group-accept'] .cluster-label.is-piece { transition: none !important; position: fixed !important; left: 14px !important; top: 14px !important; transform: none !important; opacity: 1 !important; background: var(--glass-strong); box-shadow: 0 0 0 0.5px var(--glass-edge), var(--glass-shadow); }
+/* в куске меню видно сразу, без появления: снимок отчёта не ждёт анимацию */
+:root[data-part='group-accept'] .qmenu { opacity: 1 !important; transform: none !important; left: 14px !important; top: 62px !important; }

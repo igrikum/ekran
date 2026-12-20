@@ -57,7 +57,7 @@ export function cleanSnapshot(raw: unknown): { data: Snapshot; fixed: number } {
   }
 
   const block = (b: any, i: number): any => {
-    const base = { ...b, id: str(b.id, `b${i + 1}`), title: opt(b.title), under: opt(b.under), ask: opt(b.ask) };
+    const base = { ...b, id: str(b.id, `b${i + 1}`), title: opt(b.title), under: opt(b.under), ask: opt(b.ask), to: Array.isArray(b.to) ? b.to.filter((x: unknown) => typeof x === 'string') : typeof b.to === 'string' ? [b.to] : undefined };
     switch (b.type) {
       case 'text':
         return { ...base, md: str(b.md) };

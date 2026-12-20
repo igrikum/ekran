@@ -13,7 +13,8 @@
     "selftest": "node screen/tools/selftest.mjs",
     "stress": "node screen/tools/stress.mjs",
     "doctor": "node screen/tools/screen.mjs doctor",
-    "smoke": "node screen/tools/build.mjs && node screen/tools/smoke.mjs"
+    "smoke": "node screen/tools/build.mjs && node screen/tools/smoke.mjs && node screen/tools/clicks.mjs",
+    "clicks": "node screen/tools/clicks.mjs"
   },
   "dependencies": {
     "d3-force": "^3.0.0",

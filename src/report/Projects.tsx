@@ -8,9 +8,10 @@ import './projects.css';
 /* Мои проекты с Экраном (пузырь projects-widget): часть отчёта `projects` сама берёт свежий список у сервера (/api/projects)
    и обновляет его каждые полминуты и когда окно снова на виду. Руками отчёт обновлять не нужно.
    В строке: запущен ли экран проекта (точка), имя, адрес его экрана, когда ставили версию, и сама версия.
-   Отстающий проект — оранжевый и стоит первым: видно сразу. */
+   Отстающий проект — оранжевый и стоит первым: видно сразу.
+   Перед версией — оценка послушности из десяти (пузырь obey-score): проект считает её сам по словам пользователя; ниже девяти — красная. */
 
-type Row = { name: string; title: string; folder: string; port: string | null; url: string | null; version: string | null; at: string | null; running: boolean; paused?: string | null };
+type Row = { name: string; title: string; folder: string; port: string | null; url: string | null; version: string | null; at: string | null; running: boolean; paused?: string | null; gone?: boolean; score?: number | null };
 type Info = { latest: string | null; latestAt: string | null; projects: Row[]; at: string };
 
 const EVERY = 30_000;
@@ -57,8 +58,9 @@ export function ProjectsList({ b, compact = false }: { b: Extract<Block, { type:
   const names = b.names && typeof b.names === 'object' ? b.names : {};
   const top = num(info.latest);
   // проект на паузе (пузырь project-pause) не отстаёт: его нарочно не обновляют
-  const late = (r: Row) => !r.paused && top > 0 && num(r.version) < top;
-  const rank = (r: Row) => (late(r) ? 0 : r.paused ? 2 : 1);
+  // удалённый проект (его папки нет) тоже не отстаёт: обновлять нечего — он последним, серым
+  const late = (r: Row) => !r.paused && !r.gone && top > 0 && num(r.version) < top;
+  const rank = (r: Row) => (late(r) ? 0 : r.gone ? 3 : r.paused ? 2 : 1);
   // отстающие — первыми, на паузе — последними, остальные — в порядке подключения
   const rows = info.projects.map((r, i) => ({ r, i })).sort((x, y) => rank(x.r) - rank(y.r) || x.i - y.i);
   const behind = rows.filter((x) => late(x.r)).length;
@@ -84,8 +86,8 @@ export function ProjectsList({ b, compact = false }: { b: Extract<Block, { type:
           const name = typeof names[r.name] === 'string' && names[r.name].trim() ? names[r.name] : r.title;
           const old = late(r);
           return (
-            <li key={r.name} className={old ? 'is-late' : r.paused ? 'is-paused' : undefined}>
-              <i className={`projects-dot${r.running ? ' is-on' : ''}`} title={r.paused ? t('На паузе: не обновляется', 'Paused: not updated') : r.running ? t('Экран проекта запущен', 'The project screen is running') : t('Экран проекта сейчас не запущен', 'The project screen is not running now')} />
+            <li key={r.name} className={old ? 'is-late' : r.gone ? 'is-paused is-gone' : r.paused ? 'is-paused' : undefined}>
+              <i className={`projects-dot${r.running ? ' is-on' : ''}`} title={r.gone ? t('Проект удалён: его папки больше нет', 'The project is deleted: its folder is gone') : r.paused ? t('На паузе: не обновляется', 'Paused: not updated') : r.running ? t('Экран проекта запущен', 'The project screen is running') : t('Экран проекта сейчас не запущен', 'The project screen is not running now')} />
               <span className="projects-main">
                 <b title={name !== r.title ? t(`подключён как «${r.title}»`, `attached as “${r.title}”`) : r.folder ? t(`папка «${r.folder}»`, `folder “${r.folder}”`) : undefined}>{name}</b>
                 <span className="projects-sub">
@@ -95,8 +97,12 @@ export function ProjectsList({ b, compact = false }: { b: Extract<Block, { type:
                     </a>
                   )}
                   {/* на паузе дата не важна: вместо неё — почему серая */}
-                  {r.paused && <span className="projects-pause">{t('на паузе', 'paused')}</span>}
-                  {r.at && !r.paused && (
+                  {r.gone ? (
+                    <span className="projects-pause">{t('проект удалён', 'project deleted')}</span>
+                  ) : (
+                    r.paused && <span className="projects-pause">{t('на паузе', 'paused')}</span>
+                  )}
+                  {r.at && !r.paused && !r.gone && (
                     <span title={`${t('Когда поставлена эта версия', 'When this version was installed')}: ${fmtWhen(r.at, lang === 'en' ? 'en' : 'ru')}`}>
                       {/* в узкой колонке виджета — только день, а сегодня — время */}
                       {compact ? (sameDay(new Date(r.at), new Date()) ? fmtTime(r.at) : fmtDay(r.at, lang === 'en' ? 'en' : 'ru')) : fmtWhen(r.at, lang === 'en' ? 'en' : 'ru')}
@@ -104,8 +110,13 @@ export function ProjectsList({ b, compact = false }: { b: Extract<Block, { type:
                   )}
                 </span>
               </span>
-              <span className="projects-ver" title={r.paused ? t('На паузе: обновления этот проект пропускают', 'Paused: updates skip this project') : old ? t(`есть новее: ${info.latest}`, `newer one: ${info.latest}`) : t('последняя версия', 'the latest version')}>
-                {r.version ?? t('из папки', 'from folder')}
+              {typeof r.score === 'number' && (
+                <span className={`projects-score${r.score < 9 ? ' is-low' : ''}`} title={t('Послушность за 14 дней, из десяти: считается по твоим «опять» и по готовому, которое вернулось. Цель — девять', 'Obedience in 14 days, out of ten: counted from your “again” and from done work that came back. The goal is nine')}>
+                  {String(r.score).replace('.', lang === 'en' ? '.' : ',')}
+                </span>
+              )}
+              <span className="projects-ver" title={r.gone ? t('Папки проекта больше нет', 'The project folder is gone') : r.paused ? t('На паузе: обновления этот проект пропускают', 'Paused: updates skip this project') : old ? t(`есть новее: ${info.latest}`, `newer one: ${info.latest}`) : t('последняя версия', 'the latest version')}>
+                {r.gone ? '—' : r.version ?? t('из папки', 'from folder')}
                 {old && info.latest && <em>→ {info.latest}</em>}
               </span>
             </li>

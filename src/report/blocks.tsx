@@ -26,7 +26,8 @@ export function Inline({ text }: { text: string }) {
   while ((m = re.exec(text))) {
     if (m.index > last) parts.push(text.slice(last, m.index));
     const tok = m[0];
-    if (tok.startsWith('**')) parts.push(<strong key={i++}>{tok.slice(2, -2)}</strong>);
+    // внутри жирного — та же разметка: **[Открыть сайт](https://…)** стоял сырым текстом (журнал проекта студии, 14.12.2026)
+    if (tok.startsWith('**')) parts.push(<strong key={i++}><Inline text={tok.slice(2, -2)} /></strong>);
     else if (tok.startsWith('`')) parts.push(looksLikePath(tok.slice(1, -1)) ? <FilePath key={i++} p={tok.slice(1, -1)} quiet /> : <code key={i++}>{tok.slice(1, -1)}</code>);
     else if (tok.startsWith('[')) {
       const mm = /\[([^\]]+)\]\(([^)]+)\)/.exec(tok)!;
@@ -957,7 +958,7 @@ function Piece({ b }: { b: Extract<Block, { type: 'piece' }> }) {
   const t = useT();
   return (
     <figure className="piece">
-      <iframe className="piece-frame" title={b.caption || t('Кусок Экрана', 'A piece of Ekran')} src={b.part ? `/?shot=1&embed=1&part=${encodeURIComponent(b.part)}#/` : `/?shot=1&embed=1&only=${(b.bubbles ?? []).map(encodeURIComponent).join(',')}#/`} style={{ height: b.height ?? (b.part === 'my-claude' ? 640 : b.part === 'brand' ? 76 : b.part === 'action-plate' ? 170 : b.part === 'audio-menu' ? 270 : 260) }} tabIndex={-1} />
+      <iframe className="piece-frame" title={b.caption || t('Кусок Экрана', 'A piece of Ekran')} src={b.part ? `/?shot=1&embed=1&part=${encodeURIComponent(b.part)}#/` : `/?shot=1&embed=1&only=${(b.bubbles ?? []).map(encodeURIComponent).join(',')}#/`} style={{ height: b.height ?? (b.part === 'my-claude' ? 640 : b.part === 'brand' ? 76 : b.part === 'action-plate' ? 170 : b.part === 'audio-menu' ? 270 : b.part === 'group-accept' ? 340 : 260) }} tabIndex={-1} />
       {b.caption && <figcaption className="play-cap">{b.caption}</figcaption>}
     </figure>
   );

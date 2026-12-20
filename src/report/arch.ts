@@ -149,6 +149,8 @@ export interface Said {
   text: string;
   /** Комментарий с экрана или из чата; у слов из сообщения его нет. */
   comment?: Comment;
+  /** Сообщение чата с теми же словами (комментарий «сказано в чате» в паре с сообщением): ответ мог сослаться на него. */
+  msg?: string;
 }
 export interface Round {
   n: number;
@@ -187,7 +189,10 @@ export function roundsOf(bubble: Bubble, report: Report | undefined, comments: C
   const userComments = mine.filter((c) => c.author === 'user');
   const sorted = [...messages].sort((a, b) => +new Date(a.at) - +new Date(b.at));
   // Слова из сообщений чата, привязанные к этому пузырю.
+  // Записи не от пользователя (журнал разработчику, замечание из проекта, файл друга — foreign) его словами не показываем:
+  // запись другого чата стояла в «Разговоре» с подписью «Ты» (пузырь logic-audit, 18.12)
   const spoken = sorted
+    .filter((m) => !(m as { foreign?: boolean }).foreign)
     .map((m) => ({ m, fs: m.fragments.filter((f) => f.bubble === bubble.id) }))
     .filter((x) => x.fs.length)
     .map((x) => ({ key: x.m.id, at: x.m.at, text: x.fs.map((f) => fragmentText(x.m, f)).join(' … '), used: false }));
@@ -201,7 +206,7 @@ export function roundsOf(bubble: Bubble, report: Report | undefined, comments: C
       const apart = pair && userComments.some((o) => o !== c && +new Date(o.at) > +new Date(pair.at) && +new Date(o.at) < +new Date(c.at));
       if (pair && !apart) {
         pair.used = true;
-        said.push({ key: c.id, at: pair.at, text: pair.text, comment: c });
+        said.push({ key: c.id, at: pair.at, text: pair.text, comment: c, msg: pair.key });
         continue;
       }
     }
@@ -246,6 +251,24 @@ export function roundsOf(bubble: Bubble, report: Report | undefined, comments: C
     answered = true;
   }
   return rounds;
+}
+
+/**
+ * Где в отчёте ответ на эти его слова (пузырь one-answer-place). Ответов Claude в «Разговоре» нет: наведение на его сообщение
+ * подсвечивает части отчёта, которые на него отвечают. Сначала — части со связью to на эти слова; связи нет —
+ * всё, что Claude дописал и поправил в этом заходе, кроме частей, которые отвечают на другие его слова.
+ */
+export function answerBlocks(report: Report | undefined, r: Round, s: Said): string[] {
+  if (!report) return [];
+  const keys = [s.key, s.msg].filter(Boolean) as string[];
+  const direct = report.blocks.filter((b) => b.to?.some((k) => keys.includes(k))).map((b) => b.id);
+  if (direct.length) return direct;
+  const others = new Set(r.said.flatMap((x) => [x.key, x.msg]).filter((k): k is string => !!k && !keys.includes(k)));
+  const ids = [...r.added, ...r.changed.filter((x) => !r.added.includes(x))];
+  return ids.filter((id) => {
+    const b = report.blocks.find((x) => x.id === id);
+    return !!b && b.type !== 'needs' && !b.to?.some((k) => others.has(k));
+  });
 }
 
 /* ───────────── лента: итог сверху, под ним карточки по заходам ───────────── */

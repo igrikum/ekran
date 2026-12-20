@@ -7,6 +7,7 @@
  */
 import { forceCollide, forceLink, forceManyBody, forceSimulation, type Simulation } from 'd3-force';
 import { clamp, hash01 } from '../lib';
+import { packGroups } from './pack';
 
 export interface NodeIn {
   id: string;
@@ -284,11 +285,18 @@ export class Engine {
       });
     if (keep) this.placeFresh(cs, had);
     else {
+      const was = new Map(cs.map((c) => [c, { x: c.x, y: c.y }]));
       this.placeClusters(cs);
       for (const c of cs) {
         c.hx = c.gx = c.x;
         c.hy = c.gy = c.y;
         c.R0 = c.R;
+        // Группа, которая уже стояла на экране, к новому месту едет целиком со своими пузырями, а не перескакивает:
+        // соседка похудела — остальные плавно подъезжают к ней (пузырь graph-gaps).
+        if (!firstTime && had.has(c.key) && !this.reduced) {
+          c.x = was.get(c)!.x;
+          c.y = was.get(c)!.y;
+        }
       }
     }
     // группа исчезла из данных (её соединили с другой или последний пузырь ушёл) — её свет догорает, а не пропадает в кадр
@@ -700,9 +708,24 @@ export class Engine {
     // Новая группа без своего места встаёт по кругу и отодвигается от стоящих, чтобы не лечь на них.
     const fixed = cs.filter((c) => c.pos);
     if (!fixed.length) return;
+    // Круг считается вокруг нуля, а места человека — где он их поставил (у него они далеко от нуля). Новая группа вставала
+    // на круг у нуля и оказывалась за тысячи точек от остальных. Теперь круг сдвигается туда, где стоят поставленные руками.
+    let ox = 0;
+    let oy = 0;
     for (const c of fixed) {
-      c.x = c.pos!.x * sign;
-      c.y = c.pos!.y;
+      ox += c.pos!.x * sign - c.x;
+      oy += c.pos!.y - c.y;
+    }
+    ox /= fixed.length;
+    oy /= fixed.length;
+    for (const c of cs) {
+      if (c.pos) {
+        c.x = c.pos.x * sign;
+        c.y = c.pos.y;
+      } else {
+        c.x += ox;
+        c.y += oy;
+      }
     }
     for (const c of cs) {
       if (c.pos) continue;
@@ -722,35 +745,15 @@ export class Engine {
         if (!moved) break;
       }
     }
-    // Поставленные руками группы растут: в них добавляются пузыри. Раньше они так и стояли на своих местах — и наезжали
-    // друг на друга (пузыри одной ложились на название соседней). Теперь любые две группы расступаются ровно настолько,
-    // чтобы между ними остался зазор; поставленная руками сдвигается меньше, чем стоящая по кругу.
-    for (let it = 0; it < 160; it++) {
-      let moved = false;
-      for (let i = 0; i < cs.length; i++) {
-        for (let j = i + 1; j < cs.length; j++) {
-          const a = cs[i];
-          const b = cs[j];
-          if ((a.drop && a.pos) || (b.drop && b.pos)) continue;
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const d = Math.hypot(dx, dy) || 1;
-          const min = rad(a) + rad(b) + SPREAD_GAP;
-          if (d >= min - 0.5) continue;
-          const push = min - d;
-          // кто двигается: поставленная руками — вдвое неохотнее; крупная — неохотнее мелкой
-          const ka = (a.pos ? 1 : 2) / rad(a);
-          const kb = (b.pos ? 1 : 2) / rad(b);
-          const wa = ka / (ka + kb);
-          a.x -= (dx / d) * push * wa;
-          a.y -= (dy / d) * push * wa;
-          b.x += (dx / d) * push * (1 - wa);
-          b.y += (dy / d) * push * (1 - wa);
-          moved = true;
-        }
-      }
-      if (!moved) break;
-    }
+    // Поставленные руками группы растут и худеют: пузыри приходят и уходят на Изнанку. Раньше они только расступались,
+    // а сойтись обратно не умели: группы похудели, места остались прежними, и между ними зияли дыры (пузырь graph-gaps).
+    // Теперь места человека задают только порядок (кто левее, кто выше), а стоят группы всегда вплотную, с одним зазором.
+    const pts = cs.map((c) => ({ x: c.x, y: c.y, r: rad(c) }));
+    packGroups(pts, 64); // тот же зазор, что у расстановки по кругу
+    cs.forEach((c, i) => {
+      c.x = pts[i].x;
+      c.y = pts[i].y;
+    });
   }
 
   /* ───────────── группу двигают за название ───────────── */
@@ -898,7 +901,12 @@ export class Engine {
   moveCluster(key: string, dx: number, dy: number) {
     const c = this.clusters.find((x) => x.key === key);
     if (!c) return;
-    if (this.held?.key !== key) this.held = { key, dx: c.cx - c.x, dy: c.cy - c.y, tx: c.x, ty: c.y };
+    if (this.held?.key !== key) {
+      this.held = { key, dx: c.cx - c.x, dy: c.cy - c.y, tx: c.x, ty: c.y };
+      // схватили на ходу (группа ещё ехала к своему месту) — дальше её ведёт только рука
+      c.hx = c.gx = c.x;
+      c.hy = c.gy = c.y;
+    }
     // рука задаёт цель, а группа догоняет её каждый кадр — целиком, вместе с названием и подсветкой
     this.held.tx += dx / this.cam.k;
     this.held.ty += dy / this.cam.k;

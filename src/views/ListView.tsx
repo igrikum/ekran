@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, Reorder, useDragControls } from 'motion/react';
 import { actions, set, useStore, useT } from '../store';
-import { asleep, bubbleHue, dueInfo, blockersOf, changesSince, claudeTurn, fmtDay, fmtTime, fmtWhen, groupId, groupOf, groupsOf, plural, queueOf, remindWhen, stepsOf } from '../lib';
+import { asleep, bubbleHue, dueInfo, blockersOf, changesSince, claudeTurn, fmtDay, fmtTime, fmtWhen, groupId, groupOf, groupsOf, plural, offQueueOf, queueOf, remindWhen, stepsOf } from '../lib';
 import type { Bubble, Graph } from '../types';
 import { Icon } from '../ui/Icon';
 import { StatusGlyph } from '../ui/status';
@@ -54,7 +54,8 @@ export function ListView() {
   const reports = useStore((s) => s.data.reports);
   // «Вид» → порядок списка (решение 244)
   const listSort = useStore((s) => s.listSort) as ListSort;
-  const turn = useMemo(() => claudeTurn(graph, reports, comments), [graph, reports, comments]);
+  const msgs = useStore((s) => s.data.messages);
+  const turn = useMemo(() => claudeTurn(graph, reports, comments, msgs), [graph, reports, comments, msgs]);
   const spots = useMemo(() => queueOf(graph, turn), [graph, turn]);
 
   const fresh = useMemo(() => new Set(changesSince(graph, comments, since, lang, acks, unread).map((c) => c.bubble.id)), [graph, comments, since, lang, acks, unread]);
@@ -131,8 +132,10 @@ export function ListView() {
       { key: 'done', title: t('Готово — прими', 'Done — accept'), hint: t('Посмотри и нажми «Принять»: пузырь уйдёт на Изнанку', 'Review and press Accept: the bubble moves to the Underside'), color: 'var(--ok)', rows: live.filter((b) => b.status === 'done' && !turn.has(b.id)).sort(own('done', byWeight)), action: 'acceptAll' as const },
       { key: 'working', title: t('В работе', 'In progress'), color: 'var(--work)', rows: live.filter((b) => b.status === 'working' && !heldIds.has(b.id)).sort(own('working', byWeight)) },
       // очередь — в том порядке, в каком Claude возьмёт; перенос строки меняет порядок
-      { key: 'ready', title: t('Очередь', 'Queue'), hint: t('Claude берёт по порядку. Перенеси строку — поменяешь порядок', 'Claude takes them in order. Drag a row to reorder'), color: 'var(--info)', rows: live.filter((b) => b.status === 'new' && !heldIds.has(b.id) && !turn.has(b.id) && !idleStep(b)).sort((a, b) => (n(a) === n(b) ? 0 : n(a) - n(b)) || byWeight(a, b)) },
+      { key: 'ready', title: t('Очередь', 'Queue'), hint: t('Claude берёт по порядку. Перенеси строку — поменяешь порядок', 'Claude takes them in order. Drag a row to reorder'), color: 'var(--info)', rows: live.filter((b) => b.status === 'new' && !heldIds.has(b.id) && !turn.has(b.id) && !idleStep(b) && !offQueueOf(graph, b)).sort((a, b) => (n(a) === n(b) ? 0 : n(a) - n(b)) || byWeight(a, b)) },
       { key: 'held', title: t('Ждут другой пузырь', 'Waiting on another bubble'), rows: held.sort(byWeight) },
+      // сами не возьмутся: ты остановил, цель на паузе, ждут внешнего (пузырь logic-audit) — раньше стояли в «Очереди»
+      { key: 'off', title: t('Стоят', 'Standing'), hint: t('Claude их сам не возьмёт: ты остановил, цель на паузе или ждут внешнего', 'Claude won’t take these by itself: you stopped them, the goal is paused, or they wait for something outside'), color: 'var(--ink-3)', rows: live.filter((b) => b.status === 'new' && !heldIds.has(b.id) && !turn.has(b.id) && !idleStep(b) && !!offQueueOf(graph, b)).sort(byWeight) },
       // шаги цели, которую ещё не запустили или поставили на паузу (решение 257): ни «можно брать», ни очередь — ждут кнопки «Запустить» в цели
       { key: 'goalwait', title: t('Ждут запуска цели', 'Waiting for their goal to start'), hint: t('Шаги пойдут сами, когда в цели нажмут «Запустить»', 'The steps run once their goal is started'), rows: live.filter((b) => idleStep(b) && !turn.has(b.id)) },
       ...later,

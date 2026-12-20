@@ -66,6 +66,10 @@ export interface Bubble {
   noButtons?: string;
   /** Чей ход держит задачу «в работе» (номер чата): конец хода другого чата её не сбрасывает, пока по ней есть движение (решение 351). */
   workSid?: string;
+  /** «Новая» с заметкой Claude — ждёт внешнего (очередь генерации, лимит сервиса): чего, когда, какой чат (пузырь side-chat-many). Сторож такую не зовёт «бери». */
+  waitsFor?: { why: string; at: string; sid?: string };
+  /** Человек остановил задачу («стоп», пауза цели): сама не берётся, сторож не будит, пока её не вернут в работу (пузырь logic-audit). */
+  stopped?: { at: string; why: string };
   pinned?: boolean;
   /** Куда человек перетащил виджет: левый верхний угол в долях экрана. Нет — виджет стоит в колонке слева. */
   pinAt?: { x: number; y: number };
@@ -101,6 +105,15 @@ export interface Bubble {
   parallel?: boolean;
   /** Программа сама нашла поломку (screen selfcheck) и завела этот пузырь. На графе он красный. */
   alarm?: boolean;
+  /** Жалоба пришла из проекта (пузырь honest-done): «готово» здесь — «починено здесь» (state here), пока в каждом проекте
+   *  жалобы не проверено после выпуска (screen reached) — тогда «дошло до тебя» (yours). held — неделю спустя: держится ли. */
+  reach?: {
+    state: 'here' | 'yours';
+    projects: string[];
+    at: string;
+    seen?: { project: string; version: string; what: string; at: string }[];
+    held?: { at: string; ok: boolean; msg?: string; bubble?: string };
+  };
   /** Пузырь-урок из обучения: номер урока. Кладёт команда screen tutorial. */
   lesson?: number;
   /** widget — пузырь был закреплён, когда уходил с графа (или закреплён уже там): его виджет остаётся на экране */
@@ -192,6 +205,9 @@ interface BlockBase {
   under?: string;
   /** Слова пользователя, на которые отвечает сноска. */
   ask?: string;
+  /** На какие его слова отвечает эта часть: id комментария (c-…) или сообщения (m-…). Наведение на эти слова в «Разговоре»
+   *  подсвечивает часть (пузырь one-answer-place). Ставит Claude полем to в дописке или команда comment --reply. */
+  to?: string[];
   /** Как блок выглядел, когда пользователь читал его в прошлый раз (хранит команда report при --rewrite). */
   prev?: { at: string; block: Block };
   level?: Detail;
@@ -253,7 +269,7 @@ export type Block =
   | (BlockBase & { type: 'play'; src: string; caption?: string; height?: number })
   // кусок Экрана (решение 292): в ответе — сами пузыри из кода Экрана, одни, без остального экрана
   /** Кусок Экрана (решение 292): названные пузыри — или часть шапки: окно «Мой Claude» (part: 'my-claude'), панель «Claude сейчас» (part: 'brand'). */
-  | (BlockBase & { type: 'piece'; bubbles?: string[]; part?: 'my-claude' | 'brand' | 'action-plate' | 'action-plate-chat' | 'audio-menu'; caption?: string; height?: number })
+  | (BlockBase & { type: 'piece'; bubbles?: string[]; part?: 'my-claude' | 'brand' | 'action-plate' | 'action-plate-chat' | 'audio-menu' | 'group-accept'; caption?: string; height?: number })
   /** Живой кусок настоящего Экрана (решение 254): копия на копии данных, адрес только на этом компьютере. */
   | (BlockBase & { type: 'live'; src: string; caption?: string; height?: number })
   /** Мои проекты с Экраном (пузырь projects-widget): живой список подключённых проектов и их версий, Экран берёт его сам.

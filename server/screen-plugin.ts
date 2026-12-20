@@ -20,6 +20,7 @@ import { myClaude } from './my-claude';
 import { projectsInfo } from './projects';
 import { forecast, readUsage } from '../screen/tools/claude-usage.mjs';
 import { builtStamp, sourceStamp } from '../screen/tools/build.mjs';
+import { openQsOf } from '../src/lib';
 
 const MIME: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
@@ -262,6 +263,19 @@ export function screenData(): Plugin {
     for (const k of fileCache.keys()) if (k.startsWith(prefix) && !seen.has(k)) fileCache.delete(k);
     return files.map((f) => ({ f, c: cachedJson(f) }));
   };
+  /** Открытый вопрос пузыря, чей вариант стоит в начале слов человека: «Переделать. ещё 2…» → вопрос с вариантом «Переделать». Один такой — его id. */
+  const answerByOption = (bubbleId: string, text: string, list: any[]): string | null => {
+    const r = readJson<any>(path.join(dir(), 'reports', `${bubbleId}.json`), null);
+    const qs = (r?.blocks ?? []).filter((b: any) => b?.type === 'needs').flatMap((b: any) => b.items ?? []);
+    const answered = new Set(list.filter((x: any) => x?.bubbleId === bubbleId && x.author === 'user').flatMap((x: any) => (x.answerTo ? [x.answerTo, ...(x.answersAlso ?? [])] : [])));
+    const norm = (v: string) => v.toLowerCase().replace(/ё/g, 'е').replace(/[«»"“”„.,!?:;()…—–-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const said = norm(text);
+    const hits = qs.filter((q: any) => q?.id && !q.dropped && !answered.has(q.id) && (q.options ?? []).some((o: any) => {
+      const w = norm(String(o ?? ''));
+      return w.length >= 2 && (said === w || said.startsWith(w + ' '));
+    }));
+    return hits.length === 1 ? String(hits[0].id) : null;
+  };
   const heavyParts = (): Record<'graph' | 'messages' | 'reports' | 'comments', Part> => {
     const memo = (name: string, sigs: string[], build: () => { text: string; problems: string[] }): Part => {
       const r = rev(sigs);
@@ -362,7 +376,7 @@ export function screenData(): Plugin {
         /* привязок нет */
       }
       // чат, который полчаса ничего не делал, не работает — значок «чат работает» гаснет (пузырь stale-work)
-      if (Array.isArray(raw)) for (const c of raw) if (c?.bubble && Date.now() - +new Date(c.at) < 30 * 60 * 1000 && !(c.idle && +new Date(c.idle) >= +new Date(c.at))) helpers.push({ id: `chat:${c.session}`, bubble: c.bubble, title: c.title, at: c.at, chat: true, app: side.find((x) => x.bubble === c.bubble)?.app });
+      if (Array.isArray(raw)) for (const c of raw) if (c?.bubble && Date.now() - +new Date(c.at) < 30 * 60 * 1000 && !(c.idle && +new Date(c.idle) >= +new Date(c.at))) helpers.push({ id: `chat:${c.session}`, bubble: c.cur && (c.cur === c.bubble || (Array.isArray(c.more) && c.more.includes(c.cur))) ? c.cur : c.bubble, title: c.title, at: c.at, chat: true, app: side.find((x) => x.bubble === c.bubble)?.app });
     } catch {
       /* отдельных чатов нет */
     }
@@ -427,6 +441,16 @@ export function screenData(): Plugin {
       version = n(pin?.version) ?? 0;
       versionFrom = n(pin?.prev);
       if (version) versionKind = 'shelf';
+      // update записал новую версию, а запуск остался на старой папке (в новой нет пакетов; пузырь logic-audit-5):
+      // называем ту, что правда работает, — иначе страница говорила «v64», работая на v62
+      if (typeof pin?.dir === 'string' && path.resolve(pin.dir) !== path.resolve(root)) {
+        const real = n(path.basename(path.resolve(root)));
+        if (real && real !== version) {
+          console.warn(`[экран] отметка версии ${pin.version}, а работает ${path.basename(root)}: в ${pin.dir} нет пакетов, запуск остался на прежней папке`);
+          versionFrom = undefined;
+          version = real;
+        }
+      }
     } catch {
       /* экран не подключён к проекту */
     }
@@ -478,7 +502,18 @@ export function screenData(): Plugin {
       // у каждого окна — прогноз «при таком темпе хватит до …» по истории процентов (пузырь find-limit-forecast)
       if (u?.plan?.windows?.length && u.planAt) plan = { name: u.plan.name ?? null, at: u.planAt, source: u.planSource === 'cli' ? 'cli' : 'app', windows: u.plan.windows.map((w) => ({ ...w, ends: forecast(w, { at: u.planAt, hist: u.hist }) })) };
     }
-    return { state, settings, helpers, now: nowLine, perm, plan, update, touched, watch, rules, problems, serverTime: new Date().toISOString(), boot: `${BOOT}:${pageStamp() || 'dev'}`, version, versionKind, ...(versionFrom ? { versionFrom } : {}) };
+    // Версия файлов, положенных командой media: при том же имени браузер не покажет старое видео из памяти —
+    // адрес файла получает ?v=<время правки и размер> (пузырь media-big, 19.12.2026)
+    const mediaVer: Record<string, string> = {};
+    for (const name of Object.keys(safe(path.join(dir(), 'media', '.from.json'), {} as Record<string, unknown>) ?? {}).slice(0, 5000)) {
+      try {
+        const st = fs.statSync(path.join(dir(), 'media', name));
+        mediaVer[name] = `${Math.round(st.mtimeMs).toString(36)}${st.size.toString(36)}`;
+      } catch {
+        /* файла уже нет */
+      }
+    }
+    return { state, settings, helpers, now: nowLine, perm, plan, update, touched, watch, rules, mediaVer, problems, serverTime: new Date().toISOString(), boot: `${BOOT}:${pageStamp() || 'dev'}`, version, versionKind, ...(versionFrom ? { versionFrom } : {}) };
   };
 
   const send = (res: ServerResponse, code: number, body: unknown) => {
@@ -680,10 +715,13 @@ export function screenData(): Plugin {
       const to = on ? 'working' : 'new';
       b.history = b.history ?? [];
       if (b.status !== to) {
-        b.history.push({ at: now, type: 'status', from: b.status, to, by: 'user', note });
+        // пауза — «не трогай», а не «возьмись» (пузырь logic-audit): сторож её не будит, сама она не берётся
+        b.history.push({ at: now, type: 'status', from: b.status, to, by: 'user', note, ...(on ? {} : { stop: true }) });
         b.status = to;
         delete b.needs;
       }
+      if (on) delete b.stopped;
+      else b.stopped = { at: now, why: note };
       b.updatedAt = g.updatedAt = now;
       writeJson(graphFile, g);
     };
@@ -696,6 +734,53 @@ export function screenData(): Plugin {
       b.updatedAt = now;
       g.updatedAt = now;
       writeJson(graphFile, g);
+    };
+    /**
+     * «Принять» одну задачу — одно и то же для кнопки у пузыря (archive) и для всей группы разом (acceptGroup, пузырь group-accept):
+     * пузырь уходит на Изнанку с той же записью в истории, ничего больше не ждёт и не держит фокус дня, шаги цели уходят с ней.
+     * Возвращает то, что нужно вернуть при отмене.
+     */
+    type Accepted = { needs?: string; focus: any; pilot: any };
+    const acceptOne = (g: any, b: any, reason?: string): Accepted => {
+      if (b.status === 'done') {
+        const left = stepsLeft(g, b.id);
+        if (left) throw new Error(left);
+      }
+      const saved: Accepted = { needs: b.needs, focus: null, pilot: null };
+      b.archived = { at: now, by: 'user', ...(reason ? { reason } : {}), ...(b.pinned ? { widget: true } : {}) };
+      b.history = b.history ?? [];
+      b.history.push({ at: now, type: 'archived', by: 'user' });
+      // как в команде archive: убранный пузырь ничего не ждёт и не держит на себе фокус дня
+      delete b.needs;
+      if (g.focus?.id === b.id) {
+        saved.focus = g.focus;
+        g.focus = null;
+      }
+      if (b.autopilot?.on) {
+        saved.pilot = { ...b.autopilot };
+        b.autopilot.on = false;
+      }
+      const why = b.status === 'done' ? T('принята цель', 'goal accepted') : T('убрана цель', 'goal removed');
+      for (const st of g.bubbles.filter((x: any) => x.goal === b.id && !x.archived)) {
+        st.archived = { at: now, by: 'user', reason: why };
+        (st.history ??= []).push({ at: now, type: 'archived', by: 'user', note: why });
+      }
+      afterStep(g, b.goal);
+      return saved;
+    };
+    /** Отмена «Принять»: только своё — если пузырь с тех пор вернули и убрали заново (например, Claude — с причиной), это уже не наше действие. */
+    const unacceptOne = (g: any, b: any, saved: Accepted) => {
+      if (!b.archived || b.archived.at !== now || b.archived.by !== 'user') throw new Error('с пузырём с тех пор что-то сделали — отменить нельзя');
+      delete b.archived;
+      b.history = (b.history ?? []).filter((e: any) => !(e.at === now && e.type === 'archived'));
+      if (saved.needs) b.needs = saved.needs;
+      if (saved.focus && !g.focus) g.focus = saved.focus;
+      if (saved.pilot) b.autopilot = saved.pilot;
+      // шаги, ушедшие вместе с целью, возвращаются вместе с ней
+      for (const st of g.bubbles.filter((x: any) => x.goal === b.id && x.archived?.at === now)) {
+        delete st.archived;
+        st.history = (st.history ?? []).filter((e: any) => !(e.at === now && e.type === 'archived'));
+      }
     };
     /**
      * Группы становятся темами (решение 209). Пока тем нет, пузыри собраны по виду работы, и руками группы не двигаются.
@@ -807,11 +892,15 @@ export function screenData(): Plugin {
         const quote = hideSecrets(String(a.quote ?? '').replace(/\s+/g, ' ').trim()).slice(0, 600);
         const file = path.join(dir(), 'comments.json');
         const list = readJson<any[]>(file, []);
+        // Написал своими словами, а слова начинаются с варианта открытого вопроса («переделать. ещё 2 итерации» при «Беру /
+        // Переделать»): это и есть ответ. Раньше такие слова ложились простым комментарием, вопрос висел, Claude ставил ему
+        // keep, и человек видел, что его действие проигнорировали (проект с роликами, 19.12.2026).
+        const optionHit = !a.answerTo && text ? answerByOption(String(a.bubbleId), text, list) : null;
         const c = {
           id: uid('c'),
           bubbleId: String(a.bubbleId),
           ...(a.blockId ? { blockId: String(a.blockId) } : {}),
-          ...(a.answerTo ? { answerTo: String(a.answerTo) } : {}),
+          ...(a.answerTo ? { answerTo: String(a.answerTo) } : optionHit ? { answerTo: optionHit } : {}),
           // пришло кнопкой «Взять» из сценки в отчёте: Claude видит, что это не набранные слова (обзор 30.11)
           ...(a.via === 'play' ? { via: 'play' } : {}),
           author: 'user',
@@ -827,6 +916,21 @@ export function screenData(): Plugin {
         if (typeof a.answerTo === 'string' && a.answerTo.startsWith('q-ap-')) {
           if (/^(Запустить|Продолжить|Start|Continue)$/i.test(text)) setAutopilot(String(a.bubbleId), true, T('Автопилот запущен', 'Autopilot started'));
           else if (/^(Пауза|Pause)$/i.test(text)) setAutopilot(String(a.bubbleId), false, T('Автопилот на паузе', 'Autopilot paused'));
+        }
+        // «Одобрить» план кнопкой: итог «план из N шагов — начну, когда одобришь» больше не правда — меняется сразу, а не когда
+        // Claude сменит статус (то же делает freshPlanTldr в screen.mjs; logic-audit-4). Свой итог (--tldr) не трогаем.
+        let planWas: string | null = null;
+        if (typeof a.answerTo === 'string' && a.answerTo.startsWith('q-plan-') && /^(Одобрить|Approve)$/i.test(text)) {
+          const rf = path.join(dir(), 'reports', `${a.bubbleId}.json`);
+          const r = readJson<any>(rf, null);
+          if (r && /^(план из \d+ шагов — начну, когда одобришь\.|a plan of \d+ steps — I will start once you approve\.)$/.test(String(r.tldr ?? '').trim())) {
+            const n = (r.blocks ?? []).find((x: any) => x?.type === 'timeline' && /^(План|Plan)$/.test(x.title ?? ''))?.items?.length ?? 0;
+            planWas = r.tldr;
+            r.tldr = n ? T(`план из ${n} шагов одобрен — иду по шагам.`, `the plan of ${n} steps is approved — working through the steps.`) : T('план одобрен — иду по шагам.', 'the plan is approved — working through the steps.');
+            r.updatedAt = now;
+            (r.log ??= []).push({ at: now, what: T('План одобрен', 'The plan is approved'), changed: [] });
+            writeJson(rf, r);
+          }
         }
         // Написал своими словами в пузыре с Изнанки — разговор открыт заново: пузырь возвращается на граф.
         // Статус не трогаем: с непрочитанным сообщением он и так показывает «Ты ответил», а после ответа Claude — свой прежний.
@@ -850,6 +954,16 @@ export function screenData(): Plugin {
           if (!mine) return;
           if (mine.read) throw new Error('Claude уже прочитал этот комментарий — отменить нельзя. Напиши, что передумал.');
           writeJson(file, cur.filter((x) => x.id !== c.id));
+          // «Одобрить» отменено — итог плана снова «начну, когда одобришь», если с отчётом с тех пор ничего не делали
+          if (planWas) {
+            const rf = path.join(dir(), 'reports', `${c.bubbleId}.json`);
+            const r = readJson<any>(rf, null);
+            if (r && r.updatedAt === now) {
+              r.tldr = planWas;
+              if (r.log?.at(-1)?.at === now) r.log.pop();
+              writeJson(rf, r);
+            }
+          }
           // сообщение отменено — пузырь, который оно вернуло, уходит обратно, если с ним больше ничего не делали
           if (back) {
             const g = readJson<any>(graphFile, null);
@@ -972,6 +1086,9 @@ export function screenData(): Plugin {
           b.history = b.history ?? [];
           b.history.push({ at: now, type: 'status', from: b.status, to: a.status, by: 'user', ...(a.note ? { note: a.note } : {}) });
           b.status = a.status;
+          // человек сам сменил статус — его прежний «стоп» больше не действует (пузырь logic-audit)
+          delete b.stopped;
+          if (a.status !== 'new') delete b.waitsFor;
           // Кнопка и команда делают одно и то же (обзор 30.11): пузырь больше не ждёт — строка «что нужно от тебя» снимается
           if (a.status !== 'waiting' && a.status !== 'blocked' && b.needs) {
             needsWas = b.needs;
@@ -1021,53 +1138,70 @@ export function screenData(): Plugin {
         // цель с шагами (решение 255): пока шаги не готовы, цель не принять — иначе шаги остаются сиротами;
         // приняли цель — её готовые шаги уходят на Изнанку вместе с ней
         // Принять (готовую) цель можно, только когда готовы шаги. Убрать незаконченную цель (отмена) можно всегда — шаги уходят с ней.
-        let pilot: any = null;
-        let archNeeds: string | undefined;
-        let archFocus: any = null;
+        let saved: Accepted | null = null;
         withBubble((b, g) => {
-          if (b.status === 'done') {
-            const left = stepsLeft(g, b.id);
-            if (left) throw new Error(left);
-          }
-          b.archived = { at: now, by: 'user', ...(a.reason ? { reason: a.reason } : {}), ...(b.pinned ? { widget: true } : {}) };
-          b.history = b.history ?? [];
-          b.history.push({ at: now, type: 'archived', by: 'user' });
-          // как в команде archive: убранный пузырь ничего не ждёт и не держит на себе фокус дня
-          archNeeds = b.needs;
-          delete b.needs;
-          if (g.focus?.id === b.id) {
-            archFocus = g.focus;
-            g.focus = null;
-          }
-          if (b.autopilot?.on) {
-            pilot = { ...b.autopilot };
-            b.autopilot.on = false;
-          }
-          const why = b.status === 'done' ? T('принята цель', 'goal accepted') : T('убрана цель', 'goal removed');
-          for (const st of g.bubbles.filter((x: any) => x.goal === b.id && !x.archived)) {
-            st.archived = { at: now, by: 'user', reason: why };
-            (st.history ??= []).push({ at: now, type: 'archived', by: 'user', note: why });
-          }
-          afterStep(g, b.goal);
+          saved = acceptOne(g, b, a.reason);
         });
-        remember('archive', titleOf(a.id), () =>
-          fix(a.id, (b, g) => {
-            // отменяем только своё: если за это время пузырь вернули и убрали заново (например, Claude — с причиной), это уже не наше действие
-            if (!b.archived || b.archived.at !== now || b.archived.by !== 'user') throw new Error('с пузырём с тех пор что-то сделали — отменить нельзя');
-            delete b.archived;
-            b.history = (b.history ?? []).filter((e: any) => !(e.at === now && e.type === 'archived'));
-            if (archNeeds) b.needs = archNeeds;
-            if (archFocus && !g.focus) g.focus = archFocus;
-            if (pilot) b.autopilot = pilot;
-            // шаги, ушедшие вместе с целью, возвращаются вместе с ней
-            for (const st of g.bubbles.filter((x: any) => x.goal === b.id && x.archived?.at === now)) {
-              delete st.archived;
-              st.history = (st.history ?? []).filter((e: any) => !(e.at === now && e.type === 'archived'));
-            }
-          }),
-          a.id,
-        );
+        remember('archive', titleOf(a.id), () => fix(a.id, (b, g) => unacceptOne(g, b, saved!)), a.id);
         return { ok: true };
+      }
+      case 'acceptGroup': {
+        // «Принять готовые» у группы на графе (пузырь group-accept, просьба друга: «приходится каждую тыкать»):
+        // каждая задача принимается тем же acceptOne, что и кнопкой у пузыря, — история и счёт те же. Экран присылает,
+        // что показал человеку; здесь каждая проверяется заново: принимается только готовая, с отчётом, не шаг живой цели
+        // и не цель с незаконченными шагами. «В работе», «ждёт», без отчёта — остаются на месте.
+        const ids: string[] = Array.isArray(a.ids) ? [...new Set<string>(a.ids.map((x: unknown) => String(x)))].slice(0, 500) : [];
+        if (!ids.length) throw new Error('нечего принимать');
+        const g = readJson<any>(graphFile, null);
+        if (!g) throw new Error('graph.json не найден');
+        const done: { id: string; saved: Accepted }[] = [];
+        const skipped: { id: string; why: string }[] = [];
+        for (const id of ids) {
+          const b = g.bubbles.find((x: any) => x.id === id);
+          const goal = b?.goal ? g.bubbles.find((x: any) => x.id === b.goal) : null;
+          // шаг, чья цель в этом же наборе, уходит вместе с ней (как у кнопки «Принять всё» у цели)
+          if (goal && !goal.archived && ids.includes(goal.id) && goal.status === 'done') continue;
+          const why = !b
+            ? 'нет такой задачи'
+            : b.archived
+              ? 'уже на Изнанке'
+              : b.status !== 'done'
+                ? `не готова (${b.status})`
+                : !fs.existsSync(path.join(dir(), 'reports', `${id}.json`))
+                  ? 'нет отчёта'
+                  : goal && !goal.archived
+                    ? 'шаг цели — примется вместе с целью'
+                    : stepsLeft(g, id);
+          if (why) {
+            skipped.push({ id, why });
+            continue;
+          }
+          done.push({ id, saved: acceptOne(g, b) });
+          b.updatedAt = now;
+        }
+        if (!done.length) throw new Error(`нечего принимать: ${skipped.map((x) => `${x.id} — ${x.why}`).join('; ')}`);
+        g.updatedAt = now;
+        writeJson(graphFile, g);
+        usage(done.map((x) => ({ e: 'accept', b: x.id })));
+        remember('acceptGroup', String(done.length), () => {
+          const cur = readJson<any>(graphFile, null);
+          if (!cur) throw new Error('graph.json не найден');
+          let back = 0;
+          for (const { id, saved } of done) {
+            const b = cur.bubbles.find((x: any) => x.id === id);
+            try {
+              if (b) unacceptOne(cur, b, saved);
+              if (b) b.updatedAt = new Date().toISOString();
+              if (b) back++;
+            } catch {
+              /* с этим пузырём с тех пор что-то сделали — его не трогаем, остальные возвращаем */
+            }
+          }
+          if (!back) throw new Error('с задачами с тех пор что-то сделали — отменить нельзя');
+          cur.updatedAt = new Date().toISOString();
+          writeJson(graphFile, cur);
+        });
+        return { count: done.length, ids: done.map((x) => x.id), skipped };
       }
       case 'restore': {
         // пузырь мог быть сжат в archive.json — тогда сначала возвращаем его в граф
@@ -1099,9 +1233,19 @@ export function screenData(): Plugin {
             }
           b.history = b.history ?? [];
           b.history.push({ at: now, type: 'restored', by: 'user' });
-          if (b.status === 'done') {
-            b.history.push({ at: now, type: 'status', from: 'done', to: 'working', by: 'user' });
-            b.status = 'working';
+          // Кнопка и команда restore делают одно и то же (пузырь logic-audit). Готовая возвращается готовой: «Вернуть» — «покажи
+          // снова», а не «делай заново» (раньше вставала «в работе», и Claude будили «просит взяться»); доделать — «Доделать».
+          // «Ждёт тебя», а чего — не записано: подпись из открытого вопроса, нет вопроса — в очередь, как у команды
+          if ((b.status === 'waiting' || b.status === 'blocked') && !b.needs) {
+            const rep = readJson<any>(path.join(dir(), 'reports', `${b.id}.json`), null);
+            const cm = readJson<any>(path.join(dir(), 'comments.json'), { comments: [] });
+            const q0 = b.status === 'waiting' ? openQsOf(rep ?? undefined, Array.isArray(cm) ? cm : cm.comments ?? [], b.id).open.find((q: any) => !(rep?.blocks ?? []).some((x: any) => x.type === 'needs' && x.items.some((i: any) => i.id === q.id && i.later))) : null;
+            if (q0) b.needs = q0.question;
+            else {
+              b.history.push({ at: now, type: 'status', from: b.status, to: 'new', by: 'screen', note: T('вернулся с Изнанки, а чего ждать от тебя — не записано: в очередь', 'back from the archive, but what it waits for is not written: to the queue') });
+              b.status = 'new';
+              delete b.noButtons;
+            }
           }
         });
         remember('restore', titleOf(a.id), () =>
@@ -1765,6 +1909,71 @@ export function screenData(): Plugin {
       return null;
     }
   };
+  /**
+   * Исходник файла из медиа в папке проекта (пузырь media-vanish, 18.12.2026). Сначала — запись команды media
+   * (media/.from.json), если файл там того же размера. Иначе, если файл положен жёсткой ссылкой, — тот же файл в папке
+   * проекта: обход с пределом (папки с точкой, node_modules и данные экрана пропускаются), ответ помнится.
+   * Нет исходника в папке проекта — null, и меню показывает копию в медиа, как раньше.
+   */
+  const originMemo = new Map<string, string | null>();
+  const mediaOrigin = (name: string, abs: string): string | null => {
+    const top = real(projectRoot());
+    if (!top) return null;
+    const data = real(dir()) ?? dir();
+    const inProject = (x: string) => x.startsWith(top + path.sep) && x !== data && !x.startsWith(data + path.sep);
+    let st: fs.Stats;
+    try {
+      st = fs.statSync(abs);
+    } catch {
+      return null;
+    }
+    const rec = readJson<Record<string, { src?: unknown }>>(path.join(dir(), 'media', '.from.json'), {})?.[name]?.src;
+    if (typeof rec === 'string') {
+      const r = real(rec);
+      try {
+        if (r && inProject(r) && fs.statSync(r).isFile() && fs.statSync(r).size === st.size) return r;
+      } catch {
+        /* исходник пропал — ищем дальше */
+      }
+    }
+    if (st.nlink < 2) return null;
+    const key = `${st.dev}:${st.ino}`;
+    const was = originMemo.get(key);
+    if (was !== undefined && (was === null || fs.existsSync(was))) return was;
+    let found: string | null = null;
+    const until = Date.now() + 1500;
+    let seen = 0;
+    const queue = [top];
+    while (queue.length && !found && seen < 40000 && Date.now() < until) {
+      const d = queue.shift() as string;
+      let list: fs.Dirent[] = [];
+      try {
+        list = fs.readdirSync(d, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const e of list) {
+        seen++;
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) {
+          if (!e.name.startsWith('.') && e.name !== 'node_modules' && p !== data) queue.push(p);
+        } else if (e.isFile() && inProject(p)) {
+          try {
+            const s = fs.statSync(p);
+            if (s.ino === st.ino && s.dev === st.dev) {
+              found = p;
+              break;
+            }
+          } catch {
+            /* файл исчез во время обхода */
+          }
+        }
+      }
+    }
+    // обход не успел — промах не запоминаем: в следующий раз ищем снова
+    if (found || !queue.length) originMemo.set(key, found);
+    return found;
+  };
   /** Путь из отчёта → настоящий путь внутри корня проекта или медиа экрана. null — вне их или файла нет. */
   const resolveFile = (raw: unknown): { abs: string | null; inside: boolean } => {
     let p = String(raw ?? '').trim().replace(/^`|`$/g, '');
@@ -1932,7 +2141,11 @@ export function screenData(): Plugin {
         } catch {
           ok = false;
         }
-        return send(res, 200, ok ? { ok: true, result: { abs } } : { ok: false, error: 'нет такого файла в медиа' });
+        if (!ok || !abs) return send(res, 200, { ok: false, error: 'нет такого файла в медиа' });
+        // Есть исходник в папке проекта — меню показывает и копирует его, а не копию Экрана: копию в скрытой media
+        // легко принять за лишний повтор и убрать в Корзину (так пропали видео в одном из проектов, пузырь media-vanish)
+        const origin = mediaOrigin(name, abs);
+        return send(res, 200, { ok: true, result: { abs: origin ?? abs, ...(origin ? { media: abs } : {}) } });
       }
       if (url === '/api/file/open' && req.method === 'POST') {
         const b = await readBody(req);

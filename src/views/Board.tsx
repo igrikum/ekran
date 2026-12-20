@@ -132,7 +132,8 @@ export function BoardView() {
   const acks = useStore((s) => s.acks);
   const unread = useStore((s) => s.unread);
   const shot = useStore((s) => s.shot);
-  const turn = useMemo(() => (graph ? claudeTurn(graph, reports, comments) : new Set<string>()), [graph, reports, comments]);
+  const msgs = useStore((s) => s.data.messages);
+  const turn = useMemo(() => (graph ? claudeTurn(graph, reports, comments, msgs) : new Set<string>()), [graph, reports, comments, msgs]);
   const fresh = useMemo(() => (graph ? new Set(changesSince(graph, comments, since, lang, acks, unread).map((c) => c.bubble.id)) : new Set<string>()), [graph, comments, since, lang, acks, unread]);
   if (!graph) return null;
   const sleeping = graph.bubbles.filter((b) => !b.archived && b.status !== 'idea' && asleep(b)).length;

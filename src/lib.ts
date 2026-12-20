@@ -24,6 +24,19 @@ export function groupsAsTopics(g: Graph): Group[] {
 }
 /** Задачи группы на лицевом графе — что прячет «Спрятать группу до…» (решение 306): без идей, Изнанки и виджетов. */
 export const groupMembers = (g: Graph, key: string) => g.bubbles.filter((b) => !b.archived && b.status !== 'idea' && !b.pinned && groupId(g, b) === key);
+/**
+ * Готовые задачи группы, которые можно принять разом (пузырь group-accept): готова, с отчётом, не шаг живой цели
+ * (шаг примется вместе с целью), у цели все шаги готовы. «В работе», «ждёт» и без отчёта — не берутся.
+ * Та же мера на сервере (acceptGroup) — там каждая проверяется ещё раз.
+ */
+export const readyIn = (g: Graph, reports: Record<string, unknown>, key: string) =>
+  groupMembers(g, key).filter(
+    (b) =>
+      b.status === 'done' &&
+      !!reports[b.id] &&
+      !(b.goal && g.bubbles.some((x) => x.id === b.goal && !x.archived)) &&
+      stepsOf(g.bubbles, b.id).every((x) => x.status === 'done'),
+  );
 export const groupId = (g: Graph, b: Bubble) => (byTopic(g) ? (b.topic && g.topics!.some((t) => t.id === b.topic) ? b.topic : '') : b.category);
 /** Оттенки статусов (решение 284): синий — в работе и в очереди, оранжевый — ждёт человека, зелёный — готово, красный — заблокировано. Жёлтого нет. */
 export const STATUS_HUE: Partial<Record<Status, number>> = { working: 258, waiting: 52, blocked: 22, done: 152 };
@@ -282,6 +295,26 @@ export const answersOf = (c: Comment): string[] => (c.answerTo ? [c.answerTo, ..
 export const answeredOf = (comments: Comment[], id: string) => new Set(commentsOf(comments, id).filter((c) => c.author === 'user').flatMap(answersOf));
 
 /**
+ * Когда пользователь последний раз написал про пузырь в главном чате: его слова привязаны к пузырю.
+ * В счёт — только сообщения про этот пузырь: письмо про другое чужих вопросов не снимает (проект, 07.12.2026).
+ * Напоминание, которое поставил Claude, — не слова пользователя (пузырь why-new). Один проход по сообщениям на весь список.
+ */
+const wordsBy = new WeakMap<Message[], Map<string, number>>();
+export function chatWordsAt(messages: Message[], bubbleId: string): number {
+  let m = wordsBy.get(messages);
+  if (!m) {
+    m = new Map();
+    for (const x of messages) {
+      if ((x as { foreign?: boolean }).foreign || x.wish || (x as { remind?: unknown }).remind) continue;
+      const at = +new Date(x.at) || 0;
+      for (const f of x.fragments ?? []) if (f?.bubble && at > (m.get(f.bubble) ?? 0)) m.set(f.bubble, at);
+    }
+    wordsBy.set(messages, m);
+  }
+  return m.get(bubbleId) ?? 0;
+}
+
+/**
  * Вопросы, которые пользователь обошёл (замечания из проекта, 07.12.2026, три за день: «если я не ответил на вопросы, что-то пошло
  * не так, и вопрос уже неуместный — зачем ты мне его показываешь»). После вопроса он написал — в чате или в этом пузыре своими
  * словами, — а на вопрос не ответил: вопрос уходит из-под поля ввода. Claude, ответив на сообщение, решает: снять (dropped)
@@ -290,10 +323,7 @@ export const answeredOf = (comments: Comment[], id: string) => new Set(commentsO
  */
 export function passedOf(report: Report | undefined, comments: Comment[], bubbleId: string, messages: Message[]): Set<string> {
   const out = new Set<string>();
-  let last = 0;
-  // в счёт — только сообщения, слова которых привязаны к этому пузырю: письмо про другое чужих вопросов не снимает (проект, 07.12.2026)
-  // напоминание, которое поставил Claude, — не слова пользователя: вопросы оно не обходит (пузырь why-new)
-  for (const m of messages) if (!(m as { foreign?: boolean }).foreign && !m.wish && !(m as { remind?: unknown }).remind && (m.fragments ?? []).some((f) => f.bubble === bubbleId)) last = Math.max(last, +new Date(m.at) || 0);
+  const last = chatWordsAt(messages, bubbleId);
   const mine = commentsOf(comments, bubbleId).filter((c) => c.author === 'user' && !c.answerTo).map((c) => +new Date(c.at));
   for (const bl of report?.blocks ?? []) {
     if (bl.type !== 'needs') continue;
@@ -339,7 +369,16 @@ export async function upload(bubbleId: string, file: File, name = file.name) {
 }
 export const isImageName = (p: string) => /\.(png|jpe?g|webp|gif|svg|avif)$/i.test(p);
 
-export const media = (src: string) => (/^(https?:|data:|\/)/.test(src) ? src : `/media/${src}`);
+/** Версии файлов из media (их присылает сервер): тот же файл после замены получает новый адрес — браузер не держит старое видео. */
+let mediaVer: Record<string, string> = {};
+export const setMediaVer = (v: unknown) => {
+  mediaVer = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, string>) : {};
+};
+export const media = (src: string) => {
+  if (/^(https?:|data:|\/)/.test(src)) return src;
+  const v = !src.includes('?') && typeof mediaVer[src] === 'string' ? mediaVer[src] : '';
+  return `/media/${src}${v ? `?v=${encodeURIComponent(v)}` : ''}`;
+};
 
 /** Пузыри, от которых зависит этот (связь depends) и которые ещё не готовы. Та же логика, что в `screen ready`. */
 export function blockersOf(graph: Graph, b: Bubble): Bubble[] {
@@ -379,15 +418,18 @@ export function stopLine(stop: Bubble, ru: boolean, brief?: boolean): string {
 }
 
 /** Все вопросы к пользователю из блоков `needs` отчёта. */
+type NeedItem = Extract<Report['blocks'][number], { type: 'needs' }>['items'][number];
 export function questionsOf(report: Report | undefined) {
-  const out: { id: string; question: string; blockId: string; dropped?: boolean }[] = [];
-  for (const b of report?.blocks ?? []) if (b.type === 'needs') for (const q of b.items) out.push({ id: q.id, question: q.question, blockId: b.id, ...(q.dropped ? { dropped: true } : {}) });
+  const out: (NeedItem & { blockId: string })[] = [];
+  for (const b of report?.blocks ?? []) if (b.type === 'needs') for (const q of b.items) out.push({ ...q, blockId: b.id });
   return out;
 }
 
 /**
  * Вопросы пузыря одной меркой для всего экрана и для команд (questions в screen.mjs):
- * open — без ответа и не сняты; shown — из них те, что ещё стоят над полем ввода (не обойдены, см. passedOf).
+ * open — без ответа и не сняты; shown — из них те, что ещё стоят над полем ввода: не обойдены (см. passedOf)
+ * и не отложены Claude («ответ пока не нужен», later — такой вопрос виден тихо, без кнопок: пузырь logic-audit-3);
+ * bypassed — обойдённые: он написал про пузырь, не ответив, и вопрос ждёт, пока Claude его перепроверит; later — отложенные.
  * Раньше отчёт, «ход за Claude», граф и поле ввода считали открытые вопросы каждый по-своему, и экран
  * в одном месте писал «ответь на вопрос справа», а справа вопроса не было (пузырь why-new).
  */
@@ -395,39 +437,97 @@ export function openQsOf(report: Report | undefined, comments: Comment[], bubble
   const answered = answeredOf(comments, bubbleId);
   const passed = passedOf(report, comments, bubbleId, messages);
   const open = questionsOf(report).filter((q) => !q.dropped && !answered.has(q.id));
-  return { open, shown: open.filter((q) => !passed.has(q.id)) };
+  return { open, shown: open.filter((q) => !passed.has(q.id) && !q.later), bypassed: open.filter((q) => passed.has(q.id)), later: open.filter((q) => !passed.has(q.id) && !!q.later) };
+}
+
+/**
+ * Вариант ответа «Поправить» («Поправить план», «Change it»): голым словом он Claude ничего не говорит — тот переспрашивал.
+ * Такой вариант открывает короткое поле «что поменять» и уходит вместе с текстом (пузырь logic-audit-3).
+ */
+export const isFixOption = (label: string) => /^(поправ|измени|change|edit)/i.test(label.trim());
+/** Ключ черновика: какой вопрос пузыря сейчас ждёт текста «что поменять» (id вопроса или пусто). */
+export const fixOpenKey = (bubbleId: string) => `open:fix:${bubbleId}`;
+
+/**
+ * «Нужно от тебя» (bubble.needs) — это и есть вопрос, который Claude снял, отложил или который ты обошёл: тогда над полем ввода его не ставим.
+ * Сравнивается только с текущим «нужно»: старый снятый вопрос про другое плашку не прячет (раньше прятал насовсем, пузырь logic-audit-3).
+ */
+export function needsGone(bubble: Bubble, report: Report | undefined, qs: { bypassed: { question: string }[]; later: { question: string }[] }): boolean {
+  const norm = (s: string) => s.toLowerCase().replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const need = norm(bubble.needs ?? '');
+  if (!need) return false;
+  const gone = [...questionsOf(report).filter((q) => q.dropped), ...qs.bypassed, ...qs.later];
+  return gone.some((q) => {
+    const n = norm(q.question);
+    return !!n && (need.includes(n) || n.includes(need));
+  });
 }
 
 /** Когда пузырь последний раз встал «ждёт»: ответ из прошлого круга вопросов нового «ждёт» не закрывает. */
 export const waitSince = (b: Bubble) => +new Date([...(b.history ?? [])].reverse().find((e) => e.type === 'status' && e.to === b.status)?.at ?? 0) || 0;
 
 /**
- * Пузыри, где ход за Claude, хотя статус говорит другое: пользователь своё уже сделал —
- * ответил на все вопросы или написал в пузыре комментарий, на который Claude ещё не ответил.
- * Правило одно для всех статусов: написал своими словами — пузырь показывает «Ты ответил», пока Claude не ответит.
- * Кроме «в работе»: там ход и так за Claude, значок работы — правда.
- * Выводится из данных, а не хранится. Claude ответит — пузырь снова показывает свой настоящий статус.
+ * Когда Claude последний раз сам решил, что дальше: сменил статус или заново сказал, что нужно от тебя
+ * (status с тем же статусом и --needs пишет в историю «нужно: …»). Слова, сказанные до этого, ход за Claude не держат:
+ * он уже ответил — новым вопросом или делом для тебя (пузырь mcp-events-wake: пузырь «нужно действие», а плашка
+ * над полем писала «Ответ у Claude — Claude продолжит»).
  */
-export function claudeTurn(graph: Graph, reports: Record<string, Report>, comments: Comment[]): Set<string> {
-  const out = new Set<string>();
-  for (const b of graph.bubbles) {
-    if (b.archived || b.status === 'working') continue;
-    // написал своими словами, а не кнопкой: ход перешёл к Claude, даже если вопросы ещё открыты
-    if (commentsOf(comments, b.id).some((c) => c.author === 'user' && !c.read && !c.answerTo)) {
-      out.add(b.id);
-      continue;
-    }
-    // сработавшее напоминание ждёт твоего «Готово» или «Отложить», а не ответа на вопрос — это не ход Claude
-    if (b.status !== 'waiting' || b.reminded) continue;
-    // ответил на все живые вопросы (снятые не в счёт) и хоть на один — после того, как пузырь встал «ждёт»:
-    // старый ответ из прошлого круга не делает ход Claude (та же мерка — overview().answered в screen.mjs, пузырь why-new)
-    const qs = questionsOf(reports[b.id]).filter((q) => !q.dropped);
-    if (!qs.length) continue;
-    const answered = answeredOf(comments, b.id);
-    const since = waitSince(b);
-    const fresh = commentsOf(comments, b.id).some((c) => c.author === 'user' && answersOf(c).length > 0 && Math.floor(+new Date(c.at) / 1000) >= Math.floor(since / 1000));
-    if (fresh && qs.every((q) => answered.has(q.id))) out.add(b.id);
+export function claudeMoveAt(b: Bubble): number {
+  const h = b.history ?? [];
+  for (let i = h.length - 1; i >= 0; i--) {
+    const e = h[i];
+    if (e.by === 'claude' && (e.type === 'status' || (e.type === 'note' && /^(нужно|needed): /.test(e.note ?? '')))) return +new Date(e.at) || 0;
   }
+  return 0;
+}
+
+/**
+ * Ход за Claude, хотя статус говорит другое: пользователь своё уже сделал. Одна мерка ответа для любого статуса
+ * и любого способа ответить — кнопкой, своими словами в пузыре, словами в главном чате (пузырь logic-audit-3):
+ * 1. написал в пузыре своими словами, а Claude ещё не прочитал;
+ * 2. ответил на вопрос (кнопкой или «свой ответ»), Claude ещё не взял ответ, и других вопросов к нему не осталось;
+ * 3. «ждёт»: ответил на все живые вопросы, хоть на один — после того, как пузырь встал «ждёт»;
+ * 4. написал про пузырь в главном чате (или в пузыре), не ответив кнопкой: вопрос обойдён, Claude его ещё не перепроверил.
+ * Если после его слов Claude сам поставил «ждёт» или «нужно действие» (claudeMoveAt) — ход снова за пользователем.
+ * Кроме «в работе»: там ход и так за Claude. Выводится из данных, а не хранится. Та же мерка — turnOf в screen.mjs.
+ */
+export function turnOf(b: Bubble, report: Report | undefined, comments: Comment[], messages: Message[] = []): boolean {
+  if (b.archived || b.status === 'working') return false;
+  const mine = commentsOf(comments, b.id).filter((c) => c.author === 'user');
+  const sec = (at: string | number) => Math.floor(+new Date(at) / 1000);
+  const since = b.status === 'waiting' || b.status === 'blocked' ? sec(claudeMoveAt(b)) : 0;
+  const after = (at: string | number) => sec(at) >= since;
+  // 1. написал своими словами, а не кнопкой: ход перешёл к Claude, даже если вопросы ещё открыты
+  // непрочитанные слова — всегда ход Claude, даже если он потом сменил статус: он их ещё не прочёл, ответа на них нет
+  // (стресс-тест logic-audit-2: слова в пузыре, затем status blocked — экран писал «нужно твоё действие», а слова висели)
+  if (mine.some((c) => !c.read && !c.answerTo)) return true;
+  // сработавшее напоминание ждёт твоего «Готово» или «Отложить», а не ответа на вопрос — это не ход Claude
+  if (b.status === 'waiting' && b.reminded) return false;
+  const live = questionsOf(report).filter((q) => !q.dropped);
+  if (!live.length) return false;
+  const { open, shown, bypassed } = openQsOf(report, comments, b.id, messages);
+  // остался вопрос, на который он ещё не ответил, — ход за ним
+  if (shown.length) return false;
+  // 2. ответ, который Claude ещё не взял (кнопкой в готовом пузыре, в «нужно действие» — как в «ждёт»)
+  if (mine.some((c) => !c.read && answersOf(c).length > 0 && after(c.at))) return true;
+  // 3. «ждёт»: ответил на все живые вопросы, хоть на один — после того, как пузырь встал «ждёт»;
+  // старый ответ из прошлого круга не делает ход Claude (пузырь why-new)
+  if (b.status === 'waiting' && open.every((q) => q.later)) {
+    const w = sec(waitSince(b));
+    if (mine.some((c) => answersOf(c).length > 0 && sec(c.at) >= w)) return true;
+  }
+  // 4. вопрос обойдён: его слова про пузырь (в главном чате тоже) пришли после вопроса, а Claude ещё не записал ответ и не перепроверил вопрос
+  if (bypassed.length) {
+    const word = Math.max(chatWordsAt(messages, b.id), ...mine.filter((c) => !c.answerTo).map((c) => +new Date(c.at) || 0));
+    if (word && after(word)) return true;
+  }
+  return false;
+}
+
+/** Пузыри, где ход за Claude (turnOf). messages — сообщения главного чата: ответ словами там тоже ответ. */
+export function claudeTurn(graph: Graph, reports: Record<string, Report>, comments: Comment[], messages: Message[] = []): Set<string> {
+  const out = new Set<string>();
+  for (const b of graph.bubbles) if (turnOf(b, reports[b.id], comments, messages)) out.add(b.id);
   return out;
 }
 
@@ -502,6 +602,24 @@ export interface QueueSpot {
  * Задача, чья цепочка ждёт пользователя (userStopOf), в очередь не входит: сама она не сдвинется, номер и «следующая» были бы неправдой.
  * Тот же расчёт — queueList в screen.mjs.
  */
+/** «Новая», которая ждёт внешнего (генерацию, лимит сервиса; screen status … new --waits): чего ждёт, пока не прошло 6 часов. Как extWait в screen.mjs. */
+export const EXT_WAIT_MS = 6 * 3600e3;
+export function extWaitOf(b: Bubble, now = Date.now()): { why: string } | null {
+  const w = b.status === 'new' && !b.archived ? b.waitsFor : undefined;
+  return w?.why && now - +new Date(w.at) < EXT_WAIT_MS ? { why: w.why } : null;
+}
+/** Почему новая задача не в очереди, хотя её никто не ждёт: остановил человек, цель на паузе, шаг незапущенной цели, ждёт внешнего. */
+export function offQueueOf(graph: Graph, b: Bubble): { kind: 'stopped' | 'goal' | 'step' | 'ext'; why: string; goal?: Bubble } | null {
+  if (b.status !== 'new' || b.archived) return null;
+  if (b.stopped) return { kind: 'stopped', why: b.stopped.why };
+  if (b.autopilot && !b.autopilot.on) return { kind: 'goal', why: '' };
+  const goal = b.goal ? graph.bubbles.find((x) => x.id === b.goal) : undefined;
+  if (goal && !goal.autopilot?.on) return { kind: 'step', why: '', goal };
+  const ext = extWaitOf(b);
+  if (ext) return { kind: 'ext', why: ext.why };
+  return null;
+}
+
 export function queueOf(graph: Graph, turn?: Set<string>): Map<string, QueueSpot> {
   const out = new Map<string, QueueSpot>();
   const by = new Map(graph.bubbles.map((b) => [b.id, b]));
@@ -515,7 +633,9 @@ export function queueOf(graph: Graph, turn?: Set<string>): Map<string, QueueSpot
   // цель с шагами в очередь не встаёт — встают её шаги, пока автопилот включён (решение 239; как queueList в screen.mjs)
   const auto = (b: Bubble) => (b.goal && by.get(b.goal)?.autopilot?.on ? 0 : 1);
   const list = graph.bubbles
-    .filter((b) => !b.archived && b.status === 'new' && !b.autopilot && !asleep(b) && !(b.goal && !by.get(b.goal)?.autopilot?.on) && !userStopOf(graph, b, turn))
+    // остановленное человеком («стоп», пауза цели) само не берётся — номера нет (пузырь logic-audit; как queueList в screen.mjs)
+    // ждёт внешнего — тоже без номера: Claude её не возьмёт, пока не придёт то, чего ждём (пузырь logic-audit)
+    .filter((b) => !b.archived && b.status === 'new' && !b.stopped && !b.autopilot && !asleep(b) && !(b.goal && !by.get(b.goal)?.autopilot?.on) && !extWaitOf(b) && !userStopOf(graph, b, turn))
     .sort((a, b) => (pos(a) === pos(b) ? 0 : pos(a) - pos(b)) || auto(a) - auto(b) || Math.min(dueRank(a), 3) - Math.min(dueRank(b), 3) || (waitsOf(a).length ? 1 : 0) - (waitsOf(b).length ? 1 : 0) || b.weight - a.weight || +new Date(a.createdAt) - +new Date(b.createdAt));
   // ждущая не может стоять раньше той, кого ждёт
   for (let pass = 0; pass < list.length; pass++) {
@@ -546,6 +666,12 @@ const STATUS_HINT: Record<Status, { ru: string; en: string }> = {
 };
 /** Подсказка под статусом. Новая задача, чья цепочка стоит на твоём ответе, — не «возьмётся по очереди» (пузырь bubble-stress). */
 export function statusHintOf(graph: Graph | null | undefined, bubble: Bubble, turns: Set<string>, lang: 'ru' | 'en'): string {
+  // «возьмётся по очереди» — только у того, что правда в очереди (пузырь logic-audit)
+  const off = graph ? offQueueOf(graph, bubble) : bubble.stopped ? { kind: 'stopped' as const, why: '' } : null;
+  if (off?.kind === 'stopped') return lang === 'en' ? 'You stopped it: Claude won’t take it until you put it back to work.' : 'Ты остановил: Claude её не возьмёт, пока не вернёшь в работу.';
+  if (off?.kind === 'goal') return lang === 'en' ? 'The goal is paused: its steps wait until you start it.' : 'Цель на паузе: шаги ждут, пока ты её запустишь.';
+  if (off?.kind === 'step') return lang === 'en' ? 'A step of a goal that is not running: it starts when the goal is started.' : 'Шаг цели, которая не запущена: пойдёт, когда запустишь цель.';
+  if (off?.kind === 'ext' && !(graph && userStopOf(graph, bubble, turns))) return lang === 'en' ? `Waits for something outside: ${off.why}. Claude takes it when it is ready.` : `Ждёт внешнего: ${off.why}. Claude возьмёт, когда будет готово.`;
   if (graph && bubble.status === 'new' && !bubble.archived && userStopOf(graph, bubble, turns)) return lang === 'en' ? 'Not queued yet: it waits for your answer in another task. Answer there, and Claude takes it in turn.' : 'Пока не в очереди: ждёт твоего ответа в другой задаче. Ответишь там — Claude возьмётся по очереди.';
   // «ждёт» без вопроса и «нужно действие»: «ответ на вопрос в отчёте» звал искать вопрос, которого нет (находка S4 разбора проекта студии) — говорим, что нужно
   const need = (bubble.needs ?? '').trim();
@@ -631,6 +757,15 @@ export function turnCardOf(
   }
   if (bubble.status === 'idea') return { tone: 'idle', title: t('Это идея — делать ещё не решили', "It's an idea — not decided yet"), text: t('Это идея. Взять в работу или снять — справа.', 'An idea. Take it or drop it — on the right.') };
   if (bubble.status === 'working') return { tone: 'claude', title: t('Задача ещё не закончена — я работаю', "Not finished yet — I'm working"), text: t('От тебя ничего не нужно. Когда закончу или понадобится решение, здесь это будет написано.', 'Nothing is needed from you. When I finish or need a decision, it will say so here.') };
+  // «стоп» или пауза цели — человек велел не трогать: не «возьмусь», а «стоит, пока не вернёшь» (пузырь logic-audit)
+  // цепочка ждёт тебя — это важнее «ждёт внешнего»: ответишь там, и задача пойдёт (стресс-тест logic-audit-2)
+  const off0 = offQueueOf(graph, bubble);
+  const off = off0?.kind === 'ext' && stop ? null : off0;
+  if (off?.kind === 'stopped') return { tone: 'idle', title: t('Ты остановил эту задачу', 'You stopped this task'), text: t('Claude её не трогает. Вернуть в работу — справа.', 'Claude leaves it alone. Put it back to work — on the right.') };
+  // цель на паузе и шаг незапущенной цели — не «возьмусь, когда закончу» (пузырь logic-audit)
+  if (off?.kind === 'goal') return { tone: 'idle', title: t('Цель на паузе', 'The goal is paused'), text: t('Шаги ждут. Запустишь — пойдут сами по порядку.', 'The steps wait. Start it, and they run in order by themselves.') };
+  if (off?.kind === 'step') return { tone: 'idle', title: t(`Ждёт запуска цели «${off.goal!.title}»`, `Waits for the goal “${off.goal!.title}” to start`), text: t('Запустишь цель — этот шаг пойдёт в свой черёд.', 'Start the goal, and this step runs in its turn.') };
+  if (off?.kind === 'ext') return { tone: 'idle', title: t('Ждёт внешнего', 'Waits for something outside'), text: t(`${off.why}. От тебя ничего не нужно: Claude возьмёт, когда будет готово.`, `${off.why}. Nothing is needed from you: Claude takes it when it is ready.`) };
   // новая задача не в очереди: цепочка, которую она ждёт, стоит на твоём ответе
   if (stop) return stopSays();
   // новая задача стоит в очереди: говорим, какая она по счёту и чего ждёт
@@ -638,7 +773,7 @@ export function turnCardOf(
   return {
     tone: 'idle',
     title: !spot ? t('Ещё не начато', 'Not started yet') : spot.n === 1 ? t('Следующая на очереди', 'Next in line') : t(`В очереди: ${spot.n}-я из ${spot.of}`, `Queued: #${spot.n} of ${spot.of}`),
-    text: spot?.waits.length ? t(`Ждёт задачу ${spot.waits.map(name).join(', ')}. Возьмусь сразу после неё.`, `Waits for ${spot.waits.map(name).join(', ')}. I will take it right after.`) : t('Возьмусь, когда закончу то, что в работе. Нужно раньше — напиши справа.', 'I will take it once the current work is done. Need it sooner — say so on the right.'),
+    text: spot?.waits.length ? t(`Ждёт задачу ${spot.waits.map(name).join(', ')}. Возьмусь сразу после неё.`, `Waits for ${spot.waits.map(name).join(', ')}. I will take it right after.`) : (bubble.weight ?? 1) >= 2 ? t('Дойдёт очередь — запущу ей отдельный чат. Нужно раньше — напиши справа.', 'When its turn comes, I start a separate chat for it. Need it sooner — say so on the right.') : t('Возьмусь, когда закончу то, что в работе. Нужно раньше — напиши справа.', 'I will take it once the current work is done. Need it sooner — say so on the right.'),
   };
 }
 
@@ -700,6 +835,12 @@ export function turnLineOf(
       if (live) return { who: 'claude', text: live, live: true };
       // у помощника ещё нет своей строки, но задача не стоит: не говорить про неё «занят другим»
       if (o.helpers) return { who: 'claude', text: ru ? (o.helpers > 1 ? `работают субагенты: ${o.helpers}` : 'работает субагент') : o.helpers > 1 ? `subagents at work: ${o.helpers}` : 'a subagent is working', live: true };
+      // цель с запущенным автопилотом сама не делается — делаются её шаги: «чат молчит, напиши ему» было неправдой (пузырь logic-audit)
+      if (bubble.autopilot?.on) {
+        const steps = stepsOf(graph.bubbles, bubble.id);
+        const done = steps.filter((x) => x.status === 'done').length;
+        return { who: 'claude', text: o.brief ? (ru ? `шаги: ${done} из ${steps.length}` : `steps: ${done} of ${steps.length}`) : ru ? `идут шаги цели: готово ${done} из ${steps.length}` : `the goal's steps are running: ${done} of ${steps.length} done` };
+      }
       // у задачи свой отдельный чат, и он молчит: «ждёт, пока Claude закончит другое» было бы неправдой —
       // главный чат её не делает, ждать его нечего (пузырь why-new)
       if (o.chat) return { who: 'idle', text: o.brief ? (ru ? 'чат задачи молчит — напиши в него' : 'the task chat is idle — write to it') : ru ? 'отдельный чат этой задачи сейчас молчит: напиши в него, и он продолжит' : "this task's own chat is idle now: write to it and it will carry on" };
@@ -710,6 +851,11 @@ export function turnLineOf(
       return { who: 'idle', text: ru ? 'чат сейчас молчит: напиши ему, и он продолжит' : 'the chat is idle now: write to it and it will carry on' };
     }
     case 'new': {
+      const off0 = offQueueOf(graph, bubble);
+      const off = off0?.kind === 'ext' && userStopOf(graph, bubble, o.turns) ? null : off0;
+      if (off?.kind === 'stopped') return { who: 'idle', text: o.brief ? (ru ? 'остановил ты' : 'you stopped it') : ru ? 'ты остановил: Claude не трогает, пока не вернёшь в работу' : 'you stopped it: Claude leaves it until you put it back to work' };
+      if (off?.kind === 'goal') return { who: 'idle', text: o.brief ? (ru ? 'цель на паузе' : 'goal paused') : ru ? 'цель на паузе: шаги ждут запуска' : 'the goal is paused: its steps wait for a start' };
+      if (off?.kind === 'ext') return { who: 'idle', text: o.brief ? (ru ? `ждёт: ${off.why}` : `waits: ${off.why}`) : ru ? `ждёт внешнего: ${off.why}` : `waits for something outside: ${off.why}` };
       // цепочка упирается в пользователя: Claude сам не возьмёт, пока он не ответит там (пузырь why-new)
       const stop = userStopOf(graph, bubble, o.turns);
       if (stop) return { who: 'you', text: stopLine(stop, ru, o.brief) };
@@ -724,8 +870,12 @@ export function turnLineOf(
     }
     // В отчёте «готово» строки не получает: про него говорят кнопка «Принять» и сам статус.
     // На графе под готовым пузырём стоит то, что вышло, — главная фраза отчёта.
-    case 'done':
+    case 'done': {
+      // жалоба из проекта: починено здесь, а до проекта ещё не дошло — так и говорим (пузырь honest-done)
+      const left = bubble.reach?.state === 'here' ? bubble.reach.projects.filter((p) => !(bubble.reach?.seen ?? []).some((s) => s.project === p)) : [];
+      if (left.length) return { who: 'idle', text: ru ? `починено здесь — у тебя в ${left.join(', ')} ещё нет` : `fixed here — not yet yours in ${left.join(', ')}` };
       return o.result ? { who: 'claude', text: o.result } : null;
+    }
     default:
       return null;
   }

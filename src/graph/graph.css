@@ -220,6 +220,10 @@
 .cluster-label .dot { width: 7px; height: 7px; }
 .cluster-count { color: var(--ink-3); font-weight: 560; font-variant-numeric: tabular-nums; }
 .cluster-wait { display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--warn); color: var(--on-color); font-size: 11px; font-weight: 700; }
+/* Галочка «Принять готовые» (пузырь group-accept): только когда в группе есть готовые задачи с отчётом; щелчок — вопрос в меню группы */
+.cluster-accept { display: inline-flex; align-items: center; gap: 2px; height: 17px; padding: 0 6px 0 4px; border-radius: 9px; background: var(--ok); color: var(--on-color); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer; transition: filter 0.15s, transform 0.25s var(--spring); }
+.cluster-accept:hover { filter: brightness(1.08); transform: scale(1.08); }
+.graph.dragging .cluster-accept { display: none; }
 .graph[data-level='0'] .graph-clusters { z-index: 2; }
 .graph[data-level='0'] .cluster-label {
   height: calc(38px * var(--ls, 1)); padding: 0 calc(15px * var(--ls, 1)); border-radius: 20px; font-size: calc(15.5px * var(--ls, 1)); font-weight: 640; gap: calc(8px * var(--ls, 1));
@@ -228,6 +232,7 @@
 }
 .graph[data-level='0'] .cluster-label .dot { width: calc(10px * var(--ls, 1)); height: calc(10px * var(--ls, 1)); }
 .graph[data-level='0'] .cluster-wait { min-width: calc(17px * var(--ls, 1)); height: calc(17px * var(--ls, 1)); font-size: calc(11px * var(--ls, 1)); }
+.graph[data-level='0'] .cluster-accept { height: calc(17px * var(--ls, 1)); font-size: calc(11px * var(--ls, 1)); }
 .graph[data-level='0'] .bubble-fresh { opacity: 0; }
 .graph[data-level='0'] .bubble-glass { opacity: 0.8; }
 .graph[data-level='2'] .cluster-label { opacity: 0.55; }

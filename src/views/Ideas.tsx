@@ -3,8 +3,9 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence } from 'motion/react';
 import { actions, get, useStore, useT } from '../store';
 import { IDEA_HUE, agoShort, groupId, groupsOf, ideaStale, media, plural } from '../lib';
-import type { Block, Bubble } from '../types';
+import type { Block, Bubble, Report } from '../types';
 import { Art } from '../report/blocks';
+import { isVideoSrc } from '../report/CompareBoard';
 import { Sort } from './Sort';
 import { Win } from '../ui/Win';
 import { Icon } from '../ui/Icon';
@@ -39,18 +40,42 @@ function IdeaBall({ title, hue }: { title: string; hue: number }) {
   );
 }
 
-function Scene({ scene, title, hue }: { scene: Extract<Block, { type: 'art' | 'play' }> | undefined; title: string; hue: number }) {
+/**
+ * Своего рисунка нет, а в отчёте задачи есть картинка, видео или «было/стало» — на карточке идеи они (жалоба 13.12:
+ * «задача, ставшая идеей, теряет рисунок»; logic-audit-4). Раньше карточка видела только art и play и показывала пузырь.
+ */
+type Pic = { src: string; video: boolean; poster?: string };
+function ideaPicOf(r?: Report): Pic | undefined {
+  for (const x of r?.blocks ?? []) {
+    if (x.type === 'gallery' && x.items?.length) return { src: x.items[0].src, video: isVideoSrc(x.items[0].src) };
+    if (x.type === 'video' && x.src) return { src: x.src, video: true, poster: x.poster };
+    if (x.type === 'compare') {
+      const it = x.after ?? x.items?.[0] ?? x.before;
+      if (it) return { src: it.src, video: isVideoSrc(it.src) };
+    }
+  }
+  return undefined;
+}
+
+function Scene({ scene, pic, title, hue }: { scene: Extract<Block, { type: 'art' | 'play' }> | undefined; pic?: Pic; title: string; hue: number }) {
   const box = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState(typeof IntersectionObserver === 'undefined');
   useEffect(() => {
     const el = box.current;
-    if (seen || !el || !scene) return;
+    if (seen || !el || (!scene && !pic)) return;
     const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && setSeen(true), { rootMargin: '400px 0px' });
     io.observe(el);
     return () => io.disconnect();
-  }, [seen, scene]);
-  if (!scene) return <IdeaBall title={title} hue={hue} />;
+  }, [seen, scene, pic]);
+  if (!scene && !pic) return <IdeaBall title={title} hue={hue} />;
   if (!seen) return <div className="idea-blank" ref={box} />;
+  if (!scene && pic)
+    return pic.video ? (
+      <video className="idea-pic" src={media(pic.src)} poster={pic.poster ? media(pic.poster) : undefined} muted playsInline preload="metadata" />
+    ) : (
+      <img className="idea-pic" src={media(pic.src)} alt="" loading="lazy" />
+    );
+  if (!scene) return null;
   return scene.type === 'art' ? (
     <div className="idea-zoom">
       <Art b={scene} />
@@ -140,7 +165,7 @@ export function IdeasView() {
             return (
               <article key={b.id} className={`idea-card${old ? ' is-old' : ''}`} data-qa={b.id} style={{ ['--h' as string]: IDEA_HUE }} onClick={() => actions.openBubble(b.id)} onContextMenu={menuAt(b.id)}>
                 <div className="idea-scene" aria-hidden>
-                  <Scene scene={scene} title={b.title} hue={hueOf(b)} />
+                  <Scene scene={scene} pic={scene ? undefined : ideaPicOf(reports[b.id])} title={b.title} hue={hueOf(b)} />
                 </div>
                 <div className="idea-body">
                   <h3>{b.title}</h3>

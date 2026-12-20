@@ -357,7 +357,7 @@ function inspect(phase) {
   for (const b of g.bubbles) if (b.status === 'working' && before.get(b.id) !== 'working') lastActor ? owner.set(b.id, lastActor) : owner.delete(b.id);
   for (const id of [...owner.keys()]) if (by.get(id)?.status !== 'working') owner.delete(id);
   const finished = (id) => !by.get(id) || by.get(id).status === 'done' || !!by.get(id).archived;
-  const turns = L.claudeTurn(g, s.reports, s.comments);
+  const turns = L.claudeTurn(g, s.reports, s.comments, s.messages);
   const queue = L.queueOf(g, turns);
   const live = g.bubbles.filter((b) => !b.archived && b.status !== 'idea');
   const U = new Set();
@@ -366,7 +366,8 @@ function inspect(phase) {
     const turn = turns.has(b.id);
     const oq = L.openQsOf(s.reports[b.id], s.comments, b.id, s.messages);
     const stop = ['new', 'waiting', 'blocked'].includes(b.status) ? L.userStopOf(g, b, turns) : null;
-    const userNeeded = !turn && !asleep && (b.status === 'waiting' || b.status === 'blocked' || (b.status === 'new' && !!stop));
+    // остановленную человеком («стоп», пауза) не ведёт и цепочка: ответ там её не сдвинет (пузырь logic-audit)
+    const userNeeded = !turn && !asleep && (b.status === 'waiting' || b.status === 'blocked' || (b.status === 'new' && !!stop && !b.stopped));
     if (userNeeded) U.add(b.id);
     const card = L.turnCardOf(g, s.reports, s.comments, b, { turn, openQs: oq.shown, lang: 'ru', turns });
     const line = L.turnLineOf(g, b, { turn, turns, lang: 'ru', queue, openQs: b.status === 'waiting' || b.status === 'blocked' ? oq.shown.length : undefined, helpers: 0, brief: true });
@@ -463,13 +464,15 @@ function inspect(phase) {
   if (cliv) {
     const uiQ = [...queue].sort((a, b) => a[1].n - b[1].n).map(([id]) => id);
     // побудка (находка S5): сторож будит на первую задачу очереди, которую можно начать; дождалась зависимости — будит на неё
-    const free = [...queue].sort((a, b) => a[1].n - b[1].n).find(([, q]) => !q.waits.length)?.[0] ?? null;
+    // ждёт внешнего (статус new с заметкой Claude, пузырь side-chat-many) — сторож к ней не зовёт: её разбудит само задание
+    const extW = (id) => { const w = g.bubbles.find((b) => b.id === id)?.waitsFor; return !!w?.why && Date.now() - +new Date(w.at) < 6 * 3600e3; };
+    const free = [...queue].sort((a, b) => a[1].n - b[1].n).find(([id, q]) => !q.waits.length && !extW(id))?.[0] ?? null;
     if ((cliv.nudge ?? null) !== free) report('побудка не о той задаче', cliv.nudge, `сторож разбудит на ${cliv.nudge}, а первая свободная в очереди ${free}`, seen);
     // задача, чьи зависимости все закрыты, — в очереди без «ждёт», если от пользователя ничего не нужно
-    for (const b of live) if (b.status === 'new' && !L.asleep(b) && !U.has(b.id) && L.blockersOf(g, b).length === 0 && g.links.some((l) => l.kind === 'depends' && l.from === b.id) && !queue.has(b.id)) report('дождалась зависимости, а не в очереди', b.id, '', seen);
+    for (const b of live) if (b.status === 'new' && !L.asleep(b) && !U.has(b.id) && !L.offQueueOf(g, b) && L.blockersOf(g, b).length === 0 && g.links.some((l) => l.kind === 'depends' && l.from === b.id) && !queue.has(b.id)) report('дождалась зависимости, а не в очереди', b.id, '', seen);
     if (!same(uiQ, cliv.queue.map((x) => x.id))) report('очередь: экран ≠ сводка', null, `экран ${uiQ.join(',')} | сводка ${cliv.queue.map((x) => x.id).join(',')}`, seen);
     for (const x of cliv.queue) if (queue.has(x.id) && !setEq(queue.get(x.id).waits, x.waits)) report('очередь: «ждёт» экран ≠ сводка', x.id, `${queue.get(x.id).waits} | ${x.waits}`, seen);
-    const parked = live.filter((b) => b.status === 'new' && !L.asleep(b) && L.userStopOf(g, b, turns)).map((b) => b.id);
+    const parked = live.filter((b) => b.status === 'new' && !b.stopped && !L.asleep(b) && L.userStopOf(g, b, turns)).map((b) => b.id);
     if (!setEq(parked, cliv.parked.map((x) => x.id))) report('«не в очереди, ждёт тебя»: экран ≠ сводка', null, `экран ${parked} | сводка ${cliv.parked.map((x) => x.id)}`, seen);
     const ask = L.guideQueue(g, s.reports, s.comments, null).filter((x) => x.why === 'answer').map((x) => x.bubble.id);
     if (!setEq(ask, cliv.waiting)) report('«ждёт тебя N»: экран ≠ сводка', null, `экран ${ask.length} (${ask}) | сводка ${cliv.waiting.length} (${cliv.waiting})`, seen);

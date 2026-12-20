@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import type { Block, Bubble, Comment, Report, Status } from '../types';
 import { BubbleActions } from '../ui/BubbleActions';
 import { actions, get, reducedMotion, set, useStore, useT } from '../store';
-import { type TurnLine, answersOf, asleep, blockersOf, byTopic, commentsOf, chainOf, claudeTurn, fmtTime, fmtWhen, groupOf, isImageName, media, neighborsOf, newSwipe, openQsOf, passedOf, pinchOnEnd, queueOf, questionsOf, remindWhen, stepsOf, statusHintOf, stopLine, swipeFeed, tryOn, turnCardOf, turnLineOf, upload, userStopOf } from '../lib';
+import { type TurnLine, asleep, blockersOf, byTopic, commentsOf, chainOf, claudeTurn, fmtTime, fmtWhen, groupOf, isImageName, fixOpenKey, isFixOption, media, needsGone, neighborsOf, newSwipe, openQsOf, pinchOnEnd, queueOf, questionsOf, remindWhen, stepsOf, statusHintOf, stopLine, swipeFeed, tryOn, turnCardOf, turnLineOf, upload, userStopOf } from '../lib';
 
 /** Холст, которым поле ввода меряет ширину текста: один на всю страницу. */
 const measure: { canvas?: HTMLCanvasElement } = {};
@@ -30,7 +30,7 @@ import { Persona } from '../ui/Persona';
 import { Boundary } from '../ui/Boundary';
 import { StatusGlyph, StatusPill, STATUS_META } from '../ui/status';
 import { BlockView, Inline, liveItem, liveNote } from './blocks';
-import { ROLE_LABEL, droppedIn, feedOf, marksOfRound, marksSince, moreCount, moreTitle, roleOf, roundAdded, roundsOf, zonesOf, type Mark, type Round } from './arch';
+import { ROLE_LABEL, answerBlocks, droppedIn, feedOf, marksOfRound, marksSince, moreCount, moreTitle, roleOf, roundAdded, roundsOf, zonesOf, type Mark, type Round } from './arch';
 import '../views/morning.css';
 import '../views/pics.css';
 import './report.css';
@@ -152,7 +152,8 @@ function Pager({ id }: { id: string }) {
   const comments = useStore((s) => s.data.comments);
   const order = useMemo(() => (graph ? neighborsOf(graph, reports, comments, id) : []), [graph, reports, comments, id]);
   // ход за Claude (ты ответил или написал) — точка того же цвета, что метка «ход за Claude» в отчёте, а не цвета статуса
-  const turn = useMemo(() => (graph ? claudeTurn(graph, reports, comments) : new Set<string>()), [graph, reports, comments]);
+  const msgs = useStore((s) => s.data.messages);
+  const turn = useMemo(() => (graph ? claudeTurn(graph, reports, comments, msgs) : new Set<string>()), [graph, reports, comments, msgs]);
   const at = order.indexOf(id);
   if (!graph || at < 0 || order.length < 2) return null;
   // все пузыри разом, как иконки в доке (пользователь, 01.12.2026: «мы же можем все точки разом показать»); больше 25 — окно по 12 соседей, крайняя мельче
@@ -330,11 +331,12 @@ function Sheet({ bubble }: { bubble: Bubble }) {
   useEffect(() => {
     void actions.ack(bubble.id);
   }, [bubble.id]);
-  const turn = useMemo(() => claudeTurn(graph, reports, comments).has(bubble.id), [graph, reports, comments, bubble.id]);
+  const msgs = useStore((s) => s.data.messages);
+  const turns = useMemo(() => claudeTurn(graph, reports, comments, msgs), [graph, reports, comments, msgs]);
+  const turn = turns.has(bubble.id);
   // что задача трогала (решение 233): файлы, которые Claude писал и правил, пока работал над ней
   const touched = useStore((s) => (s.settings.showTouched ? s.data.touched?.[bubble.id] : undefined));
   // те вопросы, что стоят над полем ввода справа: без ответа, не сняты и не обойдены — одна мерка с полем ввода и графом (пузырь why-new)
-  const msgs = useStore((s) => s.data.messages);
   const openQs = useMemo(() => openQsOf(report, comments, bubble.id, msgs).shown, [report, comments, bubble.id, msgs]);
   // помощники на задаче — тот же счёт, что под пузырём на графе: иначе здесь «чат молчит», а там «работает субагент»
   const helpersHere = useStore((s) => (s.data.helpers ?? []).filter((h) => h.bubble === bubble.id && !h.chat).length);
@@ -343,7 +345,6 @@ function Sheet({ bubble }: { bubble: Bubble }) {
   // «Что мне здесь делать? Что от меня ждётся? Или ты сейчас сам над этим работаешь?»
   const nowLine = useStore((s) => s.data.now);
   const awake = useStore((st) => !!st.data.watch?.alive);
-  const turns = useMemo(() => claudeTurn(graph, reports, comments), [graph, reports, comments]);
   const turnLine = useMemo(() => turnLineOf(graph, bubble, { turn, awake, lang, now: nowLine, openQs: openQs.length, turns, helpers: helpersHere, chat: ownChat }), [bubble, graph, turn, awake, openQs.length, nowLine, lang, turns, helpersHere, ownChat]);
   // главная фраза уже начинается с названия пузыря — второй раз его не ставим
   const leadHasTitle = (report?.tldr ?? bubble.summary).trim().toLowerCase().startsWith(bubble.title.trim().toLowerCase().replace(/[.!?:…]+$/, ''));
@@ -473,7 +474,20 @@ function Sheet({ bubble }: { bubble: Bubble }) {
     actions.close();
     window.setTimeout(() => void actions.archive(id), 140);
   };
-  const talk = <Talk bubble={bubble} report={report} comments={mine} rounds={rounds} turn={turn} seenBefore={seenBefore} toBlock={toBlock} focus={focus} onFocus={pickRound} inline={!wide} target={target} setTarget={setTarget} accept={accept} caveat={z.unverified[0]} caveats={z.unverified.length} tryIt={z.tryIt} line={turnLine} />;
+  // Навёл на своё сообщение в «Разговоре» — части отчёта, которые на него отвечают, светятся (пузырь one-answer-place).
+  // Часть в свёрнутой карточке или строке не видна — светится сама свёрнутая строка: там ответ.
+  const hoverAns = (ids: string[] | null) => {
+    const root = scroller.current;
+    if (!root) return;
+    root.querySelectorAll('.is-ans').forEach((e) => e.classList.remove('is-ans'));
+    for (const id of ids ?? []) {
+      const el = root.querySelector(`[data-block="${CSS.escape(id)}"]`);
+      if (!el) continue;
+      const fold = el.closest('details:not([open])');
+      (fold?.querySelector(':scope > summary') ?? el).classList.add('is-ans');
+    }
+  };
+  const talk = <Talk bubble={bubble} report={report} comments={mine} rounds={rounds} turn={turn} seenBefore={seenBefore} toBlock={toBlock} focus={focus} onFocus={pickRound} onHover={hoverAns} inline={!wide} target={target} setTarget={setTarget} accept={accept} caveat={z.unverified[0]} caveats={z.unverified.length} tryIt={z.tryIt} line={turnLine} />;
   const markOf = (bid: string) => (allMarked ? undefined : marks.get(bid));
   const shell = (b: Block, i: number, bare = false) => (
     <BlockShell
@@ -994,6 +1008,7 @@ function Talk({
   toBlock,
   focus,
   onFocus,
+  onHover,
   inline,
   target,
   setTarget,
@@ -1013,6 +1028,8 @@ function Talk({
   /** Заход, который сейчас подсвечен в отчёте слева. */
   focus: number | null;
   onFocus: (n: number | null) => void;
+  /** Навёл на своё сообщение: какие части отчёта на него отвечают (null — убрал мышь). */
+  onHover: (ids: string[] | null) => void;
   inline: boolean;
   target: Target;
   setTarget: (t: Target) => void;
@@ -1054,37 +1071,42 @@ function Talk({
       else if (e.type === 'note') text = '';
       if (text !== null) out.push({ at: e.at, text, note: e.note });
     }
-    return out;
+    // прежние ответы Claude в «Разговоре» (до пузыря one-answer-place): теперь ответ только в отчёте, а старые не пропадают — лежат здесь
+    for (const c of comments) if (c.author === 'claude') out.push({ at: c.at, text: t('Ответ Claude в разговоре', "Claude's reply in the conversation"), note: c.text });
+    return out.sort((a, b) => +new Date(a.at) - +new Date(b.at));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bubble.history, lang]);
+  }, [bubble.history, comments, lang]);
 
   // открытые вопросы: варианты ответа стоят здесь, а не в теле отчёта
   // вопрос, который ты обошёл (написал, не ответив), уходит из-под поля ввода; снятый Claude — тоже
+  // одна мерка с графом, списком и командами (openQsOf): без ответа, не сняты, не обойдены и не отложены Claude
   const messages = useStore((s) => s.data.messages);
-  const passed = useMemo(() => passedOf(report ?? undefined, comments, bubble.id, messages), [report, comments, bubble.id, messages]);
-  const open = useMemo(() => {
-    const answered = new Set(comments.filter((c) => c.author === 'user').flatMap(answersOf));
-    const out: { id: string; blockId: string; question: string; hint?: string; options?: string[] }[] = [];
-    for (const b of report?.blocks ?? []) if (b.type === 'needs') for (const q of b.items) if (!answered.has(q.id) && !q.dropped && !passed.has(q.id)) out.push({ id: q.id, blockId: b.id, question: q.question, hint: q.kept ? t(`Ещё нужен: ${q.kept.why}`, `Still needed: ${q.kept.why}`) : q.hint, options: q.options });
-    return bubble.archived ? [] : out;
+  const qsNow = useMemo(() => openQsOf(report ?? undefined, comments, bubble.id, messages), [report, comments, bubble.id, messages]);
+  const open = useMemo(
+    () => (bubble.archived ? [] : qsNow.shown.map((q) => ({ id: q.id, blockId: q.blockId, question: q.question, hint: q.kept ? t(`Ещё нужен: ${q.kept.why}`, `Still needed: ${q.kept.why}`) : q.hint, options: q.options }))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [report, comments, bubble.archived, passed, lang]);
+    [qsNow, bubble.archived, lang],
+  );
+  // «ответ пока не нужен» (later): вопрос виден тихо, без кнопок — над ним не стоит «следующая в очереди» с кнопками ответа (пузырь logic-audit-3)
+  const laterQs = bubble.archived ? [] : qsNow.later;
+  // «Поправить»: какой вопрос ждёт текста «что поменять» — помнит пузырь, как черновик
+  const [fixing, setFixing] = useDraft(fixOpenKey(bubble.id), '');
   const answer = async (q: { id: string; blockId: string }, text: string) => {
     setBusy(q.id);
     try {
       await actions.comment(bubble.id, text, { blockId: q.blockId, answerTo: q.id });
+      if (fixing === q.id) setFixing('');
     } finally {
       setBusy(null);
     }
   };
-  // пока открыт один вопрос, написанное в поле — ответ на него (пометку можно снять)
-  // вопрос обойдён или снят — его «нужно от тебя» тоже не встаёт над полем ввода
+  // «нужно от тебя» не встаёт над полем ввода, если это и есть вопрос, который Claude снял, отложил или который ты обошёл.
+  // Старый снятый вопрос про другое плашку не прячет: раньше любой такой вопрос в отчёте убирал «ждёт тебя» насовсем (пузырь logic-audit-3)
   const quiet = useMemo(() => {
     // задача отложена до срока: над полем ввода не просить ни действия, ни ответа (пузырь later-quiet)
     if (asleep(bubble)) return true;
-    const answered = new Set(comments.filter((c) => c.author === 'user').flatMap(answersOf));
-    return (report?.blocks ?? []).some((b) => b.type === 'needs' && b.items.some((q) => !answered.has(q.id) && (q.dropped || passed.has(q.id))));
-  }, [report, comments, passed, bubble]);
+    return needsGone(bubble, report ?? undefined, qsNow);
+  }, [report, qsNow, bubble]);
   // Написанное в поле — обычное сообщение, а не ответ на вопрос: раньше при одном открытом вопросе всё написанное
   // записывалось ответом, и Claude задавал вопрос заново по кругу (журнал проекта, 07.12.2026). Ответ — кнопкой или «Свой ответ».
   const auto: Target = null;
@@ -1120,52 +1142,38 @@ function Talk({
             {i === firstNew && <div className="talk-new">{t('новое с твоего прошлого захода', 'new since you last looked')}</div>}
             <div className={`round${isNew(r) || i === rounds.length - 1 ? ' now' : ''}${focus === r.n ? ' picked' : ''}`}>
               <h5>{fmtWhen(r.at, lang)}</h5>
-              {r.said.map((sd) => (
-                <div key={sd.key} className="talk-bubble talk-user">
-                  <b className="talk-who">{t('Ты', 'You')}</b>
-                  {sd.comment && (sd.comment.blockId || sd.comment.answerTo) && (
-                    <button className="talk-ref" onClick={() => sd.comment!.blockId && toBlock(sd.comment!.blockId)}>
-                      {sd.comment.answerTo ? (qs.get(sd.comment.answerTo) ? `${t('ответ на', 'answer to')}: ${qs.get(sd.comment.answerTo)}` : t('ответ на вопрос', 'answer to a question')) : `${t('к части', 'on')}: ${blockLabel(sd.comment.blockId!)}`}
-                    </button>
-                  )}
-                  {sd.comment?.quote && <q className="talk-quote">{sd.comment.quote}</q>}
-                  {sd.text && <LongText text={sd.text} />}
-                  {sd.comment?.files?.length ? <TalkFiles files={sd.comment.files} /> : null}
-                  {sd.comment && !sd.comment.read && <span className="thread-meta">{awake ? t('Claude уже видит и ответит здесь', 'Claude already sees it and will answer here') : t('Claude увидит при следующем сообщении', 'Claude will see it with your next message')}</span>}
-                </div>
-              ))}
-              {r.what.length === 0 && r.replies.length === 0 && i === rounds.length - 1 && report?.tldr && +new Date(report.updatedAt) >= +new Date(r.said.at(-1)?.at ?? r.at) && (
-                <div className="talk-bubble talk-claude">
-                  <b className="talk-who">
-                    <Persona mood="idle" size={16} still={shot} />
-                    Claude
-                  </b>
-                  <p className="selectable">
-                    <Inline text={report.tldr} />
-                  </p>
-                </div>
-              )}
-              {(r.what.length > 0 || r.replies.length > 0) && (
-                <div className="talk-bubble talk-claude">
-                  <b className="talk-who">
-                    <Persona mood="idle" size={16} still={shot} />
-                    Claude
-                  </b>
-                  {r.what.length > 0 && (
-                    <p className="selectable">
-                      <Inline text={r.what[r.what.length - 1]} />
-                    </p>
-                  )}
-                  {r.replies
-                    .filter((c, k, all) => all.findIndex((x) => x.text === c.text) === k)
-                    .map((c) => (
-                      <p key={c.id} className="selectable">
-                        <Inline text={c.text} />
-                      </p>
-                    ))}
-                  {r.rewrite && <p className="round-rewrite selectable">{t('Переписал прочитанное:', 'Rewrote what you had read:')} {r.rewrite}</p>}
-                </div>
-              )}
+              {/* В «Разговоре» только его слова: ответ Claude — в отчёте, на своём месте (пузырь one-answer-place).
+                  Навёл на сообщение — в отчёте светится ответ на него, нажал — отчёт подводит к нему. */}
+              {r.said.map((sd) => {
+                const ans = answerBlocks(report, r, sd);
+                const go = ans.length ? () => toBlock(ans[0]) : undefined;
+                return (
+                  <div
+                    key={sd.key}
+                    className={`talk-bubble talk-user${ans.length ? ' has-ans' : ''}`}
+                    onMouseEnter={ans.length ? () => onHover(ans) : undefined}
+                    onMouseLeave={ans.length ? () => onHover(null) : undefined}
+                    onClick={go && ((e) => !(e.target as HTMLElement).closest('a, button, .selectable-active') && !window.getSelection()?.toString() && go())}
+                  >
+                    <b className="talk-who">{t('Ты', 'You')}</b>
+                    {sd.comment && (sd.comment.blockId || sd.comment.answerTo) && (
+                      <button className="talk-ref" onClick={(e) => (e.stopPropagation(), sd.comment!.blockId && toBlock(sd.comment!.blockId))}>
+                        {sd.comment.answerTo ? (qs.get(sd.comment.answerTo) ? `${t('ответ на', 'answer to')}: ${qs.get(sd.comment.answerTo)}` : t('ответ на вопрос', 'answer to a question')) : `${t('к части', 'on')}: ${blockLabel(sd.comment.blockId!)}`}
+                      </button>
+                    )}
+                    {sd.comment?.quote && <q className="talk-quote">{sd.comment.quote}</q>}
+                    {sd.text && <LongText text={sd.text} />}
+                    {sd.comment?.files?.length ? <TalkFiles files={sd.comment.files} /> : null}
+                    {ans.length > 0 ? (
+                      <button className="talk-ans" onClick={(e) => (e.stopPropagation(), go!())} title={t('Ответ в отчёте — показать', 'The answer is in the report — show it')} aria-label={t('Показать ответ в отчёте', 'Show the answer in the report')}>
+                        <Icon name={inline ? 'down' : 'left'} size={11} stroke={2.2} />
+                      </button>
+                    ) : (
+                      sd.comment && !sd.comment.read && <span className="thread-meta">{awake ? t('Claude уже видит, ответ будет в отчёте', 'Claude already sees it, the answer will be in the report') : t('Claude увидит при следующем сообщении', 'Claude will see it with your next message')}</span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         ))}
@@ -1229,6 +1237,22 @@ function Talk({
           }}
         />
       )}
+      {/* Вопрос, ответ на который пока не нужен (later): тихо, без кнопок — Claude сам вернётся к нему (пузырь logic-audit-3) */}
+      {laterQs.length > 0 && !open.length && !done && !idea && !turn && bubble.status !== 'working' && !asleep(bubble) && (
+        <div className="move-wrap">
+          <div className="move-card is-later">
+            <div className="move-q">
+              <em className="move-later-tag">{t('Вопрос на потом', 'A question for later')}</em>
+              {laterQs.map((q) => (
+                <span key={q.id} className="selectable">
+                  <Inline text={q.question} />
+                  {q.later?.why ? ` (${t('ответ пока не нужен', 'no answer needed yet')}: ${q.later.why})` : ''}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
       {(open.length > 0 || done || idea || turn) && tucked && (
         <button className={`move-tucked${open.length ? ' ask' : done ? ' ok' : ''}`} onClick={() => setTucked(false)} title={t('Показать снова', 'Show again')}>
           <span className="move-tucked-dot">{open.length ? '?' : done ? <Icon name="check" size={11} stroke={3} /> : idea ? '•' : '✓'}</span>
@@ -1261,16 +1285,23 @@ function Talk({
                           <s>{label}</s>
                         </span>
                       );
+                    // «Поправить» голым словом Claude ничего не говорит: сначала поле «что поменять» (пузырь logic-audit-3)
+                    const fix = isFixOption(label);
                     return (
-                      <button key={o} disabled={busy === q.id} onClick={() => void answer(q, label)}>
+                      <button key={o} className={fix && fixing === q.id ? 'on' : undefined} disabled={busy === q.id} aria-expanded={fix ? fixing === q.id : undefined} onClick={() => (fix ? setFixing(fixing === q.id ? '' : q.id) : void answer(q, label))}>
                         {label}
                       </button>
                     );
                   })}
                 </div>
               )}
+              {fixing === q.id && (() => {
+                const label = (q.options ?? []).map((o) => /^\[([^\]]+)\]/.exec(o.trim())?.[1] ?? o).find(isFixOption);
+                return label ? <FixField key={q.id} bubbleId={bubble.id} qid={q.id} busy={busy === q.id} onSend={(text) => answer(q, `${label}: ${text}`)} onClose={() => setFixing('')} /> : null;
+              })()}
             </div>
           ))}
+
           {done && open.length === 0 && (
             <div className="move-q">
               <b>{t('Готово. Принимаешь?', 'Done. Accept it?')}</b>
@@ -1743,6 +1774,30 @@ export function Composer({
 
 
 /** Ответ на вопрос пользователя: его слова, мой ответ и подпись, о какой части отчёта шла речь. */
+/**
+ * Поле «что поменять» под вариантом «Поправить»: короткая строка, отправка — вариант и текст вместе («Поправить: …»).
+ * Текст — черновиком (решение 242): закрыл пузырь, вернулся — он на месте. Пузырь logic-audit-3.
+ */
+function FixField({ bubbleId, qid, busy, onSend, onClose }: { bubbleId: string; qid: string; busy: boolean; onSend: (text: string) => Promise<void>; onClose: () => void }) {
+  const t = useT();
+  const [text, setText, clear] = useDraft(`fix:${bubbleId}:${qid}`, '');
+  return (
+    <form
+      className="b-needs-form move-fix"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const v = text.trim();
+        if (v) void onSend(v).then(clear, () => {});
+      }}
+    >
+      <input autoFocus value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && onClose()} placeholder={t('Что поменять?', 'What to change?')} />
+      <button type="submit" disabled={!text.trim() || busy} aria-label={t('Отправить', 'Send')}>
+        <Icon name="up" size={15} stroke={2.4} />
+      </button>
+    </form>
+  );
+}
+
 function AnswerCard({ a, mark, bubbleId, comments, lang, inFeed, onAbout }: { a: { block: Block; about?: Block }; mark?: Mark; bubbleId: string; comments: Comment[]; lang: 'ru' | 'en'; inFeed?: boolean; onAbout?: () => void }) {
   const ru = lang === 'ru';
   const about = a.about ? moreTitle(a.about, lang) : '';

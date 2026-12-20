@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { actions, get, reducedMotion, set, useStore, useT } from '../store';
-import { answeredOf, asleep, bubbleHue, passedOf, changesSince, claudeTurn, groupOf, media, queueOf } from '../lib';
+import { answeredOf, asleep, bubbleHue, fixOpenKey, isFixOption, passedOf, changesSince, claudeTurn, groupOf, media, queueOf } from '../lib';
 import type { Block, Bubble, Comment, Message, Report } from '../types';
 import { Icon } from '../ui/Icon';
 import { Composer } from '../report/ReportSheet';
@@ -10,6 +10,7 @@ import { Art, Inline } from '../report/blocks';
 import { roundsOf } from '../report/arch';
 import { Boundary } from '../ui/Boundary';
 import { PlayFrame } from '../ui/PlayFrame';
+import { putDraft } from '../draft';
 
 /* ───────────── Сводка «Пока тебя не было» ─────────────
    Окно-карусель над живым графом. Граф за ним мягко размыт и притушен, а пузырь текущей карточки виден ясно —
@@ -50,7 +51,8 @@ function openQs(b: Bubble, report: Report | undefined, comments: Comment[]): Q[]
     if (blk.type !== 'needs') continue;
     for (const q of blk.items) {
       any = true;
-      if (!answered.has(q.id) && !q.dropped && !passed.has(q.id)) out.push({ blockId: blk.id, id: q.id, question: q.question, hint: q.hint, options: q.options ?? [] });
+      // отложенный Claude вопрос (later) ответа пока не ждёт — та же мерка, что под полем ввода (пузырь logic-audit-3)
+      if (!answered.has(q.id) && !q.dropped && !q.later && !passed.has(q.id)) out.push({ blockId: blk.id, id: q.id, question: q.question, hint: q.hint, options: q.options ?? [] });
     }
   }
   // вопроса в отчёте нет вовсе, а пузырь ждёт — спрашиваем тем, что записано в «нужно от тебя»
@@ -535,6 +537,11 @@ function Card({ slide, still, api }: { slide: Slide; still: boolean; api: Api })
   };
   const answer = (label: string, el: HTMLElement) => {
     if (!q || busy || won) return;
+    // «Поправить» голым словом не уходит: открывается отчёт с полем «что поменять» под вопросом (пузырь logic-audit-3)
+    if (isFixOption(label) && q.id) {
+      putDraft(fixOpenKey(slide.id), q.id, '');
+      return openReport(slide.id);
+    }
     pop(el);
     // последний вопрос задачи — «записано» и дальше; иначе на месте встаёт следующий вопрос
     void settle(actions.comment(slide.id, label, { blockId: q.blockId, answerTo: q.id }), qs.length <= 1 ? label : null, 'answered');
@@ -663,7 +670,7 @@ function EndCard({ wins, left, onBack }: { wins: Record<string, string>; left: n
   const total = answered + accepted + returned;
   const working = graph.bubbles.filter((b) => !b.archived && b.status === 'working').slice(0, 3);
   const queue = useMemo(() => {
-    const q = queueOf(graph, claudeTurn(graph, get().data.reports, get().data.comments));
+    const q = queueOf(graph, claudeTurn(graph, get().data.reports, get().data.comments, get().data.messages));
     return graph.bubbles
       .filter((b) => q.has(b.id))
       .sort((a, b) => q.get(a.id)!.n - q.get(b.id)!.n)

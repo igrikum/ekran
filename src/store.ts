@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { DEFAULT_SETTINGS, type Settings, type Snapshot, type Status } from './types';
-import { byTopic, neighborsOf, post, writeEpoch } from './lib';
+import { byTopic, neighborsOf, post, setMediaVer, writeEpoch } from './lib';
 import { cleanSnapshot, oneOf } from './sanitize';
 
 export type Side = 'front' | 'back';
@@ -69,7 +69,7 @@ export interface UIState {
   toast: { text: string; undo: boolean; n: number; action?: { label: string; run: () => void } } | null;
   filtersOpen: boolean;
   /** group — меню группы (решение 306): id — ключ группы, а не пузыря */
-  menu: { id: string; x: number; y: number; group?: boolean; at?: boolean } | null;
+  menu: { id: string; x: number; y: number; group?: boolean; at?: boolean; accept?: boolean } | null;
   /** Окно напоминания у пузыря (решение 230). */
   /** group — «Спрятать до…» на всю группу (решение 306): id — ключ группы */
   remindAt: { id: string; x: number; y: number; note?: string; said?: string; group?: boolean } | null;
@@ -381,6 +381,7 @@ export async function load(quiet = false): Promise<void> {
     lastBody = body;
     const json = JSON.parse(text) as Record<string, unknown>;
     if (staleProgram(json)) return;
+    setMediaVer(json.mediaVer);
     const r = json.revs as Record<Heavy, string> | undefined;
     const valid = !!r && typeof r === 'object' && HEAVY.every((k) => typeof r[k] === 'string');
     // что из тяжёлого пришло: от старого сервера — всё; от нового — только изменившееся
@@ -515,6 +516,7 @@ export const actions = {
     const what: Record<string, [string, string]> = {
       archive: ['Вернул на экран', 'Brought back'],
       archiveDone: ['Вернул на экран принятые', 'Brought back the accepted'],
+      acceptGroup: ['Вернул на экран принятые', 'Brought back the accepted'],
       restore: ['Убрал обратно на Изнанку', 'Moved back to the Underside'],
       status: ['Вернул прежний статус', 'Status restored'],
       comment: ['Комментарий убран', 'Comment removed'],
@@ -532,7 +534,7 @@ export const actions = {
       queue: ['Вернул прежний порядок очереди', 'Queue order restored'],
       order: ['Вернул прежний порядок', 'Order restored'],
     };
-    const text = !r.kind ? (ru ? 'Отменять нечего' : 'Nothing to undo') : r.failed ? r.failed : `${what[r.kind]?.[ru ? 0 : 1] ?? (ru ? 'Отменено' : 'Undone')}${r.title && r.kind !== 'archiveDone' ? `: «${r.title}»` : ''}`;
+    const text = !r.kind ? (ru ? 'Отменять нечего' : 'Nothing to undo') : r.failed ? r.failed : `${what[r.kind]?.[ru ? 0 : 1] ?? (ru ? 'Отменено' : 'Undone')}${r.title && r.kind !== 'archiveDone' ? (r.kind === 'acceptGroup' ? `: ${r.title}` : `: «${r.title}»`) : ''}`;
     set((s) => ({ toast: { text, undo: false, n: (s.toast?.n ?? 0) + 1 } }));
   },
   /** Показать плашку «сделано · Отменить» после действия, которое можно вернуть. */
@@ -601,6 +603,8 @@ export const actions = {
     // «Принять» видно на графе (пользователь, 01.12.2026: «он просто беспонтово пропал»): пузырь уходит на месте —
     // вспышка, кольцо, растворяется (решение 290)
     // уходит сразу, не дожидаясь сервера; граф отпускает его, когда и анимация кончилась, и данные пришли
+    // плашка называет, какой пузырь ушёл (жалоба 01.12: «не видно, какой пузырь исчез»; logic-audit-4) — запоминаем до ухода
+    const was = state.data.graph?.bubbles.find((b) => b.id === id);
     set({ leaving: id });
     const t0 = Date.now();
     try {
@@ -610,7 +614,10 @@ export const actions = {
       // сервер не ответил — пузырь не должен остаться невидимым: «уход» снимается в любом случае
       window.setTimeout(() => get().leaving === id && set({ leaving: null }), Math.max(0, 480 - (Date.now() - t0)));
     }
-    actions.did('Убрано на Изнанку', 'Moved to the Underside');
+    const name = was?.title ? (was.title.length > 40 ? `${was.title.slice(0, 39).trimEnd()}…` : was.title) : '';
+    // «Убрать» у идеи — тоже archive; остальные кнопки здесь — «Принять»
+    if (was?.status !== 'idea') actions.did(name ? `Принято: «${name}»` : 'Принято', name ? `Accepted: “${name}”` : 'Accepted');
+    else actions.did(name ? `Убрано на Изнанку: «${name}»` : 'Убрано на Изнанку', name ? `Moved to the Underside: “${name}”` : 'Moved to the Underside');
     // плашка сразу показывает дорогу к нему: «Показать» переворачивает на Изнанку и подлетает к пузырю
     set((s) => ({
       toast: s.toast && {
@@ -625,6 +632,15 @@ export const actions = {
         },
       },
     }));
+  },
+  /**
+   * «Принять готовые» у группы на графе (пузырь group-accept): каждая задача — тем же «Принять», что у пузыря, одним действием.
+   * «Отменить» на плашке возвращает все разом.
+   */
+  async acceptGroup(ids: string[]) {
+    const r = (await post({ type: 'acceptGroup', ids })) as { count: number };
+    await load();
+    actions.did(`Принято задач: ${r.count}`, `Tasks accepted: ${r.count}`);
   },
   /** «Принять» всё готовое: пузыри со статусом done уходят на Изнанку. */
   async archiveDone() {

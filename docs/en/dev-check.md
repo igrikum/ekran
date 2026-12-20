@@ -8,7 +8,7 @@ Moved out of `CLAUDE.md` on 2026-12-01. Read it when you change the code of Ekra
 - Check everything that is pressed and moves by doing it — on a copy of the data and in a separate tab, not where the user is looking. In a background tab animations stand still.
 - Trackpad gestures cannot be checked — say so.
 - **Unfinished text is not lost.** Every new field a person writes in goes through `useDraft` (`src/draft.ts`): the text survives closing the window and a reload, and is cleared only after sending (decision 242).
-- After editing `screen/tools/*.mjs` or `server/` — `npm run selftest`; after editing the interface — also `npm run smoke`. If it did not pass, do not keep the edit.
+- After editing `screen/tools/*.mjs` or `server/` — `npm run selftest`; after editing the interface — also `npm run smoke`: it opens every view, then clicks the main things with the mouse on a trial screen (`screen/tools/clicks.mjs`: open a bubble, answer with a button, «Accept», a comment, video to the full window, buttons not over text). If it did not pass, do not keep the edit. Fixing something that shows only on screen — add a probe there and check it by breaking a copy of the program, not the working folder: the live screen rebuilds itself.
 - **The screen shows a built page** (decision 283): the server serves `dist/`, and after an interface edit it rebuilds the page by itself after 15 quiet seconds, and the open tabs reload. If you need it at once — `node screen/tools/build.mjs` (`npm run smoke` does this by itself). Start a trial screen on a copy of the data with `SCREEN_OFF=1` or `SCREEN_DEV=1`: it shows the sources, as before.
 
 ## Edit history
