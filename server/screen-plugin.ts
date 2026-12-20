@@ -2006,9 +2006,31 @@ export function screenData(): Plugin {
     return r && home && r.startsWith(home + path.sep) ? r : null;
   };
   /** Проверка без запуска: SCREEN_OPEN_DRY=1 — только сказать, что открыли бы (для самопроверки и проверки на копии). */
+  // Картинку «Открыть в программе» открывает Photoshop, если он стоит (пользователь, 20.12.2026: «только для изображений — в моём фотошопе 2027»).
+  // Берётся самый новый «Adobe Photoshop …» из /Applications; нет его — открывает программа Mac по умолчанию. SCREEN_IMAGE_APP — для проб.
+  const IMAGE = /\.(png|jpe?g|webp|gif|heic|tiff?|bmp|psd)$/i;
+  const imageApp = (): string | null => {
+    if (process.env.SCREEN_IMAGE_APP != null) return process.env.SCREEN_IMAGE_APP || null;
+    if (process.platform !== 'darwin') return null;
+    try {
+      const apps = fs
+        .readdirSync('/Applications')
+        .filter((d) => /^Adobe Photoshop/.test(d))
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      for (const d of apps) {
+        const inner = path.join('/Applications', d, `${d.replace(/\.app$/, '')}.app`);
+        if (d.endsWith('.app')) return path.join('/Applications', d);
+        if (fs.existsSync(inner)) return inner;
+      }
+    } catch {
+      /* папки нет — по умолчанию */
+    }
+    return null;
+  };
   const openFile = (abs: string, reveal: boolean) =>
     new Promise<{ ran: string[] }>((resolve, reject) => {
-      const args = reveal ? ['-R', abs] : [abs];
+      const app = !reveal && IMAGE.test(abs) ? imageApp() : null;
+      const args = reveal ? ['-R', abs] : app ? ['-a', app, abs] : [abs];
       if (process.env.SCREEN_OPEN_DRY === '1') {
         console.log(`[экран] открыл бы: open ${args.join(' ')}`);
         return resolve({ ran: ['open', ...args] });
@@ -2114,11 +2136,14 @@ export function screenData(): Plugin {
       if (url === '/api/upload' && req.method === 'POST') return send(res, 200, { ok: true, result: await upload(req) });
       // есть ли такие файлы в проекте — одним запросом на все пути отчёта
       if (url === '/api/file/exists' && req.method === 'POST') {
-        const paths: unknown[] = (await readBody(req))?.paths;
+        const body = await readBody(req);
+        const paths: unknown[] = body?.paths;
         if (!Array.isArray(paths) || paths.length > 400) throw new Error('пути — списком, не больше 400');
+        // inside: путь из простого текста отчёта, без обратных кавычек (пузырь file-path-links) — считается только внутри папки проекта
+        const onlyInside = body?.inside === true;
         const isFile = (p: unknown) => {
           const f = resolveFile(p);
-          const abs = f.abs ?? (f.inside ? null : resolveOutside(p));
+          const abs = f.abs ?? (f.inside || onlyInside ? null : resolveOutside(p));
           try {
             // папка (study/notes/) — тоже есть: в списке файлов её показывают в Finder, а не пишут «файла нет»
             const st = abs ? fs.statSync(abs) : null;
@@ -2150,6 +2175,8 @@ export function screenData(): Plugin {
       if (url === '/api/file/open' && req.method === 'POST') {
         const b = await readBody(req);
         const f = resolveFile(b?.path);
+        // голый путь из текста (inside) ведёт только внутрь папки проекта: наружу не показывается даже в Finder
+        if (!f.inside && b?.inside === true) return send(res, 403, { ok: false, error: 'отказано: файл вне папки проекта' });
         if (!f.inside) {
           // вне проекта — только показать в Finder, никогда не открыть
           const out = resolveOutside(b?.path);

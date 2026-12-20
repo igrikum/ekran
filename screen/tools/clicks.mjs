@@ -46,7 +46,8 @@ const freePort = () =>
   });
 const PORT = await freePort();
 // всё фоновое выключено: проба нажимает экран, а не ждёт сторожа; SCREEN_OFF — пробный экран показывает исходники и не собирает страницу
-const env = { ...process.env, SCREEN_DATA: DATA, SCREEN_PORT: PORT, SCREEN_OFF: '1', SCREEN_SPEND: '0', SCREEN_SIDE_RULE: '0', SCREEN_WATCH: '0', SCREEN_QUEUE: '0', SCREEN_IDLE_WORK: '0', SCREEN_ATTACH_CHECK: '0', SCREEN_REWAKE: '0', SCREEN_RELEASES: path.join(TMP, 'releases'), HOME };
+// SCREEN_OPEN_DRY — щелчок по пути к файлу только говорит, что открыл бы: настоящий Finder проба не открывает
+const env = { ...process.env, SCREEN_DATA: DATA, SCREEN_PORT: PORT, SCREEN_OFF: '1', SCREEN_OPEN_DRY: '1', SCREEN_SPEND: '0', SCREEN_SIDE_RULE: '0', SCREEN_WATCH: '0', SCREEN_QUEUE: '0', SCREEN_IDLE_WORK: '0', SCREEN_ATTACH_CHECK: '0', SCREEN_REWAKE: '0', SCREEN_RELEASES: path.join(TMP, 'releases'), HOME };
 delete env.SCREEN_NOW;
 const run = (args) => {
   const r = spawnSync('node', [CLI, ...args], { env, encoding: 'utf8' });
@@ -106,6 +107,9 @@ report('text-me', 'answer', 'Много текста.', [
   { type: 'wasnow', was: LONG, now: LONG, why: LONG },
   { type: 'files', items: [{ path: 'screen/tools/clicks.mjs', change: 'added', note: LONG }] },
 ]);
+// голые пути в тексте (пузырь file-path-links): файл есть в папке проекта — нажимается, нет — простой текст
+add('paths-me', 'Пути в тексте');
+report('paths-me', 'answer', 'Пути.', [{ type: 'text', md: '- Проба лежит в screen/tools/clicks.mjs, пункт списка.\n- Черновик docs/нет-такого-файла.md пока не написан.' }]);
 
 /* ── пробный экран ── */
 const vite = spawn('node', [path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', PORT, '--strictPort'], { cwd: ROOT, env, stdio: 'ignore' });
@@ -471,6 +475,23 @@ await t('галочка у группы принимает её готовые �
     await sleep(150);
   }
   return '«Отменить» не вернуло группу';
+});
+
+// 7. Голый путь к файлу в тексте отчёта — ссылка, щелчок показывает файл в Finder; несуществующий путь — текст
+await t('путь к файлу в тексте без кавычек нажимается и показывает файл; несуществующий остаётся текстом', async () => {
+  await size(W, H);
+  await open('/b/paths-me');
+  if (!(await until(`[...document.querySelectorAll('.b-text .fpath code')].some((c) => c.innerText === 'screen/tools/clicks.mjs')`, 10000))) return 'путь screen/tools/clicks.mjs не стал ссылкой';
+  const plain = await ev(`(() => { const li = [...document.querySelectorAll('.b-text li')].find((l) => l.innerText.includes('нет-такого-файла')); return !!li && !li.querySelector('code, .fpath') && li.innerText.includes('docs/нет-такого-файла.md'); })()`);
+  if (!plain) return 'несуществующий путь не остался простым текстом';
+  await ev(`(() => { window.__opened = []; const f = window.fetch; window.fetch = (u, o) => f(u, o).then((r) => { if (String(u).includes('/api/file/open')) r.clone().json().then((j) => window.__opened.push({ body: o?.body, j })); return r; }); return true; })()`);
+  const miss = await click('.b-text .fpath code', 'screen/tools/clicks.mjs');
+  if (miss) return miss;
+  if (!(await until(`window.__opened.length > 0`, 5000))) return 'щелчок не дошёл до сервера';
+  const got = await ev(`window.__opened[0]`);
+  const body = JSON.parse(got.body ?? '{}');
+  if (body.inside !== true) return 'голый путь спросил сервер без inside: ' + got.body;
+  return (got.j?.ok && got.j.result?.ran?.[1] === '-R' && String(got.j.result?.ran?.[2]).endsWith('/screen/tools/clicks.mjs')) || 'сервер не показал файл: ' + JSON.stringify(got.j);
 });
 
 const bad = results.filter((r) => !r.ok).length;

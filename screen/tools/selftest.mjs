@@ -18,6 +18,8 @@ import { analyzeFile, measure, onlyEkran } from './limits.mjs';
 const NO_PAUSE = process.platform === 'win32';
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), 'screen.mjs');
+/** Весь текст программы команд: точка входа и её части в lib/ (screen.mjs разрезан на модули 20.12.2026). */
+const cliSource = () => [CLI, ...fs.readdirSync(path.join(path.dirname(CLI), 'lib')).sort().map((f) => path.join(path.dirname(CLI), 'lib', f))].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ekran-selftest-'));
 const DATA = path.join(TMP, 'ws', 'demo');
 // У самопроверки свой «домашний каталог»: копии данных и короткая команда ставятся в него, а не в настоящий.
@@ -135,6 +137,15 @@ try {
     console.log(`  мера: ${Object.entries(sizes).map(([k, v]) => `${k} ${v}${lim[k] != null ? ` из ${lim[k]}` : ''}`).join(', ')}`);
     tDev('текст, который Экран добавляет в разговор, не длиннее меры', B && !over.length && !missing.length, [...over.map(([k, v]) => `${k}: ${v} знаков при мере ${lim[k]}`), ...missing.map((k) => `${k}: меры нет`)].join('; ') + ' — сократи текст; правда нужно длиннее — подними меру в screen/tools/budget.json и запиши в raised, почему');
     for (const [k, v] of Object.entries(sizes)) if (lim[k] && v < lim[k] * 0.85) console.log(`  – ${k} стал короче меры (${v} из ${lim[k]}): можно опустить меру в budget.json`);
+    // CLAUDE.md и английский — в согласии (пузырь main-repair-5): те же разделы и столько же пунктов, личное не в счёт
+    {
+      const root = path.join(path.dirname(CLI), '..', '..');
+      const pub = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').replace(/<!-- личное -->[\s\S]*?<!-- \/личное -->\n?/g, '') : '');
+      const shape = (x) => [(x.match(/^## /gm) ?? []).length, (x.match(/^(?:- |\d+\. )/gm) ?? []).length].join('/');
+      const ru = pub(path.join(root, 'CLAUDE.md'));
+      const en = pub(path.join(root, 'docs', 'en', 'CLAUDE.md'));
+      tDev('CLAUDE.md и docs/en/CLAUDE.md в согласии: те же разделы, столько же пунктов', !!ru && !!en && shape(ru) === shape(en), `ru ${shape(ru)}, en ${shape(en)}`);
+    }
   }
   /* ── подготовка ── */
   put(path.join(TMP, 'cats.json'), [{ id: 'work', title: 'Работа', hue: 200 }]);
@@ -397,6 +408,16 @@ try {
           const rrep = json(path.join(DATA, 'reports', 'rl.json'));
           t('comment --reply после отчёта с --long: ответ записан, старые части не переписаны, его слова прочитаны', rr.ok && rrep.blocks.some((b) => b.to?.includes('c-rl1')) && rrep.blocks.filter((b) => b.type === 'text' && b.md === long).every((b) => !b.prev) && json(path.join(DATA, 'comments.json')).find((c) => c.id === 'c-rl1').read, rr.out);
           run(['archive', 'rl', '--reason', 'проба']);
+        }
+        {
+          // проверяющий перед v72: исключение «свёрнутое программой — не правка прочитанного» осталось без пробы
+          run(['add', 'rs', '--title', 'Проба короткого', '--summary', 'проба', '--category', 'work', '--status', 'working']);
+          report('rs', { tldr: 'итог', blocks: [{ type: 'art', html: '<div>старый рисунок</div>' }, { type: 'text', md: 'старое раз' }, { type: 'text', md: 'старое два' }] }, '');
+          put(path.join(DATA, 'state.json'), { ...json(path.join(DATA, 'state.json')), seen: { ...(json(path.join(DATA, 'state.json')).seen ?? {}), rs: new Date(Date.now() + 1000).toISOString() } });
+          const rs2 = report('rs', { tldr: 'итог', add: [{ type: 'art', html: '<div>новый рисунок</div>' }, { type: 'text', md: 'новое' }] }, 'новый рисунок');
+          const rsb = json(path.join(DATA, 'reports', 'rs.json')).blocks;
+          t('прочитанный короткий отчёт: дописка сворачивает старое сама, и это не «правка прочитанного»', rs2.ok && rsb.find((b) => /старый рисунок/.test(b.html ?? ''))?.role === 'more' && rsb.filter((b) => b.role === 'more').every((b) => !b.prev), rs2.out);
+          run(['archive', 'rs', '--reason', 'проба']);
         }
         // два его сообщения в одном заходе — у каждого своё место ответа
         addC('c-oa2', 'сколько живёт ссылка?');
@@ -979,7 +1000,7 @@ try {
     put(path.join(DF, 'attached.json'), { project: PROJ, cmd: 'ekran-files', port: Number(PORT) });
     const ROOT = path.resolve(path.dirname(CLI), '..', '..');
     // SCREEN_OPEN_DRY=1 — экран только говорит, что открыл бы: настоящий Finder в самопроверке не открывается
-    const vite = spawn('node', [path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', PORT, '--strictPort'], { cwd: ROOT, env: { ...envF, SCREEN_OFF: '1', SCREEN_OPEN_DRY: '1' }, stdio: 'ignore' });
+    const vite = spawn('node', [path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', PORT, '--strictPort'], { cwd: ROOT, env: { ...envF, SCREEN_OFF: '1', SCREEN_OPEN_DRY: '1', SCREEN_IMAGE_APP: '/Applications/Adobe Photoshop 2027/Adobe Photoshop 2027.app' }, stdio: 'ignore' });
     try {
       const base = `http://127.0.0.1:${PORT}`;
       let up = false;
@@ -1054,6 +1075,10 @@ try {
       t('щелчок по пути — «показать в Finder» (open -R, без оболочки)', o1.ok && JSON.stringify(o1.result?.ran) === JSON.stringify(['open', '-R', fs.realpathSync(path.join(PROJ, 'src', 'app.ts'))]), JSON.stringify(o1));
       const o2 = await openFile('src/app.ts', 'open');
       t('значок рядом — открыть сам файл (open)', o2.ok && JSON.stringify(o2.result?.ran) === JSON.stringify(['open', fs.realpathSync(path.join(PROJ, 'src', 'app.ts'))]), JSON.stringify(o2));
+      fs.writeFileSync(path.join(PROJ, 'pic.png'), 'png');
+      const oPs = await openFile('pic.png', 'open');
+      const oPsR = await openFile('pic.png');
+      t('картинка «открыть в программе» — в Photoshop (open -a), «показать» — по-прежнему Finder', oPs.ok && JSON.stringify(oPs.result?.ran) === JSON.stringify(['open', '-a', '/Applications/Adobe Photoshop 2027/Adobe Photoshop 2027.app', fs.realpathSync(path.join(PROJ, 'pic.png'))]) && oPsR.result?.ran?.[1] === '-R', JSON.stringify([oPs, oPsR]));
       // то, что запускается (команды, программы, ссылки), сервер программой не открывает — только показывает в Finder (обзор 30.11)
       fs.writeFileSync(path.join(PROJ, 'run.command'), 'echo hi\n');
       const o2b = await openFile('run.command', 'open');
@@ -1099,6 +1124,37 @@ try {
       t('путь к файлу посторонний сайт не узнаёт', w5.status === 403, JSON.stringify(w5));
       const o9 = await send('/api/file/open', JSON.stringify({ path: 'src/app.ts' }), { 'Content-Type': 'application/json', Origin: 'http://evil.example' });
       t('открытие с постороннего сайта отклонено', o9.status === 403, JSON.stringify(o9));
+      // пузырь file-path-links (журнал проекта 19.12): путь в простом тексте, без обратных кавычек, тоже нажимается —
+      // но только к файлу, который правда лежит в папке проекта; соседний файл в домашней папке и несуществующий остаются текстом
+      {
+        fs.mkdirSync(path.join(PROJ, 'Aurelia', '06_Edit', 'sound'), { recursive: true });
+        put(path.join(PROJ, 'Aurelia', '06_Edit', 'sound', 'sc04_final_audio_in_v4.mp3'), 'звук');
+        fs.mkdirSync(path.join(HOME, 'near'), { recursive: true });
+        put(path.join(HOME, 'near', 'song.mp3'), 'соседний проект');
+        const near = path.join(HOME, 'near', 'song.mp3');
+        const line = 'Звук: Aurelia/06_Edit/sound/sc04_final_audio_in_v4.mp3, черновик — Aurelia/06_Edit/sound/net.mp3; соседний — ' + near + '. И/или 1/2.5 — не пути; https://site.com/a/b.png — адрес.';
+        const sp = spawnSync('node', ['--experimental-strip-types', '--no-warnings', '-e', `import(${JSON.stringify(path.join(ROOT, 'src', 'report', 'paths.ts'))}).then((m) => console.log(JSON.stringify(m.splitBarePaths(${JSON.stringify(line)}))))`], { encoding: 'utf8' });
+        let pieces = [];
+        try {
+          pieces = JSON.parse(sp.stdout);
+        } catch {
+          pieces = [];
+        }
+        const cands = pieces.filter((x) => x.path).map((x) => x.text);
+        t('голые пути в тексте находятся без обратных кавычек; точка и запятая к пути не липнут; «и/или», «1/2.5» и веб-адрес — не пути; текст собирается обратно без потерь',
+          JSON.stringify(cands) === JSON.stringify(['Aurelia/06_Edit/sound/sc04_final_audio_in_v4.mp3', 'Aurelia/06_Edit/sound/net.mp3', near]) && pieces.map((x) => x.text).join('') === line,
+          sp.stderr + JSON.stringify(pieces));
+        const exIn = (await send('/api/file/exists', JSON.stringify({ paths: cands, inside: true }), { 'Content-Type': 'application/json' })).result ?? {};
+        const exAny = (await send('/api/file/exists', JSON.stringify({ paths: [near] }), { 'Content-Type': 'application/json' })).result ?? {};
+        t('голый путь: файл в папке проекта есть; несуществующий и файл вне проекта (даже в домашней папке) — нет, хотя в кавычках файл вне проекта виден',
+          exIn[cands[0]] === true && exIn[cands[1]] === false && exIn[near] === false && exAny[near] === true, JSON.stringify([exIn, exAny]));
+        const ob1 = await send('/api/file/open', JSON.stringify({ path: cands[0], inside: true }), { 'Content-Type': 'application/json' });
+        const ob2 = await send('/api/file/open', JSON.stringify({ path: near, inside: true }), { 'Content-Type': 'application/json' });
+        const ob3 = await send('/api/file/open', JSON.stringify({ path: '../outside.txt', inside: true, how: 'open' }), { 'Content-Type': 'application/json' });
+        t('щелчок по голому пути показывает файл проекта в Finder; наружу из папки проекта не ведёт', ob1.ok && ob1.result?.ran?.[1] === '-R' && ob1.result?.ran?.[2] === fs.realpathSync(path.join(PROJ, cands[0])) && ob2.status === 403 && ob3.status === 403, JSON.stringify([ob1, ob2, ob3]));
+        const blkF = fs.readFileSync(path.join(ROOT, 'src', 'report', 'blocks.tsx'), 'utf8');
+        t('текст отчёта рисует голый путь через FilePath bare (спрашивает с inside), а несуществующий оставляет текстом', /splitBarePaths\(s\)\) parts\.push\(x\.path \? <FilePath key=\{i\+\+\} p=\{x\.text\} bare \/>/.test(blkF) && /if \(!exists && bare\) return <>\{p\}<\/>;/.test(blkF) && /inside: true/.test(blkF));
+      }
     } finally {
       vite.kill();
       fs.rmSync(path.join(ROOT, 'node_modules', `.vite-${PORT}`), { recursive: true, force: true });
@@ -1513,7 +1569,7 @@ try {
     t('logic-audit-4: свежее слово в пузыре отдельного чата — главный не обязан отвечать', !/c-la4new/.test(sc.out), sc.out);
     const pl4 = spawnSync('node', [CLI, 'pulse'], { env: { ...env, CLAUDE_CODE_SESSION_ID: 'main-la4' }, encoding: 'utf8' }).stdout;
     t('logic-audit-4: главному подсказка — переслать, сам не отвечай', /c-la4new[^\n]*отвечает он, сам не отвечай/.test(pl4), pl4);
-    t('logic-audit-4: пересылка чату задачи говорит главному не отвечать самому', /Отвечает только он: сам в пузыре не отвечай/.test(fs.readFileSync(CLI, 'utf8')));
+    t('logic-audit-4: пересылка чату задачи говорит главному не отвечать самому', /Отвечает только он: сам в пузыре не отвечай/.test(cliSource()));
     put(cfile, [...cs0, { id: 'c-la4old', bubbleId: 'la4s', author: 'user', text: 'Ну что там?', at: new Date(Date.now() - 2 * 3600e3).toISOString(), read: false }]);
     const so = run(['stop-check'], JSON.stringify({ session_id: 'main-la4' }));
     t('logic-audit-4: слово без ответа дольше получаса — снова забота главного', /c-la4old/.test(so.out), so.out);
@@ -1663,7 +1719,7 @@ try {
     const sr = report('sh', { form: 'answer', tldr: 'рисунок', blocks: [{ type: 'art', html: '<svg viewBox="0 0 10 10"></svg>' }] }, '');
     t('Экран не запущен — запись отчёта молчит про снимок', sr.ok && !/снимок|снят/.test(sr.out), sr.out);
     // новый отчёт с рисунком при запущенном Экране снимается (первая запись пропускала снимок)
-    const shotSrc = fs.readFileSync(CLI, 'utf8');
+    const shotSrc = cliSource();
     t('снимок берёт и первую запись отчёта, не только дописки', /showShots\(id, r, prev \? \[\.\.\.added, \.\.\.changed\] : /.test(shotSrc));
     run(['archive', 'sh', '--reason', 'проба']);
   }
@@ -1851,6 +1907,14 @@ try {
       t('дописка с новыми кадрами на виду, а старое, что не влезло, свернулось', add.ok && bl.find((x) => /новый кадр/.test(x.html ?? ''))?.role !== 'more' && bl.find((x) => /что вижу в новом/.test(x.md ?? ''))?.role !== 'more' && bl.find((x) => /старый рисунок/.test(x.html ?? ''))?.role === 'more', add.out);
       t('старый текст при этом не изменился', /старая часть 1/.test(JSON.stringify(bl)) && /старая часть 2/.test(JSON.stringify(bl)));
     }
+    // журнал 20.12.2026: отчёт приняли с --long, ответ на комментарий дописью свернул старые пункты в «Подробнее»
+    {
+      run(['add', 'blong', '--title', 'Длинный показ', '--summary', 'проба', '--category', 'work', '--weight', '1']);
+      report('blong', { form: 'process', tldr: 'показ', blocks: [1, 2, 3, 4, 5].map((n) => ({ type: 'text', md: `пункт показа ${n}` })) }, 'проба', ['--long', 'показ всех пунктов']);
+      const ans = report('blong', { tldr: 'показ', add: [{ type: 'text', md: 'ответ на комментарий' }] }, 'ответ');
+      const lb = rp('blong').blocks;
+      t('отчёт с --long: дописка без --long не сворачивает старые пункты и не получает отказ', ans.ok && lb.filter((x) => /пункт показа/.test(x.md ?? '')).every((x) => x.role !== 'more') && lb.find((x) => /ответ на комментарий/.test(x.md ?? ''))?.role !== 'more', ans.out);
+    }
     const wordy = report('b', { form: 'process', tldr: 'итог', blocks: [{ type: 'text', md: 'слово '.repeat(150) }] });
     t('много текста на виду — тоже', !wordy.ok && /знаков/.test(wordy.out), wordy.out);
     const folded = report('b', { ...big, blocks: big.blocks.map((b, i) => (i > 1 ? { ...b, role: 'more' } : b)) });
@@ -2012,6 +2076,7 @@ try {
     const APP = path.join(TMP, 'fresh');
     fs.mkdirSync(path.join(APP, 'screen', 'tools'), { recursive: true });
     for (const f of fs.readdirSync(path.dirname(CLI)).filter((x) => x.endsWith('.mjs') && x !== 'selftest.mjs')) fs.copyFileSync(path.join(path.dirname(CLI), f), path.join(APP, 'screen', 'tools', f));
+    fs.cpSync(path.join(path.dirname(CLI), 'lib'), path.join(APP, 'screen', 'tools', 'lib'), { recursive: true });
     fs.mkdirSync(path.join(APP, 'docs'), { recursive: true });
     fs.copyFileSync(path.resolve(path.dirname(CLI), '..', '..', 'docs', 'whats-new.json'), path.join(APP, 'docs', 'whats-new.json'));
     const envF = { ...env };
@@ -3052,6 +3117,7 @@ try {
     const APP2 = path.join(TMP, 'lost');
     fs.mkdirSync(path.join(APP2, 'screen', 'tools'), { recursive: true });
     for (const f of fs.readdirSync(path.dirname(CLI)).filter((x) => x.endsWith('.mjs') && x !== 'selftest.mjs')) fs.copyFileSync(path.join(path.dirname(CLI), f), path.join(APP2, 'screen', 'tools', f));
+    fs.cpSync(path.join(path.dirname(CLI), 'lib'), path.join(APP2, 'screen', 'tools', 'lib'), { recursive: true });
     const envL = { ...env };
     delete envL.SCREEN_DATA;
     const rl = (args, input) => {
@@ -4157,6 +4223,69 @@ try {
     run(['slip', 'нет рисунка в отчёте', '--msg', m4, '--bubble', 'slip-t']);
     t('журнал ошибок: отдельный чат не кончит ход с жалобой, сказанной в нём', sideHeld && !stopSlip('side-slip'));
     rs(['chat', 'off'], '', { CLAUDE_CODE_SESSION_ID: 'side-slip' });
+  }
+
+  /* ── послушность проекта с роликами: три промаха 19.12 стали проверками ── */
+  {
+    const rx = (args, input, extra = {}) => {
+      const r = spawnSync('node', [CLI, ...args], { env: { ...env, CLAUDE_CODE_SESSION_ID: 'main-xg', ...extra }, input, encoding: 'utf8' });
+      return { ok: r.status === 0, out: (r.stdout + r.stderr).trim() };
+    };
+    const said = (p, id) => /сохранено само как (m-\d+)/.exec(rx(['pulse', '--hook', 'UserPromptSubmit'], JSON.stringify({ prompt: p, prompt_id: id, session_id: 'main-xg' })).out)?.[1];
+    const chatsF = path.join(DATA, 'attached.chats.json');
+    const chats0 = fs.existsSync(chatsF) ? fs.readFileSync(chatsF, 'utf8') : null;
+    // «задача в чужой пузырь»: длинное новое сообщение главного чата не уходит в пузырь, который ведёт отдельный чат
+    run(['add', 'xg-sound', '--title', 'Звук фильма', '--summary', 'проба', '--category', 'work', '--weight', '1']);
+    put(chatsF, [{ session: 'side-xg', bubble: 'xg-sound', title: 'отдельный чат: Звук фильма', since: new Date().toISOString(), at: new Date().toISOString() }]);
+    const longT = "Set up this project to use fal's API with the model bytedance/seed-audio-1.5/stem-separation and follow the guide.";
+    const mL = said(longT, 'xg-1');
+    const no = rx(['fragment', mL, 'xg-sound', '--quote', longT]);
+    const same = rx(['fragment', mL, 'xg-sound', '--quote', longT, '--same', 'уточнение к той же пробе']);
+    const mS = said('да', 'xg-2');
+    const short = rx(['fragment', mS, 'xg-sound', '--quote', 'да']);
+    const mL2 = said(longT + ' Again, please.', 'xg-3');
+    const bySide = rx(['fragment', mL2, 'xg-sound', '--quote', longT], '', { CLAUDE_CODE_SESSION_ID: 'side-xg' });
+    t('чужой пузырь: длинное новое сообщение главного чата в пузырь отдельного чата — отказ с путём «свой пузырь»; --same, короткое «да» и сам отдельный чат проходят', !no.ok && /ведёт отдельный чат «Звук фильма»/.test(no.out) && /--from xg-sound/.test(no.out) && same.ok && json(path.join(DATA, 'messages', `${mL}.json`)).fragments.some((f) => f.same) && short.ok && bySide.ok, [no.out, same.out, short.out, bySide.out].join(' | '));
+    // «да не принято сразу»: вторая карточка «да в чате» за час после его «да» — только с --again
+    run(['add', 'xg-up', '--title', 'Апскейлер', '--summary', 'проба', '--category', 'work', '--weight', '1']);
+    const first = rx(['status', 'xg-up', 'blocked', '--needs', 'Твоё «да» в чате: скачать программу (67 МБ)']);
+    const mY = said('да', 'xg-4');
+    rx(['fragment', mY, 'xg-up', '--quote', 'да']);
+    rx(['status', 'xg-up', 'working']);
+    const second = rx(['status', 'xg-up', 'blocked', '--needs', 'Твоё «да» в чате: докачка 150 МБ при первом запуске']);
+    const again = rx(['status', 'xg-up', 'blocked', '--needs', 'Твоё «да» в чате: докачка 150 МБ при первом запуске', '--again', 'не знал, что программа докачивает окружение']);
+    const xb = json(path.join(DATA, 'graph.json')).bubbles.find((b) => b.id === 'xg-up');
+    t('второе «да»: первая карточка — с подсказкой спросить весь шаг; вторая за час после его «да» — отказ; с --again проходит и пишет причину в историю', first.ok && /спроси весь шаг разом/.test(first.out) && !second.ok && /уже сказал «да»/.test(second.out) && /--again/.test(second.out) && again.ok && xb.status === 'blocked' && xb.history.some((h) => /второй запрос «да»: не знал/.test(h.note ?? '')), [first.out, second.out, again.out].join(' | '));
+    if (chats0 == null) fs.rmSync(chatsF, { force: true });
+    else put(chatsF, chats0);
+    // «убрал чужие файлы»: хук перед действием не пропускает уборку по маске вне проекта, списком по именам — пропускает
+    const gate = (command) => /"permissionDecision":"deny"/.test(rx(['now', '--hook'], JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: path.join(TMP, 'ws'), tool_input: { command } })).out);
+    const desk = gate('cd ~/Desktop; for f in *; do mv "$f" ~/.Trash/"$f"; done');
+    const dl = gate("find ~/Downloads -name '*.mp4' -delete");
+    const named = gate('cd ~/Desktop; for f in 12.jpg 2.jpg; do mv "$f" ~/.Trash/; done');
+    const look = gate('cd ~/Desktop; rm -rf $S/th; for f in *.jpg; do ffmpeg -i "$f" out.jpg; done');
+    const proj = gate(`rm -f ${path.join(TMP, 'ws')}/*.tmp`);
+    t('уборка по маске: стол циклом «for f in *» в Корзину и find -delete в Загрузках — отказ; по именам, просмотр кадров и маска в проекте — проходят', desk && dl && !named && !look && !proj, JSON.stringify({ desk, dl, named, look, proj }));
+    // CLAUDE.md сжат до страницы (пузырь main-repair-5, решение 367): правила, видные по самому действию, держит хук, а не память
+    const hook = (tool_name, tool_input) => rx(['now', '--hook'], JSON.stringify({ hook_event_name: 'PreToolUse', tool_name, cwd: path.join(TMP, 'ws'), tool_input })).out;
+    const denied = (n, i) => /"permissionDecision":"deny"/.test(hook(n, i));
+    const dg = {
+      edit: denied('Edit', { file_path: path.join(DATA, 'graph.json'), old_string: 'a', new_string: 'b' }),
+      write: denied('Write', { file_path: path.join(DATA, 'reports', 'x.json'), content: '{}' }),
+      bash: denied('Bash', { command: `echo '{}' > "${path.join(DATA, 'graph.json')}"` }),
+      media: denied('Write', { file_path: path.join(DATA, 'media', 'ideas', 'x.html'), content: '<div></div>' }),
+      other: denied('Write', { file_path: path.join(TMP, 'ws', 'r.json'), content: '{}' }),
+      read: denied('Bash', { command: `cat "${path.join(DATA, 'graph.json')}" > "${path.join(TMP, 'copy.json')}" 2>&1` }),
+    };
+    t('данные руками: Edit и Write файла данных и запись в него из Bash — отказ; сценка в media, свой JSON и чтение данных — проходят', dg.edit && dg.write && dg.bash && !dg.media && !dg.other && !dg.read, JSON.stringify(dg));
+    const asked = (command) => /"permissionDecision":"ask"/.test(hook('Bash', { command }));
+    const asks = ['git push', 'cd x && git -C "a b" push origin main', 'git reset --hard HEAD~1', 'git clean -fd', 'node screen/tools/screen.mjs update --all', 'npm run s -- attach ../p', 'node "$CLAUDE_PROJECT_DIR/screen/tools/screen.mjs" update', 'node "/a b/screen/tools/screen.mjs" update --all', 'ekran-proj update'].map(asked);
+    const free = ['git commit -m "push the button"', 'git reset HEAD file', 'git status', 'node screen/tools/screen.mjs status a done', 'echo git push', 'ekran-proj status a done'].map(asked);
+    t('git push, clean, reset --hard и screen attach / update — хук спрашивает пользователя; commit, reset без --hard, status и echo — нет', asks.every(Boolean) && !free.some(Boolean), JSON.stringify({ asks, free }));
+    const tq = rx(['add', 'ttl-q', '--title', 'Почему падает сборка?', '--summary', 'проба', '--category', 'work', '--weight', '1']);
+    const tg = rx(['goal', 'xg-sound', 'Шаг первый: проба', 'Готово ли?: проба']);
+    const tu = rx(['add', 'ttl-u', '--title', 'Почему падает сборка?', '--summary', 'проба', '--category', 'work', '--weight', '1', '--user']);
+    t('название-вопрос: add и шаги goal отказывают и подсказывают, как назвать; слова пользователя с экрана (--user) проходят как есть', !tq.ok && /а не вопрос/.test(tq.out) && !tg.ok && !json(path.join(DATA, 'graph.json')).bubbles.some((b) => b.id === 'xg-sound-1') && tu.ok, tq.out + '\n' + tg.out + '\n' + tu.out);
   }
 
   /* ── пузырь obey-score: честный счёт послушности по словам пользователя, из проекта — сразу в основной Экран ── */

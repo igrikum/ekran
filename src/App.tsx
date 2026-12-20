@@ -24,6 +24,7 @@ import { ViewSheet } from './ui/ViewTool';
 import { RemindSheet } from './ui/RemindSheet';
 import { GROUP_PIECE, GroupAcceptPiece, QuickMenu } from './ui/QuickMenu';
 import { AudioMenuPiece, MENU_PIECE, MediaMenu } from './ui/MediaMenu';
+import { FILE_LINKS_PIECE, FileLinksPiece } from './report/FileLinksPiece';
 import { Help } from './ui/Help';
 import { Toast } from './ui/Toast';
 import { Persona } from './ui/Persona';
@@ -105,7 +106,7 @@ export function App() {
         // кусок шапки в отчёте (решение 292): только окно «Мой Claude» или только панель «Claude сейчас», без графа и кнопок
         const part = p.get('part');
         // и одна красная плашка «нужно твоё действие» (решение 350): сама деталь из кода, без поля ввода и отчёта
-        if (part === 'my-claude' || part === 'brand' || part === 'action-plate' || part === 'action-plate-chat' || part === 'audio-menu' || part === 'group-accept') {
+        if (part === 'my-claude' || part === 'brand' || part === 'action-plate' || part === 'action-plate-chat' || part === 'audio-menu' || part === 'group-accept' || part === 'file-links') {
           document.documentElement.dataset.part = part === 'action-plate-chat' ? 'action-plate' : part;
           if (part === 'my-claude') set({ myOpen: true });
         }
@@ -288,6 +289,7 @@ export function App() {
       {PLATE_PIECE && <ActionPlatePiece />}
       {MENU_PIECE && <AudioMenuPiece />}
       {GROUP_PIECE && <GroupAcceptPiece />}
+      {FILE_LINKS_PIECE && <FileLinksPiece />}
       {under === 'list' && <ListView />}
       {under === 'board' && <BoardView />}
       {/* живой кусок Экрана в отчёте: переключатель, как сливаются группы (решение 254) */}

@@ -14,17 +14,22 @@ import { StatusGlyph, STATUS_META } from '../ui/status';
 import './art.css';
 import { useDraft } from '../draft';
 import { ProjectsList } from './Projects';
+import { splitBarePaths } from './paths';
 
-/* ───────────── текст с лёгкой разметкой: **жирный**, `код`, [ссылка](url), голые URL ───────────── */
+/* ───────────── текст с лёгкой разметкой: **жирный**, `код`, [ссылка](url), голые URL и пути к файлам ───────────── */
 
 export function Inline({ text }: { text: string }) {
   const parts: ReactNode[] = [];
+  // простой текст: голый путь к файлу проекта нажимается и без обратных кавычек (пузырь file-path-links)
+  const plain = (s: string) => {
+    for (const x of splitBarePaths(s)) parts.push(x.path ? <FilePath key={i++} p={x.text} bare /> : x.text);
+  };
   const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|https?:\/\/[^\s)]+)/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let i = 0;
   while ((m = re.exec(text))) {
-    if (m.index > last) parts.push(text.slice(last, m.index));
+    if (m.index > last) plain(text.slice(last, m.index));
     const tok = m[0];
     // внутри жирного — та же разметка: **[Открыть сайт](https://…)** стоял сырым текстом (журнал проекта студии, 14.12.2026)
     if (tok.startsWith('**')) parts.push(<strong key={i++}><Inline text={tok.slice(2, -2)} /></strong>);
@@ -51,7 +56,7 @@ export function Inline({ text }: { text: string }) {
       );
     last = m.index + tok.length;
   }
-  if (last < text.length) parts.push(text.slice(last));
+  if (last < text.length) plain(text.slice(last));
   return <>{parts}</>;
 }
 
@@ -62,58 +67,68 @@ export const looksLikePath = (s: string) =>
   s.length >= 3 && s.length <= 400 && !/[\n<>|*?"$;{}]|^https?:|^-|\s-{1,2}[a-z]/i.test(s) && !/^(npm|npx|node|git|screen|open|cd|ls)\s/.test(s) && (/\//.test(s) || /\.[a-z0-9]{1,6}(:\d+(:\d+)?)?$/i.test(s));
 
 // Один запрос на все пути, которые показались на экране за мгновение; ответ запоминается до перезагрузки страницы.
+// Голый путь из текста (bare) спрашивается отдельно, с inside: он считается, только если лежит в папке проекта.
+const key = (p: string, bare?: boolean) => (bare ? `\u0001${p}` : p);
 const known = new Map<string, boolean>();
 const waiting = new Set<string>();
 const listeners = new Set<() => void>();
 let timer = 0;
-const askExists = (p: string) => {
-  if (known.has(p) || waiting.has(p)) return;
-  waiting.add(p);
+const askExists = (k: string) => {
+  if (known.has(k) || waiting.has(k)) return;
+  waiting.add(k);
   if (timer) return;
   timer = window.setTimeout(() => {
     timer = 0;
-    const paths = [...waiting].slice(0, 400);
-    paths.forEach((x) => waiting.delete(x));
-    fetch('/api/file/exists', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paths }) })
-      .then((r) => r.json())
-      .then((j) => {
-        for (const x of paths) known.set(x, !!j?.result?.[x]);
-      })
-      .catch(() => paths.forEach((x) => known.set(x, false)))
-      .finally(() => listeners.forEach((f) => f()));
+    const all = [...waiting];
+    all.forEach((x) => waiting.delete(x));
+    for (const bare of [false, true]) {
+      const keys = all.filter((x) => x.startsWith('\u0001') === bare);
+      for (let n = 0; n < keys.length; n += 400) {
+        const part = keys.slice(n, n + 400);
+        const paths = part.map((x) => (bare ? x.slice(1) : x));
+        fetch('/api/file/exists', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paths, ...(bare ? { inside: true } : {}) }) })
+          .then((r) => r.json())
+          .then((j) => part.forEach((x, k) => known.set(x, !!j?.result?.[paths[k]])))
+          .catch(() => part.forEach((x) => known.set(x, false)))
+          .finally(() => listeners.forEach((f) => f()));
+      }
+    }
   }, 40);
 };
-function useExists(p: string) {
+function useExists(k: string) {
   const [, tick] = useState(0);
   useEffect(() => {
     const f = () => tick((n) => n + 1);
     listeners.add(f);
-    askExists(p);
+    askExists(k);
     return () => void listeners.delete(f);
-  }, [p]);
-  return known.get(p);
+  }, [k]);
+  return known.get(k);
 }
 
 /**
  * Путь к файлу проекта. Щелчок — показать файл в Finder; значок рядом (виден при наведении) — открыть сам файл.
  * Файла нет — обычный текст; в списке файлов ещё и серое «файла нет». quiet — без этой подписи (путь в тексте, удалённый файл).
+ * bare — путь из простого текста, без обратных кавычек: нажимается, только если файл лежит в папке проекта; иначе остаётся тем же текстом.
  */
-export function FilePath({ p, quiet }: { p: string; quiet?: boolean }) {
+export function FilePath({ p, quiet, bare }: { p: string; quiet?: boolean; bare?: boolean }) {
   const t = useT();
-  const exists = useExists(p);
+  const k = key(p, bare);
+  const exists = useExists(k);
   const go = async (e: React.MouseEvent, how: 'reveal' | 'open') => {
     e.preventDefault();
     e.stopPropagation();
     // выделял текст мышью — это не щелчок
     if (how === 'reveal' && String(window.getSelection?.() ?? '').trim()) return;
-    const r = await fetch('/api/file/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: p, how }) })
+    const r = await fetch('/api/file/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: p, how, ...(bare ? { inside: true } : {}) }) })
       .then((x) => x.json())
       .catch(() => null);
     if (r?.ok && r.result?.exists === false) {
-      known.set(p, false);
+      known.set(k, false);
       listeners.forEach((f) => f());
     }
   };
+  if (!exists && bare) return <>{p}</>;
   if (!exists)
     return (
       <>
@@ -958,7 +973,7 @@ function Piece({ b }: { b: Extract<Block, { type: 'piece' }> }) {
   const t = useT();
   return (
     <figure className="piece">
-      <iframe className="piece-frame" title={b.caption || t('Кусок Экрана', 'A piece of Ekran')} src={b.part ? `/?shot=1&embed=1&part=${encodeURIComponent(b.part)}#/` : `/?shot=1&embed=1&only=${(b.bubbles ?? []).map(encodeURIComponent).join(',')}#/`} style={{ height: b.height ?? (b.part === 'my-claude' ? 640 : b.part === 'brand' ? 76 : b.part === 'action-plate' ? 170 : b.part === 'audio-menu' ? 270 : b.part === 'group-accept' ? 340 : 260) }} tabIndex={-1} />
+      <iframe className="piece-frame" title={b.caption || t('Кусок Экрана', 'A piece of Ekran')} src={b.part ? `/?shot=1&embed=1&part=${encodeURIComponent(b.part)}#/` : `/?shot=1&embed=1&only=${(b.bubbles ?? []).map(encodeURIComponent).join(',')}#/`} style={{ height: b.height ?? (b.part === 'my-claude' ? 640 : b.part === 'brand' ? 76 : b.part === 'action-plate' ? 170 : b.part === 'audio-menu' ? 270 : b.part === 'group-accept' ? 340 : b.part === 'file-links' ? 150 : 260) }} tabIndex={-1} />
       {b.caption && <figcaption className="play-cap">{b.caption}</figcaption>}
     </figure>
   );

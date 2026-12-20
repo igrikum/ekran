@@ -1,7 +1,29 @@
-# In more detail: ideas, topics, widgets, links, goals, deadlines, comments, the watcher, the queue, helpers
+# In more detail: hooks, statuses, ideas, topics, widgets, links, goals, deadlines, comments, the watcher, the queue, helpers
 
-Moved out of `CLAUDE.md` (2026-12-01 and 2026-12-02) so the rules are not loaded in full into every conversation. The rules are the same — read this file when you get to an idea, a topic, a widget, a link, a plan, a goal, a deadline, a comment, the watcher, the queue, a helper or a separate chat.
+Moved out of `CLAUDE.md` (2026-12-01, 2026-12-02 and 2026-12-20) so the rules are not loaded in full into every conversation. The rules are the same — read this file when you get to a hook, a status, an idea, a topic, a widget, a link, a plan, a goal, a deadline, a comment, the watcher, the queue, a helper or a separate chat.
 
+## Hooks (`.claude/settings.json`)
+
+- **Start of a conversation** → `screen prime`: the summary, the queue, the user's rules. If the hooks did not fire, run it yourself; `SCREEN_OFF=1` turns the hooks off.
+- **Every message** → `screen pulse`: saves the message and names its number. No number — `screen message -` (text on stdin).
+- **End of turn** → `screen stop-check`: it will not let you finish if the data is damaged, comments are left unanswered, messages are left unsorted, a question has no fate, or a task is "in progress" with nobody working on it; a second attempt will pass, but the user will see what is left. The same hook keeps the watcher.
+- **Every action** → `screen now --hook`: the "what is being done now" line comes from the command description (tell helpers to write it the same way). The same hook blocks a violation of an iron rule, a cleanup by mask outside the project and a hand edit of data files (`Edit` / `Write` on `screen/data/*.json`; pictures and scenes in `media/` are fine), and for `git push`, `git clean`, `git reset --hard`, `screen attach` / `detach` / `update` it asks the user with a permission prompt (decision 367).
+- **Helpers** → `screen helper --hook`: a badge on the bubble in focus. Before starting one, and when you take a task yourself — `screen focus <id>`; a stuck badge — `screen helper clear`.
+- The conversation is very long — suggest a new chat: every step rereads the whole conversation.
+
+## Bubble: small things
+
+- **You guessed instead of reading it** — `--guess "why"`: the screen will show a question mark.
+- "No bubble, straight to the developer" — `screen feedback "…" --msg m-xxx`. A question about the program did not match the code — `screen feedback "…" --kind question|error|tune`.
+- The program refuses a bubble title longer than 60 characters or ending with a question mark: a title is what will be done, not a question. A bubble has exactly one topic; in a project with topics `add` refuses without `--topic`.
+
+## Statuses
+
+- `screen status <id> working|done|waiting|blocked [--note …]`. All statuses: `idea`, `new`, `working`, `waiting`, `done`, `blocked`; the kinds of work (`--category`) the command names by itself if you get one wrong.
+- `waiting` — only with a question with buttons in the report (`needs`); the label comes from the question. The answer is recorded and no questions are left — the bubble is "working" by itself.
+- Waiting for the user's action, not an answer — `blocked`. Waiting for something outside (a generation, a limit) — `new --waits "what"`, not `blocked`. Waiting for another task — `depends` and `new`.
+- `done` — say in `--note` what is finished.
+- **"In progress" means "I am doing it now":** at the end of a turn only what a helper is working on stays in progress; put aside — `new`. A task nobody touched during the turn goes back to the queue by itself.
 ## Ideas
 
 - **Nothing goes to ideas by itself.** The user's question, the user's thought and your own suggestion all go on the graph as a bubble first. Use `--status idea` only when the user said "save it as an idea" or pressed "To ideas". Do not put a "Yes, do it" button under your own suggestion: under it goes the fate choice "Take it / To ideas / Remove". Do not start work on it until the user says "take it".
@@ -46,6 +68,8 @@ Moved out of `CLAUDE.md` (2026-12-01 and 2026-12-02) so the rules are not loaded
 ## Comments and answers from the screen
 
 - **A selected element with a `bubbleId`** is a comment on that bubble: `screen comment <bubble> "…" --user --via-chat [--block bN] [--answer <question id>]`, then answer in the same bubble.
+- **A comment from the screen** — answer with `screen comment <bubble> "…" --reply <id>`; if it needs work, do it and add to the report.
+- **The user answered a question in the chat** — first `screen comment <bubble> "…" --user --via-chat --answer <question id>` (several at once — `--answer q-a,q-b` or `all`), otherwise the question box stays. Wrote about this bubble without answering a question (their words are linked to the bubble, or a comment in it) — the question leaves the spot above the input by itself; a message about something else does not touch other bubbles' questions. Answer the message, then decide: their words are the answer — `--answer` (their comment on the screen — `screen comment <bubble> --from <id> --answer <question id>`); the question is still needed — `screen question <bubble> <id> keep --why "why"`; no longer relevant — `… drop --why "why"`. The question is open but no answer is needed yet (you are preparing better options) — `question <bubble> <id> later --why "why"`: the end of the turn will demand neither "waiting" nor keep or drop. The end of the turn reminds you of these commands if a question hangs.
 - **"Send back" without words** (decision 273) — reread the user's words, the report, the rules and past returns (`screen usage`, the history of bubbles), write one line in the bubble about what you understood, and finish the work. If the reason repeats, suggest a rule.
 - **The user answered all questions of a bubble** — do what follows, add to the report, change the status and check whether the linked bubbles are out of date.
 - **The user's rules:** change or remove one — `screen rule set <#> "…"` / `screen rule drop <#>`; the user sees the list in the screen settings. Rules that `CLAUDE.md` already says in its own words are named by the summary as numbers (the list is `RULES_IN_CLAUDE_MD` in `screen/tools/screen.mjs`; when you edit `CLAUDE.md`, check it).
@@ -59,7 +83,8 @@ Moved out of `CLAUDE.md` (2026-12-01 and 2026-12-02) so the rules are not loaded
 ## The queue, helpers, separate chats
 
 - **The queue moves by itself:** when you finish, take task no. 1 without a word; the per-message hint names the next one. The end of a turn no longer stops for the queue alone (review of 2026-12-02): an extra turn costs more than a reminder. The watcher does it instead: when all chats have been silent for two minutes and the queue holds a task that can start, it wakes the main chat for task no. 1 (decision 346), once per task. When woken — take it: weight 1 — `begin`; weight 2+ — a separate chat, and if the app refuses a start from such a turn — a card and `blocked --needs "Press Start on the new chat's card"`; if the task has its own sleeping chat — wake it with `SendMessage`. A separate chat whose task is back in the queue is woken by its own watcher. The order — `screen queue <id> <id> …`. A request from the screen (the line at the bottom of the graph, ⌘K) lands in the Inbox — handle it like an ordinary message.
-- **Several tasks at once:** a task that waits for nothing — `screen set <id> --parallel` and to a helper, even if it edits the same files: each one re-reads the piece before editing and commits only its own pieces. A helper costs more (it starts from zero) — only for separate, clear jobs.
+- **It cannot start without the user's decision** — `waiting` with a question; the queue moves on.
+- **Several tasks at once:** a task that waits for nothing — `screen set <id> --parallel` and to a helper, even if it edits the same files: each one re-reads the piece before editing and commits only its own pieces. Only what needs the result of another task goes to the queue (`depends`). In the chat — what is happening now, what runs alongside, what is in the queue. A helper costs more (it starts from zero) — only for separate, clear jobs.
 - **A separate chat for every task of weight 2 and up** (the user's rule: Ekran itself knows when to start sub-chats). You start it yourself without asking: `start_session`, initiation "user_asked". The main chat does not take such a task — `begin` refuses and shows how to start it; doing it here only with `--here "why"` (no tool for separate chats); shared files are not a reason, "a couple of minutes" and "the yes was given here" are not reasons. `add` of a big task says at once to start a chat. **A paid run and other permissions go through the main chat:** the separate chat prepares the run, sends it to the main chat and sets `blocked --needs "yes in the main chat: what and how much"`; the main chat asks in one line, runs it on "yes" and sends the result back. Questions and small things (weight 1) stay in the main chat; on "Start it" start it yourself; Ekran remembers the launch by itself (by the chat's title), `screen chat link <bubble> <local_…>` adds its id, which makes archiving easier. The first line of the brief: `node screen/tools/screen.mjs chat <bubble>` — by it Ekran registers the chat on the bubble by itself at the first message (a forgotten registration made the chat "main", and it sent other chats' tasks back to the queue); a badge on the bubble, its own "what is being done" line, and the end-of-turn check does not send it to other tasks; it puts the result in its own bubble, at the end — `screen chat off`. Archive it in the app (`archive_session`) when the bubble is accepted, not earlier; a reminder comes by itself, then `screen chat forget <id>`.
 
 ## Skill candidates
@@ -74,3 +99,8 @@ Moved out of `CLAUDE.md` (2026-12-01 and 2026-12-02) so the rules are not loaded
 - You set `done`, the user accepts with the Accept button (the bubble goes to the Underside). Do not remove finished work yourself. Close an "umbrella" bubble when everything under it is done.
 - `screen compact` — once every couple of weeks. Backups are made by themselves (`~/.ekran/backups/`: `screen backups`, to restore — `screen restore-backup <label>`); if something breaks — `docs/en/recovery.md`.
 - A release — at the user's word, or suggest it yourself, but only after the user's "good" on what you showed (`docs/en/releases.md`).
+- An edit of the program — a local `git commit` after the self-check (`docs/en/dev-check.md`).
+
+## Screen addresses
+
+`http://localhost:5199`: `/#/` the graph, `/#/list` the list, `/#/board` the board, `/#/ideas` ideas, `/#/inbox` the inbox, `/#/back` the Underside, `/#/b/<id>` a report.

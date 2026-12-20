@@ -269,7 +269,7 @@ export type Block =
   | (BlockBase & { type: 'play'; src: string; caption?: string; height?: number })
   // кусок Экрана (решение 292): в ответе — сами пузыри из кода Экрана, одни, без остального экрана
   /** Кусок Экрана (решение 292): названные пузыри — или часть шапки: окно «Мой Claude» (part: 'my-claude'), панель «Claude сейчас» (part: 'brand'). */
-  | (BlockBase & { type: 'piece'; bubbles?: string[]; part?: 'my-claude' | 'brand' | 'action-plate' | 'action-plate-chat' | 'audio-menu' | 'group-accept'; caption?: string; height?: number })
+  | (BlockBase & { type: 'piece'; bubbles?: string[]; part?: 'my-claude' | 'brand' | 'action-plate' | 'action-plate-chat' | 'audio-menu' | 'group-accept' | 'file-links'; caption?: string; height?: number })
   /** Живой кусок настоящего Экрана (решение 254): копия на копии данных, адрес только на этом компьютере. */
   | (BlockBase & { type: 'live'; src: string; caption?: string; height?: number })
   /** Мои проекты с Экраном (пузырь projects-widget): живой список подключённых проектов и их версий, Экран берёт его сам.
