@@ -39,10 +39,24 @@ const write = (file, data) => {
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
   fs.renameSync(tmp, file);
 };
+/** Убрать недописанные файлы от оборванной записи старше ms: программу закрыли посреди записи, и временный файл остался. Сколько убрано. */
+function sweepTmp(ms) {
+  let n = 0;
+  for (const d of [DATA, F.messages, F.reports])
+    for (const f of fs.existsSync(d) ? fs.readdirSync(d).filter((x) => x.endsWith('.tmp')) : []) {
+      try {
+        if (Date.now() - fs.statSync(path.join(d, f)).mtimeMs > ms) (fs.rmSync(path.join(d, f), { force: true }), n++);
+      } catch {
+        /* файл уже убран */
+      }
+    }
+  return n;
+}
 /** SCREEN_NOW=<ISO> — записать событие задним числом (перенос чужого проекта с его настоящими датами). */
-const now = () => {
-  const d = process.env.SCREEN_NOW ? new Date(process.env.SCREEN_NOW) : new Date();
-  if (Number.isNaN(d.getTime())) fail(`SCREEN_NOW не дата: ${process.env.SCREEN_NOW}`);
+const now = () => stamp(process.env.SCREEN_NOW || Date.now());
+const stamp = (at) => {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) fail(`SCREEN_NOW не дата: ${at}`);
   const p = (n) => String(n).padStart(2, '0');
   const off = -d.getTimezoneOffset();
   const sign = off >= 0 ? '+' : '-';
@@ -219,6 +233,7 @@ function emit(text, hook) {
 const commands = {};
 
 export {
+  sweepTmp,
   shq,
   realTarget,
   sameJson,
@@ -228,6 +243,7 @@ export {
   langMemo,
   write,
   now,
+  stamp,
   when,
   NULL_OUT,
   screenLang,

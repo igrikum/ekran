@@ -73,6 +73,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "^(mcp__.*|Bash)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/screen/tools/screen.mjs\" now --hook",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "SubagentStop": [
@@ -105,6 +115,18 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/screen/tools/screen.mjs\" limit --hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "matcher": "user",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/screen/tools/screen.mjs\" interrupt --hook",
             "timeout": 10
           }
         ]

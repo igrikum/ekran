@@ -29,6 +29,7 @@ export function roleOf(b: Block): Role {
     case 'answer':
       return 'answer';
     case 'gallery':
+    case 'pano':
     case 'art':
     case 'tune':
     case 'play':
@@ -310,6 +311,18 @@ export function feedOf(report: Report | undefined, rounds: Round[], z: Zones): F
     cards.push({ n: r.n, at: r.logAt ?? r.at, saidAt: r.at, said: r.said.map((s) => s.text).join(' … ').replace(/\s+/g, ' ').trim(), what: r.what.at(-1), answers, middle, more, about: answers[0]?.about });
   }
   return cards.length >= 2 ? cards : null;
+}
+
+/** Сколько старых карточек ещё лежат строками; больше — складываются в одну строку «Раньше» (пузырь feed-tuck). */
+const FEED_OLD_MAX = 3;
+/**
+ * Сколько первых карточек ленты сложить в строку «Раньше»: всё до первой непрочитанной, а прочитано всё — до последней.
+ * Порядок разговора не меняется. Мало старых — 0, лента как была.
+ */
+export function feedOld(feed: FeedCard[], fresh: (c: FeedCard) => boolean): number {
+  const i = feed.findIndex(fresh);
+  const n = i < 0 ? feed.length - 1 : Math.min(i, feed.length - 1);
+  return n > FEED_OLD_MAX ? n : 0;
 }
 
 /** Служебные записи истории пузыря: смены статуса, «отчёт обновлён». В ленте заходов они спрятаны. */

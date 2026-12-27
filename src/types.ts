@@ -241,7 +241,10 @@ export type Block =
   | (BlockBase & { type: 'answer'; text: string; note?: string })
   /** Сравнение — всегда доска (решение 21D): items, от двух до шести картинок или видео. before / after — старые отчёты: экран показывает их той же доской (Было / Стало). */
   /** focus — место, к которому доска открывается приближенной (доли кадра: x, y — левый верхний угол, w, h — размер; label — подпись). Кадры на доске — всегда целые. */
-  | (BlockBase & { type: 'compare'; before?: MediaRef; after?: MediaRef; items?: MediaRef[]; caption?: string; focus?: { x: number; y: number; w: number; h: number; label?: string } })
+  /** by: 'sound' — картинка у роликов одна, отличается звук: один плеер, кнопки переключают дорожку на том же месте. */
+  | (BlockBase & { type: 'compare'; by?: 'sound'; before?: MediaRef; after?: MediaRef; items?: MediaRef[]; caption?: string; focus?: { x: number; y: number; w: number; h: number; label?: string } })
+  /** Панорама 360 изнутри: развёртки 2:1, до шести вариантов; look — куда смотреть в начале, доли картинки от левого верхнего угла. */
+  | (BlockBase & { type: 'pano'; items: MediaRef[]; look?: { x: number; y: number }; caption?: string })
   | (BlockBase & { type: 'gallery'; items: MediaRef[]; layout?: 'grid' | 'strip' | 'hero' | 'float' })
   | (BlockBase & { type: 'video'; src: string; poster?: string; caption?: string })
   | (BlockBase & { type: 'audio'; src: string; caption?: string; transcript?: string })

@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { useT } from '../store';
 import { clamp, NOMEDIA } from '../lib';
 import { Icon } from '../ui/Icon';
-import { PlayGlyph, RateMenu, SkipButton, VolumeControl, claimPlayback, fmtClock as fmt, releasePlayback, useRate, useVolume } from './mediaControls';
+import { PlayGlyph, RateMenu, SkipButton, VolumeControl, MARK_EVENT, canMark, claimPlayback, fmtClock, markFrame, releasePlayback, useFrames, useFrameSwipe, useRate, useVolume } from './mediaControls';
+import { inMarkBar, Marker, PEN_EVENT, useMarks } from './Marker';
 import './audio.css';
 import './video.css';
 
@@ -12,6 +13,10 @@ import './video.css';
  *  — пульт: назад на 5 секунд, пуск, вперёд на 5; время; скорость; громкость; на всё окно;
  *  — пульт сам прячется через пару секунд, пока видео играет, и возвращается от движения мыши;
  *  — щелчок по видео — пуск и пауза, двойной — на всё окно и обратно;
+ *  — «Пометка»: ролик встаёт, он и секунда — над полем «Написать Claude» (time-notes);
+ *  — маркер (frame-marker): потянул по стоящему кадру — обвёл красным, слова пишутся тут же под кадром, ролик остаётся на месте;
+ *  — кадры (frame-names): ⌥ или ⌘ и ←/→ (или жест вбок) — по одному кадру; у вставшего ролика видно имя кадра;
+ *  — время — с кадрами, как в Premiere: 00:05:12 (frame-timecode); кадры бегут и на ходу;
  *  — клавиши: пробел, ←/→, ↑/↓, M, F, Esc.
  * `embed` — видео внутри просмотра картинок: оно уже во всё окно, своей кнопки «на всё окно» у него нет.
  * `tile` — маленькое видео в ленте или сетке: там только пуск и «раскрыть», полный пульт появляется на всё окно.
@@ -40,6 +45,62 @@ export function VideoPlayer({ src, poster, tile, embed, startMuted }: { src: str
   const small = !!tile && !full;
 
   const close = () => setFull(false);
+  const [marks, setMarks] = useState(false);
+  // красный маркер: обводки и слова этого ролика, по кадрам
+  const ink = useMarks(src);
+  const [pen, setPen] = useState(false);
+  const [dock, setDock] = useState<HTMLElement | null>(null);
+  const inked = useRef(false);
+  const callPen = useRef<() => void>(() => {});
+  useEffect(() => {
+    const el = stage.current;
+    if (!el) return;
+    setMarks(canMark(el));
+    const onMark = (e: Event) => {
+      // на кадре уже обведено: «Пометка» ведёт в поле у кадра, а не в разговор
+      if (inked.current) {
+        e.stopPropagation();
+        el.parentElement?.querySelector<HTMLElement>('.mk-bar textarea')?.focus();
+      } else close();
+    };
+    const onPen = (e: Event) => {
+      e.stopPropagation();
+      callPen.current();
+    };
+    el.addEventListener(MARK_EVENT, onMark);
+    el.addEventListener(PEN_EVENT, onPen);
+    return () => {
+      el.removeEventListener(MARK_EVENT, onMark);
+      el.removeEventListener(PEN_EVENT, onPen);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const frames = useFrames(src, video);
+  const frame = frames.name(now);
+  const step = (d: number) => {
+    const at = frames.step(d);
+    setStarted(true);
+    setNow(at);
+    paint();
+  };
+  useFrameSwipe(stage, step);
+  // у каждого кадра свои пометки: ключ — его номер, а у ролика без номеров — секунда
+  const frameKey = frames.name(now, true) || `s${now.toFixed(2)}`;
+  inked.current = !playing && !small && !!ink.kept[frameKey]?.strokes.length;
+  const toFrame = () => {
+    const v = video.current;
+    if (!v) return;
+    setStarted(true);
+    setNow(v.currentTime);
+  };
+  callPen.current = () => {
+    video.current?.pause();
+    toFrame();
+    if (small) open();
+    setPen(true);
+  };
+  const mark = () => video.current && markFrame(video.current, decodeURIComponent(src.split(/[?#]/)[0].split('/').pop() ?? ''));
+  const markTitle = t(`Пометка к ${frames.clock(now)}`, `Note at ${frames.clock(now)}`) + (ink.place && !small ? t('\nИли обведи место прямо на кадре', '\nOr circle a spot right on the frame') : '');
   const open = () => {
     setHold(stage.current ? { w: stage.current.offsetWidth, h: stage.current.offsetHeight } : null);
     setFull(true);
@@ -64,15 +125,17 @@ export function VideoPlayer({ src, poster, tile, embed, startMuted }: { src: str
     };
   }, [full]);
   useEffect(() => {
-    if (!full) return;
+    if (!full && !pen) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      // Esc в поле пометки только выходит из поля
+      if (e.key !== 'Escape' || inMarkBar(e.target)) return;
       e.stopPropagation();
-      close();
+      if (pen) setPen(false);
+      else close();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [full]);
+  }, [full, pen]);
 
   useEffect(() => {
     const v = video.current;
@@ -87,12 +150,18 @@ export function VideoPlayer({ src, poster, tile, embed, startMuted }: { src: str
   }, []);
 
   // ход полосы: по кадрам, пока играет; в стиль напрямую, без перерисовки отчёта
+  // время с кадрами бежит там же: раз в четверть секунды, как меняется now, кадры бы прыгали
+  const watch = useRef<HTMLElement>(null);
   const paint = () => {
     const v = video.current;
     const el = scrub.current;
     if (!v || !el) return;
     el.style.setProperty('--p', String(v.duration ? v.currentTime / v.duration : 0));
+    const says = frames.clock(v.currentTime);
+    if (watch.current && watch.current.textContent !== says) watch.current.textContent = says;
   };
+  // каждая перерисовка ставит то же время, что и ролик
+  useLayoutEffect(paint);
   useEffect(() => {
     if (!playing) return paint();
     let raf = 0;
@@ -102,7 +171,8 @@ export function VideoPlayer({ src, poster, tile, embed, startMuted }: { src: str
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, small]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, small, frames.rate]);
 
   // пульт прячется, пока видео играет и мышь не двигается
   const wake = useRef(0);
@@ -160,7 +230,8 @@ export function VideoPlayer({ src, poster, tile, embed, startMuted }: { src: str
     } else if (k === 'arrowright' || k === 'arrowleft') {
       e.preventDefault();
       e.stopPropagation();
-      seek((video.current?.currentTime ?? 0) + (k === 'arrowright' ? 5 : -5));
+      if (e.altKey || e.metaKey) step(k === 'arrowright' ? 1 : -1);
+      else seek((video.current?.currentTime ?? 0) + (k === 'arrowright' ? 5 : -5));
     } else if (k === 'arrowup' || k === 'arrowdown') {
       e.preventDefault();
       e.stopPropagation();
@@ -177,6 +248,7 @@ export function VideoPlayer({ src, poster, tile, embed, startMuted }: { src: str
     <div className="videop-slot" style={full && hold ? { height: hold.h, width: hold.w } : undefined}>
       <div
         ref={stage}
+        data-pen={ink.place ? '' : undefined}
         className={`videop${small ? ' is-tile' : ''}${embed ? ' is-embed' : ''}${tall ? ' is-tall' : ''}${playing ? ' is-playing' : ''}${idle && playing ? ' is-idle' : ''}${started ? ' is-started' : ''}`}
         data-full={full || undefined}
         style={tall && shape ? ({ aspectRatio: `${shape.w} / ${shape.h}` } as CSSProperties) : undefined}
@@ -206,12 +278,21 @@ export function VideoPlayer({ src, poster, tile, embed, startMuted }: { src: str
             if (v.buffered.length && v.duration) setLoaded(v.buffered.end(v.buffered.length - 1) / v.duration);
           }}
           onPlay={() => {
+            setPen(false);
             setPlaying(true);
             setStarted(true);
           }}
-          onPause={() => setPlaying(false)}
+          onPause={(e) => {
+            setPlaying(false);
+            // встаём ровно на виденный кадр: иначе номер мог бы быть соседнего
+            if (!e.currentTarget.ended) setNow(frames.settle() || e.currentTarget.currentTime);
+          }}
           onEnded={() => setPlaying(false)}
         />
+        {!small && (
+          <Marker marks={ink} target={() => video.current} at={frameKey} frame={frame} still={!playing && (started || !poster)} auto armed={pen} hint={pen} dock={dock} onBegin={toFrame} onStep={step} onDone={() => setPen(false)} />
+        )}
+        {(full || embed) && <div ref={setDock} className="mk-dock is-over" />}
 
         {/* большая кнопка посередине, пока видео стоит */}
         {!playing && (
@@ -220,12 +301,28 @@ export function VideoPlayer({ src, poster, tile, embed, startMuted }: { src: str
           </button>
         )}
 
+        {started && !playing && frame && (
+          marks ? (
+            <button type="button" className="videop-frame" onClick={mark} title={t('Имя этого кадра: назови его Claude. Нажми — встанет над полем ответа.\nПо одному кадру: ⌥ или ⌘ и ← →', 'The name of this frame: say it to Claude. Click to put it above the reply field.\nOne frame at a time: ⌥ or ⌘ with ← →')}>
+              {t('кадр', 'frame')} <b>{frame}</b>
+            </button>
+          ) : (
+            <span className="videop-frame">
+              {t('кадр', 'frame')} <b>{frame}</b>
+            </span>
+          )
+        )}
         {!started && dur > 0 && (
           <span className="videop-len" aria-hidden>
-            {fmt(dur)}
+            {fmtClock(dur)}
           </span>
         )}
 
+        {small && marks && started && (
+          <button type="button" className="videop-open is-mark" onClick={mark} title={markTitle} aria-label={t('Пометка', 'Note')}>
+            <Icon name="comment" size={15} />
+          </button>
+        )}
         {small && (
           <button type="button" className="videop-open" onClick={open} title={t('На всё окно', 'Fill the window')} aria-label={t('На всё окно', 'Fill the window')}>
             <Icon name="fit" size={15} />
@@ -243,7 +340,7 @@ export function VideoPlayer({ src, poster, tile, embed, startMuted }: { src: str
               aria-valuemin={0}
               aria-valuemax={Math.round(dur)}
               aria-valuenow={Math.round(now)}
-              aria-valuetext={`${fmt(now)} / ${fmt(dur)}`}
+              aria-valuetext={`${frames.clock(now)} / ${frames.length(dur)}`}
               style={{ '--p': p, '--hv': hover ?? 0, '--ld': loaded } as CSSProperties}
               onPointerDown={(e) => {
                 if (!dur || e.button !== 0) return;
@@ -261,27 +358,56 @@ export function VideoPlayer({ src, poster, tile, embed, startMuted }: { src: str
               onPointerLeave={() => !drag.current && setHover(null)}
             >
               <span className="videop-track" aria-hidden />
+              {/* неотправленные пометки: точка ведёт на свой кадр */}
+              {!small &&
+                dur > 0 &&
+                Object.entries(ink.kept).map(([k, x]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className="mk-tick"
+                    style={{ left: `${(x.sec / dur) * 100}%` }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => {
+                      const v = video.current;
+                      if (!v) return;
+                      v.pause();
+                      v.currentTime = x.sec;
+                      setNow(x.sec);
+                      paint();
+                      // поле этого кадра появится после перерисовки — курсор сразу в него
+                      window.setTimeout(() => stage.current?.parentElement?.querySelector<HTMLElement>('.mk-bar textarea')?.focus({ preventScroll: true }), 80);
+                    }}
+                    title={t(`Не отправлено: пометка к ${frames.clock(x.sec)}`, `Not sent: note at ${frames.clock(x.sec)}`)}
+                    aria-label={t(`К неотправленной пометке, ${frames.clock(x.sec)}`, `To the unsent note, ${frames.clock(x.sec)}`)}
+                  />
+                ))}
               <span className="videop-knob" aria-hidden />
               {hover != null && dur > 0 && (
                 <span className="audiop-tip" aria-hidden>
-                  {fmt(hover * dur)}
+                  {frames.clock(hover * dur)}
                 </span>
               )}
             </div>
             <div className="audiop-bar">
               <div className="audiop-transport">
-                {!small && <SkipButton onSkip={() => seek(now - 5)} />}
+                {!small && <SkipButton onSkip={() => seek(now - 5)} onFrame={() => step(-1)} />}
                 <button className="audiop-play" onClick={toggle} aria-label={playing ? t('Пауза', 'Pause') : t('Смотреть', 'Play')} title={playing ? t('Пауза  Пробел', 'Pause  Space') : t('Смотреть  Пробел', 'Play  Space')}>
                   <PlayGlyph playing={playing} />
                 </button>
-                {!small && <SkipButton forward onSkip={() => seek(now + 5)} />}
+                {!small && <SkipButton forward onSkip={() => seek(now + 5)} onFrame={() => step(1)} />}
               </div>
               <span className="audiop-time">
-                <b>{fmt(now)}</b>
-                <i>{dur ? fmt(dur) : '—'}</i>
+                <b ref={watch} />
+                <i>{dur ? frames.length(dur) : '—'}</i>
               </span>
               <span className="audiop-gap" />
               <div className="audiop-tools">
+                {marks && !small && (
+                  <button type="button" className="audiop-ic" onClick={mark} title={markTitle} aria-label={t('Пометка', 'Note')}>
+                    <Icon name="comment" size={18} stroke={1.7} />
+                  </button>
+                )}
                 {!small && <RateMenu rate={rate} onPick={setRate} />}
                 <VolumeControl volume={volume} muted={muted} quiet={quiet} onMute={() => setMuted((m) => !m)} onLoud={loud} />
                 {!embed && !small && (
@@ -294,6 +420,7 @@ export function VideoPlayer({ src, poster, tile, embed, startMuted }: { src: str
           </div>
         )}
       </div>
+      {!full && !embed && !small && <div ref={setDock} className="mk-dock" />}
     </div>
   );
 }

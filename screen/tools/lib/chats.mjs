@@ -93,6 +93,18 @@ function saveSide(sid, patch) {
     /* это только отметка */
   }
 }
+/**
+ * Сторож разбудил чат, и это первый конец хода после побудки? Приложение ставит такому ходу stop_hook_active — как продолжению
+ * после отказа. Из-за этого первая попытка считалась второй: несделанное проходило без отказа и шло в счёт послушности
+ * (пузырь woken-stop: здесь — все шесть раз из шести). Отметка одноразовая. Не стёрлась — отвечаем «нет»: иначе ход держало бы по кругу.
+ */
+function takeWoken(sid, side) {
+  const get = () => (side ? sideState(sid) : watchFile()).firstStop;
+  const mark = get();
+  if (!mark || (mark.sid && sid && mark.sid !== sid)) return false;
+  (side ? (p) => saveSide(sid, p) : saveWatch)({ firstStop: null });
+  return !get();
+}
 const sideAlive = (sid) => {
   try {
     return Date.now() - fs.statSync(sideBeat(sid)).mtimeMs < 8000;
@@ -194,6 +206,27 @@ function extWait(b, jobs = null) {
 /** Убрать пузырь из «взятых» у всех чатов: его теперь ведёт другой чат (записался на него или его запустили на него). */
 const dropClaim = (list, id, keep = null) =>
   list.map((c) => (c?.session !== keep && Array.isArray(c?.more) && c.more.includes(id) ? { ...c, more: c.more.filter((x) => x !== id), ...(c.cur === id ? { cur: c.bubble } : {}) } : c));
+/**
+ * Какую задачу этот чат последней взял в работу — по его номеру, для главного и отдельных чатов одинаково (пузырь release-73).
+ * Внешняя генерация приписывалась фокусу дня или первому пузырю чата, хотя запустили её по другой задаче
+ * (журналы двух проектов, 21.12.2026): сторож будил не с тем пузырём.
+ */
+function noteWork(id) {
+  try {
+    const sid = process.env.CLAUDE_CODE_SESSION_ID || '';
+    if (!sid || !id) return;
+    const all = read(F.lastWork, {}) ?? {};
+    for (const [k, v] of Object.entries(all)) if (!(Date.now() - Date.parse(v?.at) < 7 * 86400e3)) delete all[k];
+    write(F.lastWork, { ...all, [sid]: { bubble: id, at: now() } });
+  } catch {
+    /* без отметки генерация встанет на пузырь по-старому */
+  }
+}
+/** Задача, которую чат sid последней взял в работу, если она всё ещё в работе. */
+function workOf(sid, g) {
+  const id = sid ? read(F.lastWork, {})?.[sid]?.bubble : null;
+  return id && g.bubbles.some((b) => b.id === id && !b.archived && b.status === 'working') ? id : null;
+}
 /** Этот чат — отдельный, и он завёл или взял пузырь id, который никто другой не ведёт: теперь это и его пузырь. */
 function claimForSide(id, take = false) {
   try {
@@ -273,7 +306,7 @@ const watchHow = () =>
 /** Строка-команда «screen chat <пузырь>» в начале любой строки текста (после «Task:», кавычки, маркера). */
 const CHAT_LINE = /^[\s>*`-]*(?:task:\s*|задача:\s*)?`?(?:node\s+)?(?:\S*screen\.mjs|screen|npm run s --)\s+chat\s+([a-z0-9][a-z0-9-]*)/gim;
 function chatLines(text) {
-  return [...String(text ?? '').matchAll(CHAT_LINE)].map((m) => m[1]).filter((x) => !['list', 'off', 'link', 'forget'].includes(x));
+  return [...String(text ?? '').matchAll(CHAT_LINE)].map((m) => m[1]).filter((x) => !['list', 'off', 'main', 'link', 'forget'].includes(x));
 }
 function noteSideStart(ev) {
   try {
@@ -573,6 +606,7 @@ export {
   sideState,
   saveSide,
   sideAlive,
+  takeWoken,
   SIDE_AWAKE_MIN,
   sideAwake,
   sideCovered,
@@ -587,6 +621,8 @@ export {
   extWait,
   dropClaim,
   claimForSide,
+  noteWork,
+  workOf,
   wakeOn,
   WATCH_CMD,
   rewakeHook,

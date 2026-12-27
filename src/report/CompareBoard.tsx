@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MediaRef } from '../types';
 import { useT } from '../store';
 import { clamp, media, NOMEDIA } from '../lib';
 import { Icon } from '../ui/Icon';
-import { PlayGlyph } from './mediaControls';
+import { MARK_EVENT, PlayGlyph, ReportVideos, useFrames, useFrameSwipe } from './mediaControls';
+import { inMarkBar, Marker, MarkPlace, PEN_EVENT, useMarks } from './Marker';
 import './audio.css';
 import './compare-skin.css';
 
@@ -11,17 +12,13 @@ export const isVideoSrc = (src: string) => /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(
 
 const MAX_ZOOM = 8;
 /** Значок-контур 16×16 одной линией: вся панель доски собрана из таких. */
-const Ico = ({ d }: { d: string }) => (
+export const Ico = ({ d }: { d: string }) => (
   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <path d={d} />
   </svg>
 );
 const EYE = 'M1.6 8s2.3-4.2 6.4-4.2S14.4 8 14.4 8s-2.3 4.2-6.4 4.2S1.6 8 1.6 8zM8 9.9a1.9 1.9 0 1 0 0-3.8 1.9 1.9 0 0 0 0 3.8z';
 const EYE_OFF = `${EYE}M2.6 13.4 13.4 2.6`;
-const fmtClock = (s: number) => {
-  const t = Math.max(0, s || 0);
-  return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
-};
 type El = HTMLVideoElement | HTMLImageElement;
 type Zone = 'tile' | 'chip';
 /** focus годится, только если это область внутри кадра в долях: иначе доска открывается как обычно, целым кадром. */
@@ -35,28 +32,53 @@ const natural = (el: El) => (el instanceof HTMLVideoElement ? [el.videoWidth, el
  * общий зум, один плеер на всех (кадр в кадр, петля, отрезок A–B, скорость, шаг по кадрам), сохранение вида в PNG.
  * Видео играют только по нажатию и по умолчанию молча. Значок звука (решение 21B) включает звук у одного ролика —
  * того, на который навёл (или того, что показан один); остальные молчат. Громкость — тонкий ползунок у значка, при наведении.
+ * by="sound" (пузырь compare-by-sound) — картинка у роликов одна, отличается звук: на доске один ролик, кнопки сверху переключают
+ * дорожку на том же месте, звук включён сразу, шторки, сетки и глазиков нет.
  */
 /** Место, к которому доска открывается приближенной: доли кадра от левого верхнего угла (0…1). */
 export type CompareFocus = { x: number; y: number; w: number; h: number; label?: string };
 
-export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; caption?: string; focus?: CompareFocus }) {
+/** Нет ли у ролика звука: браузер считает разобранные байты звука. null — ролик ещё не играл или браузер не говорит. */
+function noSound(v: HTMLVideoElement): boolean | null {
+  const n = (v as HTMLVideoElement & { webkitAudioDecodedByteCount?: number }).webkitAudioDecodedByteCount;
+  if (typeof n !== 'number') return null;
+  if (n > 0) return false;
+  let sum = 0;
+  for (let k = 0; k < v.played.length; k++) sum += v.played.end(k) - v.played.start(k);
+  return sum > 0.5 ? true : null;
+}
+
+/** Маркер на одной плитке: у каждого ролика и картинки доски свои пометки. */
+function TileMarker({ src, onHave, ...rest }: { src: string; onHave: (have: boolean) => void } & Omit<React.ComponentProps<typeof Marker>, 'marks'>) {
+  const ink = useMarks(media(src));
+  const have = Object.keys(ink.kept).length > 0;
+  useEffect(() => onHave(have), [have]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <Marker marks={ink} {...rest} />;
+}
+
+export function CompareBoard({ items, caption, focus, by }: { items: MediaRef[]; caption?: string; focus?: CompareFocus; by?: 'sound' }) {
   const t = useT();
   const n = items.length;
   const hasVideo = items.some((i) => isVideoSrc(i.src));
   const firstVideo = items.findIndex((x) => isVideoSrc(x.src));
-  const [mode, setMode] = useState<'grid' | 'wipe'>(n === 2 ? 'wipe' : 'grid');
+  const [mode, setMode] = useState<'grid' | 'wipe'>(n === 2 && by !== 'sound' ? 'wipe' : 'grid');
   const [order, setOrder] = useState(() => items.map((_, i) => i));
   const [out, setOut] = useState<number[]>([]); // убранные из шторки
-  const [solo, setSolo] = useState<number | null>(null);
+  const bySound = by === 'sound' && items.every((i) => isVideoSrc(i.src));
+  const [solo, putSolo] = useState<number | null>(bySound ? 0 : null);
+  // сравниваем звук — всегда показан ровно один ролик: «вернуть всех» здесь не бывает
+  const setSolo = (i: number | null) => (bySound && i == null ? undefined : putSolo(i));
   // «Рядом» — значит в один ряд, слева направо. Цифра на панели считает ряды: 1 — все в ряд, 2 — в два ряда.
   // Цифра на панели — число РЯДОВ (слова пользователя 21.11 и снова 30.11: «почему видео опять вертикально друг над другом,
   // а не рядом слева направо?»). 1 — все кадры в один ряд слева направо; «+» добавляет ряд. 23.11 цифру перевели на
   // «сколько рядом», и «−» до единицы ставил кадры столбиком — так больше не будет. Четыре кадра и больше — по умолчанию два ряда.
-  const [rowsPick, setRowsPick] = useState(() => (items.length >= 4 ? 2 : 1));
+  // null — человек ещё не выбирал: вертикальные кадры встают до четырёх в ряд (compare-vertical, 23.12.2026)
+  const [rowsPick, setRowsPick] = useState<number | null>(null);
   const [cuts, setCuts] = useState<number[]>([]);
   // общий вид на всех: сдвиг в долях размера плитки и масштаб
   // Общий вид на всех. s = 1 — картинка заполняет плитку целиком; cx, cy — какая точка кадра стоит в центре плитки (0…1).
-  const [view, setView] = useState({ s: 1, cx: 0.5, cy: 0.5 });
+  // null — вид по умолчанию: он зависит от пропорций кадра и плитки, а они известны только после загрузки.
+  const [view, setView] = useState<{ s: number; cx: number; cy: number } | null>(null);
   // Пузырь compare-focus (14.12.2026): на доску кладут целые кадры, а нужное место задаёт focus — доска открывается
   // приближенной к нему на всех кадрах сразу; отдалился или сдвинул — дальше вид твой. Пока не трогали, вид считается
   // от focus заново: пропорции кадра и плитки становятся известны только после загрузки и замера.
@@ -72,20 +94,29 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
   const [full, setFull] = useState(false);
   const [hold, setHold] = useState(0);
   const [help, setHelp] = useState(false);
+  // красный маркер: пока он в руке, мышь рисует, а не двигает кадр; колесо приближает по-прежнему
+  const place = useContext(MarkPlace);
+  const allVideos = useContext(ReportVideos);
+  const [pen, setPen] = useState(false);
+  const [dock, setDock] = useState<HTMLElement | null>(null);
+  const [kept, setKept] = useState<Record<number, boolean>>({});
   // звук: выключен, пока его не включили; слышно один ролик — под курсором, а если курсор ушёл — последний, на который наводили
-  const [sound, setSound] = useState(false);
+  const [sound, setSound] = useState(bySound);
   const [volume, setVolume] = useState(0.8);
   const [heard, setHeard] = useState(firstVideo);
+  const [silent, setSilent] = useState<Record<number, boolean>>({}); // ролики без звуковой дорожки — узнаём, когда они играют
   const insert = useRef<HTMLElement>(null); // черта «сюда встанет»
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const els = useRef<(El | null)[]>([]);
-  const live = useRef({ view, full, loop, range, order, bw: 1, bh: 1, sMin: 1 });
+  const live = useRef({ view: { s: 1, cx: 0.5, cy: 0.5 }, full, loop, range, order, bw: 1, bh: 1, sMin: 1 });
 
   const wipe = mode === 'wipe' && solo == null;
   const inWipe = order.filter((i) => !out.includes(i));
   const shown = solo != null ? [solo] : inWipe;
-  const rowsWant = clamp(rowsPick, 1, Math.max(1, shown.length));
+  const tall = ratio < 1;
+  const rowsAuto = items.length < 4 ? 1 : tall ? Math.ceil(items.length / 4) : 2;
+  const rowsWant = clamp(rowsPick ?? rowsAuto, 1, Math.max(1, shown.length));
   const perRow = Math.max(1, Math.ceil(shown.length / rowsWant));
   const cols = solo != null || wipe ? 1 : perRow;
   const rows = solo != null || wipe ? 1 : Math.ceil(shown.length / perRow);
@@ -96,6 +127,9 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
       if (Math.ceil(n / Math.ceil(n / want)) !== rows) return setRowsPick(want);
     }
   };
+  // вертикальные кадры: клетка ровно по кадру, без чёрных полосок от зазоров, пока доска не выходит слишком высокой или низкой
+  const boxTall = (ratio * cols) / rows;
+  const snug = tall && !full && !wipe && solo == null && boxTall >= 1 && boxTall <= 2.4;
   const label = (i: number) => items[i].label ?? String(i + 1);
 
   // Картинка заполняет плитку (как «cover»), а не вписывается в неё: в узкой плитке виден крупный кусок кадра, и все плитки показывают один и тот же.
@@ -109,16 +143,18 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
     const s = clamp(0.75 * Math.min(1 / (bw * Math.max(f.w, 0.01)), 1 / (bh * Math.max(f.h, 0.01))), sMin, MAX_ZOOM);
     return { s, cx: clamp(f.x + f.w / 2, 0, 1), cy: clamp(f.y + f.h / 2, 0, 1) };
   };
-  const v0 = aim && okFocus(focus) ? focusView() : view;
+  // вертикальный кадр виден целиком: заполняя плитку, он терял ноги и половину героя (замечание из подключённого проекта)
+  const home = { s: tall ? sMin : 1, cx: 0.5, cy: 0.5 };
+  const v0 = aim && okFocus(focus) ? focusView() : (view ?? home);
   // любое движение рукой — вид дальше свой, focus больше не ведёт
-  const setV = (v: typeof view) => (setAim(false), setView(v));
+  const setV = (v: { s: number; cx: number; cy: number } | null) => (setAim(false), setView(v));
   const mw = bw * v0.s;
   const mh = bh * v0.s;
   const inside = (c: number, m: number) => (m <= 1 ? 0.5 : clamp(c, 0.5 / m, 1 - 0.5 / m));
   const cx = inside(v0.cx, mw);
   const cy = inside(v0.cy, mh);
   const pannable = mw > 1.002 || mh > 1.002;
-  const moved = Math.abs(v0.s - 1) > 0.01 || Math.abs(cx - 0.5) > 0.004 || Math.abs(cy - 0.5) > 0.004;
+  const moved = Math.abs(v0.s - home.s) > 0.01 || Math.abs(cx - 0.5) > 0.004 || Math.abs(cy - 0.5) > 0.004;
   const mediaStyle = { width: `${mw * 100}%`, height: `${mh * 100}%`, left: `${(0.5 - cx * mw) * 100}%`, top: `${(0.5 - cy * mh) * 100}%` };
   live.current = { view: { s: v0.s, cx, cy }, full, loop, range, order, bw, bh, sMin };
 
@@ -149,11 +185,28 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
   const pause = () => {
     for (const v of vids()) v.pause();
   };
-  const toggle = () => (master()?.paused ? play() : pause());
-  const step = (frames: number) => {
+  // кадр один на всех роликах доски; частота — первого ролика, по нему идёт и общий ход (frame-names)
+  const frames = useFrames(firstVideo >= 0 ? media(items[firstVideo].src) : '', { get current() { return master(); } });
+  const toggle = () => {
+    if (master()?.paused) return play();
     pause();
-    seek((master()?.currentTime ?? 0) + frames / 30);
+    const at = frames.settle();
+    if (at) seek(at);
   };
+  const takePen = useRef<() => void>(() => {});
+  takePen.current = () => {
+    if (!place) return;
+    pause();
+    const at = frames.settle();
+    if (at) seek(at);
+    setPen(true);
+  };
+  const step = (d: number) => {
+    pause();
+    const at = frames.step(d);
+    if (at) seek(at);
+  };
+  useFrameSwipe(root, (d) => hasVideo && step(d), true);
   // первый ролик ведёт, остальные подтягиваются к его кадру; здесь же петля и отрезок A–B
   useEffect(() => {
     if (!hasVideo) return;
@@ -194,13 +247,13 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rate]);
   // показан один ролик — слышно его; иначе тот, на который навели. Картинку услышать нельзя — тогда первый ролик среди видимых.
-  const audible = (() => {
-    if (!sound) return -1;
+  const aimed = (() => {
     const pickable = (i: number) => i >= 0 && isVideoSrc(items[i].src) && shown.includes(i);
     if (solo != null && pickable(solo)) return solo;
     if (pickable(heard)) return heard;
     return shown.find((i) => isVideoSrc(items[i].src)) ?? -1;
   })();
+  const audible = sound ? aimed : -1;
   useEffect(() => {
     els.current.forEach((el, i) => {
       if (!el || el.tagName !== 'VIDEO') return;
@@ -210,8 +263,8 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
     });
   }, [audible, volume]);
   // какой ролик под курсором: в сетке — плитка, в шторке — полоса между границами
+  // место помним и при выключенном звуке: значок звука показывает ролик под курсором, и включится именно он
   const hearAt = (clientX: number, clientY: number) => {
-    if (!sound) return;
     const st = stage.current;
     if (!st) return;
     let i = -1;
@@ -236,7 +289,7 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
     const py = v.cy + (uy - 0.5) / (h0 * v.s);
     setV({ s: s2, cx: px - (ux - 0.5) / (w0 * s2), cy: py - (uy - 0.5) / (h0 * s2) });
   };
-  const resetView = () => setV({ s: 1, cx: 0.5, cy: 0.5 });
+  const resetView = () => setV(null);
   const toFocus = () => okFocus(focus) && setAim(true);
   // пропорция плитки зависит от ширины окна, числа рядов и вида — меряем её на экране
   useLayoutEffect(() => {
@@ -273,7 +326,7 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
   }, []);
   const pan = useRef<{ x: number; y: number; vx: number; vy: number; w: number; h: number; moved: boolean } | null>(null);
   const onDown = (e: React.PointerEvent) => {
-    if ((e.target as HTMLElement).closest('.cmp-divider, .cmp-tag, .cmp-eye')) return;
+    if ((e.target as HTMLElement).closest('.cmp-divider, .cmp-tag, .cmp-eye, .cmp-snd')) return;
     const p = pointIn(e.clientX, e.clientY);
     pan.current = { x: e.clientX, y: e.clientY, vx: cx, vy: cy, w: p.w, h: p.h, moved: false };
     if (pannable) {
@@ -299,7 +352,7 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
     void p;
   };
   const onDouble = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest('.cmp-divider, .cmp-eye')) return;
+    if ((e.target as HTMLElement).closest('.cmp-divider, .cmp-eye, .cmp-snd')) return;
     // Двойное нажатие на плитку — только она, во весь блок; ещё раз — вернуть всех (как в «Video compare»).
     // Плитку ищем по месту нажатия, а не по цели события: пока картинку можно таскать, доска забирает указатель себе, и целью оказывается она сама.
     const hit = document.elementsFromPoint(e.clientX, e.clientY).find((x) => x.classList.contains('cmp-tile')) as HTMLElement | undefined;
@@ -469,7 +522,7 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
     // сразу в адрес-картинку: toBlob в фоновой вкладке может так и не ответить
     const a = document.createElement('a');
     a.href = cvs.toDataURL('image/png');
-    a.download = `${document.documentElement.lang === 'en' ? 'compare' : 'сравнение'}-${fmtClock(time).replace(':', '-')}.png`;
+    a.download = `${document.documentElement.lang === 'en' ? 'compare' : 'сравнение'}-${frames.clock(time).replaceAll(':', '-')}.png`;
     a.click();
   };
 
@@ -495,18 +548,36 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
       }
     };
   }, [full]);
+  // «Пометка» к кадру из меню правой кнопки: все ролики встают, раскрытая доска сворачивается — поле ввода под ней
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const onMark = () => {
+      pause();
+      setFull(false);
+    };
+    const onPen = () => takePen.current();
+    el.addEventListener(MARK_EVENT, onMark);
+    el.addEventListener(PEN_EVENT, onPen);
+    return () => {
+      el.removeEventListener(MARK_EVENT, onMark);
+      el.removeEventListener(PEN_EVENT, onPen);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Esc сворачивает доску и не должен заодно закрыть отчёт: ловим его раньше всех, пока доска раскрыта
   useEffect(() => {
-    if (!full && !help) return;
+    if (!full && !help && !pen) return;
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || inMarkBar(e.target)) return;
       e.stopPropagation();
       if (help) setHelp(false);
+      else if (pen) setPen(false);
       else setFull(false);
     };
     window.addEventListener('keydown', onEsc, true);
     return () => window.removeEventListener('keydown', onEsc, true);
-  }, [full, help]);
+  }, [full, help, pen]);
 
   // Глазик убирает пример с доски и возвращает — и в сетке, и в шторке. Последний оставшийся убрать нельзя.
   // Глазиков два: на кнопке примера сверху и в углу самой картинки. Сама кнопка сверху ничего не скрывает — её только тянут и на неё наводят.
@@ -520,6 +591,7 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
   };
   const onKey = (e: React.KeyboardEvent) => {
     if ((e.target as HTMLElement).closest('input, select')) return;
+    if (hasVideo && (e.altKey || e.metaKey) && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) return e.preventDefault(), e.stopPropagation(), step(e.code === 'ArrowRight' ? 1 : -1);
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const c = e.code;
     // клавиши доски дальше не идут: иначе L заодно открывал бы список и закрывал отчёт, запятая — настройки, «?» — справку экрана
@@ -536,6 +608,7 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
     if (e.key === '.' && hasVideo) return step(1);
     if (c === 'ArrowLeft' && hasVideo) return e.preventDefault(), pause(), seek(time - (e.shiftKey ? 5 : 1));
     if (c === 'ArrowRight' && hasVideo) return e.preventDefault(), pause(), seek(time + (e.shiftKey ? 5 : 1));
+    if (bySound && ['KeyG', 'KeyW', 'Digit0'].includes(c)) return;
     if (c === 'KeyG') return setMode('grid'), setSolo(null);
     if (c === 'KeyW') return setMode(wipe ? 'grid' : 'wipe'), setSolo(null);
     if (c === 'KeyL' && hasVideo) return setLoop((l) => !l);
@@ -554,21 +627,38 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
   const hasRange = range.a != null && range.b != null;
   const keys: [string, string][] = [
     ['Enter', t('раскрыть на всё окно и свернуть', 'full window on and off')],
-    ['G / W', t('рядом / шторка', 'side by side / wipe')],
-    ['1–9', t('рядом: показать только этот, шторка: убрать или вернуть', 'grid: only this one, wipe: take out or put back')],
-    ['0', t('вернуть все', 'bring all back')],
+    ...((bySound
+      ? [['1–9', t('слушать эту дорожку с того же места', 'hear this track from the same place')]]
+      : [
+          ['G / W', t('рядом / шторка', 'side by side / wipe')],
+          ['1–9', t('рядом: показать только этот, шторка: убрать или вернуть', 'grid: only this one, wipe: take out or put back')],
+          ['0', t('вернуть все', 'bring all back')],
+        ]) as [string, string][]),
     ['Z', t('весь кадр', 'whole frame')],
     ...(okFocus(focus) ? ([['F', t('снова к месту, о котором речь', 'back to the place in question')]] as [string, string][]) : []),
     ['S', t('сохранить вид в PNG', 'save the view as a PNG')],
     ...(hasVideo
       ? ([
           [t('Пробел', 'Space'), t('играть и пауза для всех', 'play / pause all')],
-          [', .', t('кадр назад / вперёд', 'frame back / forward')],
+          ['⌥ ← →', t('кадр назад / вперёд; ещё — запятая и точка', 'frame back / forward; also comma and period')],
           ['← →', t('секунда назад / вперёд, с Shift — пять', '1 s back / forward, Shift for 5 s')],
           ['L', t('петля', 'loop')],
         ] as [string, string][])
       : []),
   ];
+
+  // Откуда звук (compare-sound-mark, 23.12.2026): значок стоит на том ролике, который слышно, и переходит за курсором.
+  // Звук выключен — на ролике под курсором перечёркнутый динамик: нажал — слышно этот. Нажал ещё раз — тишина.
+  const soundMark = (i: number, left?: string) => {
+    if (bySound) return null;
+    const none = !!silent[i];
+    const tip = none ? t('В этом ролике нет звука', 'This video has no sound') : sound ? t('Слышно этот ролик. Нажми — выключить звук', 'You hear this video. Click to mute') : t('Включить звук этого ролика', 'Hear this video');
+    return (
+      <button key={`s${i}`} type="button" className={`cmp-snd${sound && !none ? ' is-on' : ''}${sound ? ' is-kept' : ''}`} style={left ? { left } : undefined} onClick={() => (setHeard(i), setSound(!sound))} onDoubleClick={(e) => e.stopPropagation()} aria-pressed={sound} aria-label={`${label(i)} — ${tip}`} title={tip}>
+        <Icon name={sound && !none ? 'sound' : 'mute'} size={17} />
+      </button>
+    );
+  };
 
   return (
     <figure className="b-cmp">
@@ -576,14 +666,26 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
         <div ref={root} className="cmp" data-full={full || undefined} popover={full ? 'manual' : undefined} tabIndex={0} onKeyDown={onKey}>
           {/* Верхняя панель: только значки. Слева — как показывать, справа — справка и «На всё окно» в углу, где его ищут. */}
           <div className="cmp-bar cmp-top">
-            <div className="cmp-seg" role="tablist">
+            {!bySound && <div className="cmp-seg" role="tablist">
               <button type="button" role="tab" aria-selected={mode === 'grid' && solo == null} onClick={() => (setMode('grid'), setSolo(null))} aria-label={t('Рядом', 'Side by side')} title={t('Рядом (G)', 'Side by side (G)')}>
                 <Ico d="M2.5 2.5h4.6v4.6H2.5zM8.9 2.5h4.6v4.6H8.9zM2.5 8.9h4.6v4.6H2.5zM8.9 8.9h4.6v4.6H8.9z" />
               </button>
               <button type="button" role="tab" aria-selected={wipe} onClick={() => (setMode('wipe'), setSolo(null))} aria-label={t('Шторка', 'Wipe')} title={t('Шторка: один кадр с границами (W)', 'Wipe: one frame with dividers (W)')}>
                 <Ico d="M2.5 3.5h11v9h-11zM8 2v12M5.6 6.6 4.2 8l1.4 1.4M10.4 6.6 11.8 8l-1.4 1.4" />
               </button>
-            </div>
+            </div>}
+            {/* сравниваем звук: кнопки — дорожки одного плеера; нажал — слышно эту, с того же места */}
+            {bySound && (
+              <div className="cmp-chips">
+                {order.map((i, pos) => (
+                    <button key={i} type="button" className={`cmp-chip is-track${solo === i ? ' on' : ''}`} aria-pressed={solo === i} onClick={() => setSolo(i)} title={`${label(i)}. ${t('Слушать с того же места', 'Hear it from the same place')} (${pos + 1})`}>
+                      <b>{pos + 1}</b>
+                      {items[i].label && <span>{items[i].label}</span>}
+                      {i === audible && <Icon name="sound" size={13} />}
+                    </button>
+                  ))}
+              </div>
+            )}
             {!wipe && solo == null && shown.length > 1 && (
               <div className="cmp-step" title={t('Сколько рядов: 1 — все в один ряд', 'Rows: 1 puts them all in one row')}>
                 <button type="button" onClick={() => stepRows(-1)} disabled={rows <= 1} aria-label={t('Меньше рядов', 'Fewer rows')} title={t('Меньше рядов: 1 — все кадры в один ряд', 'Fewer rows: 1 puts all frames in one row')}>
@@ -596,6 +698,12 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
               </div>
             )}
             <span className="cmp-space" />
+            {place && (
+              <button type="button" className={`cmp-icon is-pen${pen ? ' on' : ''}`} onClick={() => (pen ? setPen(false) : takePen.current())} aria-pressed={pen} aria-label={t('Обвести место', 'Circle a spot')} title={t('Обвести место на кадре', 'Circle a spot on the frame')}>
+                <Icon name="pen" size={16} />
+                {!pen && Object.values(kept).some(Boolean) && <i className="mk-dot" />}
+              </button>
+            )}
             {/* Одна кнопка на месте прежней: приближено — «весь кадр»; весь кадр, а у доски есть своё место — «к месту» */}
             {moved ? (
               <button type="button" className="cmp-chipbtn" onClick={resetView} title={t('Весь кадр (Z)', 'Whole frame (Z)')}>
@@ -617,6 +725,7 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
           </div>
 
           {/* Примеры — на своей строке под панелью: глазик убирает с доски и возвращает, потянул — переставил, навёл — подпись этой картинки на доске отозвалась */}
+          {!bySound && (
           <div className="cmp-bar cmp-items">
             <div className="cmp-chips" onDragLeave={dropOut}>
               {order.map((i, pos) => {
@@ -630,7 +739,7 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
                     onPointerEnter={() => {
                       if (dragFrom.current) return;
                       lit(i);
-                      if (sound && isVideoSrc(items[i].src) && !off) setHeard(i);
+                      if (isVideoSrc(items[i].src) && !off) setHeard(i);
                     }}
                     onPointerLeave={() => lit(null)}
                     {...dragProps(i, 'chip')}
@@ -651,11 +760,12 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
               )}
             </div>
           </div>
+          )}
 
           <div
             ref={stage}
-            className={`cmp-stage${wipe ? ' is-wipe' : ''}${pannable ? ' is-zoomed' : ''}${solo != null ? ' is-solo' : ''}${cols >= 4 && !full ? ' is-tight' : ''}`}
-            style={{ ['--cols' as string]: cols, ['--box' as string]: solo != null || wipe ? clamp(ratio, 1, 3) : Math.min(16 / 9, Math.max(1.2, (ratio * cols) / rows)) }}
+            className={`cmp-stage${wipe ? ' is-wipe' : ''}${pannable ? ' is-zoomed' : ''}${solo != null && !bySound ? ' is-solo' : ''}${cols >= 4 && !full ? ' is-tight' : ''}${snug ? ' is-snug' : ''}${wipe && tall ? ' is-slim' : ''}`}
+            style={{ ['--cols' as string]: cols, ['--ratio' as string]: ratio, ['--box' as string]: solo != null || wipe ? clamp(ratio, 1, 3) : clamp((ratio * cols) / rows, tall ? 1 : 1.2, tall ? 2.4 : 16 / 9) }}
             onPointerDown={onDown}
             onPointerMove={onMove}
             onPointerUp={onUp}
@@ -668,7 +778,7 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
               const hidden = pos < 0;
               const clip = wipe && !hidden ? { clipPath: `inset(0 ${(1 - bounds[pos + 1]) * 100}% 0 ${bounds[pos] * 100}%)` } : undefined;
               return (
-                <div key={i} data-i={i} className="cmp-tile" style={{ ...clip, order: order.indexOf(i), display: hidden ? 'none' : undefined }} {...(wipe ? {} : dropProps(i, 'tile'))}>
+                <div key={i} data-i={i} data-pen={place ? '' : undefined} className="cmp-tile" style={{ ...clip, order: order.indexOf(i), display: hidden ? 'none' : undefined }} {...(wipe ? {} : dropProps(i, 'tile'))}>
                   {isVideoSrc(it.src) ? (
                     <video
                       ref={(el) => void (els.current[i] = el)}
@@ -693,8 +803,12 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
                           if (v.videoWidth && v.videoHeight) setRatio(v.videoWidth / v.videoHeight);
                         }
                       }}
-                      onPlay={() => i === firstVideo && setPlaying(true)}
+                      onPlay={() => i === firstVideo && (setPlaying(true), setPen(false))}
                       onPause={() => i === firstVideo && setPlaying(false)}
+                      onTimeUpdate={(e) => {
+                        const no = noSound(e.currentTarget);
+                        if (no != null) setSilent((old) => (!!old[i] === no ? old : { ...old, [i]: no }));
+                      }}
                     />
                   ) : (
                     <img
@@ -709,14 +823,29 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
                       }}
                     />
                   )}
-                  {!wipe && (
+                  {place && (
+                    <TileMarker
+                      src={it.src}
+                      onHave={(have) => setKept((k) => (!!k[i] === have ? k : { ...k, [i]: have }))}
+                      target={() => els.current[i]}
+                      at={isVideoSrc(it.src) ? frames.name(time, true) || `s${time.toFixed(2)}` : ''}
+                      frame={isVideoSrc(it.src) && frames.rate ? `${allVideos.length > 1 && allVideos.includes(it.src) ? `${allVideos.indexOf(it.src) + 1}-` : ''}${frames.name(time, true)}` : undefined}
+                      still={!playing && !hidden}
+                      armed={pen}
+                      hint={i === shown[0]}
+                      title={label(i)}
+                      dock={dock}
+                      onStep={hasVideo ? step : undefined}
+                    />
+                  )}
+                  {!wipe && !bySound && (
                     <span data-i={i} className="cmp-tag is-grab" title={t('Потяни, чтобы переставить', 'Drag to reorder')} {...(solo == null ? dragProps(i, 'tile') : {})}>
                       <b>{order.indexOf(i) + 1}</b>
                       {label(i)}
-                      {i === audible && <Icon name="sound" size={13} className="cmp-heard" />}
                     </span>
                   )}
-                  {!wipe && inWipe.length > 1 && (
+                  {!wipe && i === aimed && soundMark(i)}
+                  {!wipe && !bySound && inWipe.length > 1 && (
                     <button type="button" className="cmp-eye" onClick={() => pick(i)} onDoubleClick={(e) => e.stopPropagation()} aria-label={`${label(i)} — ${t('убрать с доски', 'take out')}`} title={t('Убрать с доски. Вернуть — глазиком на кнопке сверху', 'Take out. Bring back with the eye on its chip above')}>
                       <Ico d={EYE} />
                     </button>
@@ -728,9 +857,10 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
               inWipe.map((i, pos) => (
                 <span key={`t${i}`} data-i={i} className="cmp-tag is-wipe" style={{ left: `${((bounds[pos] + bounds[pos + 1]) / 2) * 100}%`, opacity: bounds[pos + 1] - bounds[pos] > 0.12 ? 1 : 0 }}>
                   {label(i)}
-                  {i === audible && <Icon name="sound" size={13} className="cmp-heard" />}
                 </span>
               ))}
+            {wipe &&
+              inWipe.map((i, pos) => i === aimed && bounds[pos + 1] - bounds[pos] > 0.1 && soundMark(i, `calc(${bounds[pos] * 100}% + ${pos > 0 ? 22 : 10}px)`))}
             {wipe &&
               inWipe.length > 1 &&
               inWipe.map((i, pos) => (
@@ -759,25 +889,27 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
                     </div>
                   ))}
                 </dl>
-                <p>{t('Глазик убирает пример с доски и возвращает: он есть на кнопке сверху и в углу картинки. Потяни кнопку с цифрой или подпись на плитке, чтобы переставить: цветная черта покажет, куда встанет. Навёл на кнопку сверху — подпись этой картинки подсветится. Двойное нажатие на плитку — только она, ещё раз — все. Приблизить — щипок на трекпаде или колесо с ⌘; приближенное можно таскать.', 'The eye takes an item out and puts it back: it sits on the chip above and in the corner of the picture. Drag a numbered chip or a tile label to reorder: a coloured line shows where it will land. Hover a chip to light up that picture\'s label. Double click a tile to see only it, again for all. Zoom with a pinch or ⌘ + wheel; drag to pan.')}</p>
+                {!bySound && <p>{t('Глазик убирает пример с доски и возвращает: он есть на кнопке сверху и в углу картинки. Потяни кнопку с цифрой или подпись на плитке, чтобы переставить: цветная черта покажет, куда встанет. Навёл на кнопку сверху — подпись этой картинки подсветится. Двойное нажатие на плитку — только она, ещё раз — все. Приблизить — щипок на трекпаде или колесо с ⌘; приближенное можно таскать.', 'The eye takes an item out and puts it back: it sits on the chip above and in the corner of the picture. Drag a numbered chip or a tile label to reorder: a coloured line shows where it will land. Hover a chip to light up that picture\'s label. Double click a tile to see only it, again for all. Zoom with a pinch or ⌘ + wheel; drag to pan.')}</p>}
               </div>
             )}
           </div>
 
+          <div ref={setDock} className="mk-dock" />
           {hasVideo && (
             <div className="cmp-bar cmp-play">
-              <button type="button" className="cmp-icon" onClick={() => step(-1)} aria-label={t('Кадр назад', 'Frame back')} title={t('Кадр назад (,)', 'Frame back (,)')}>
+              <button type="button" className="cmp-icon" onClick={() => step(-1)} aria-label={t('Кадр назад', 'Frame back')} title={t('Кадр назад (⌥ ←)', 'Frame back (⌥ ←)')}>
                 <Icon name="left" size={15} stroke={2.2} />
               </button>
               <button type="button" className="cmp-icon is-play" onClick={toggle} aria-label={playing ? t('Пауза', 'Pause') : t('Играть все', 'Play all')} title={t('Пробел', 'Space')}>
                 <PlayGlyph playing={playing} size={18} />
               </button>
-              <button type="button" className="cmp-icon" onClick={() => step(1)} aria-label={t('Кадр вперёд', 'Frame forward')} title={t('Кадр вперёд (.)', 'Frame forward (.)')}>
+              <button type="button" className="cmp-icon" onClick={() => step(1)} aria-label={t('Кадр вперёд', 'Frame forward')} title={t('Кадр вперёд (⌥ →)', 'Frame forward (⌥ →)')}>
                 <Icon name="right" size={15} stroke={2.2} />
               </button>
               <span className="cmp-time audiop-time">
-                <b>{fmtClock(time)}</b>
-                <i>{fmtClock(dur)}</i>
+                <b>{frames.clock(time)}</b>
+                <i>{frames.length(dur)}</i>
+                {!playing && frames.rate && <em title={t('Имя кадра: назови его Claude', 'Frame name: say it to Claude')}>{t('кадр', 'frame')} {frames.name(time, true)}</em>}
               </span>
               <input className="cmp-scrub" type="range" min={0} max={dur || 0} step={0.01} value={Math.min(time, dur || 0)} onChange={(e) => seek(Number(e.currentTarget.value))} aria-label={t('Место в ролике', 'Position')} style={{ ['--v' as string]: `${dur ? (Math.min(time, dur) / dur) * 100 : 0}%` }} />
               <button type="button" className={`cmp-icon${loop ? ' on' : ''}`} onClick={() => setLoop(!loop)} aria-label={t('Петля', 'Loop')} title={t('Петля (L)', 'Loop (L)')}>
@@ -792,7 +924,7 @@ export function CompareBoard({ items, caption, focus }: { items: MediaRef[]; cap
               </div>
               {/* Звук: значок включает и выключает; у включённого при наведении раздвигается тонкий ползунок громкости */}
               <div className={`cmp-vol${sound ? ' on' : ''}`}>
-                <button type="button" className="cmp-icon" onClick={() => setSound(!sound)} aria-pressed={sound} aria-label={sound ? t('Выключить звук', 'Sound off') : t('Включить звук', 'Sound on')} title={sound ? t('Звук включён: слышно ролик под курсором. Нажми — выключить', 'Sound is on for the video under the pointer. Click to mute') : t('Включить звук — у одного ролика, на который наведёшь', 'Sound on — for the one video under the pointer')}>
+                <button type="button" className="cmp-icon" onClick={() => setSound(!sound)} aria-pressed={sound} aria-label={sound ? t('Выключить звук', 'Sound off') : t('Включить звук', 'Sound on')} title={bySound ? (sound ? t('Выключить звук', 'Sound off') : t('Включить звук', 'Sound on')) : sound ? t('Звук включён: слышно ролик под курсором. Нажми — выключить', 'Sound is on for the video under the pointer. Click to mute') : t('Включить звук — у одного ролика, на который наведёшь', 'Sound on — for the one video under the pointer')}>
                   <Icon name={sound ? 'sound' : 'mute'} size={16} />
                 </button>
                 {sound && <input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => setVolume(Number(e.currentTarget.value))} aria-label={t('Громкость', 'Volume')} title={`${t('Громкость', 'Volume')} ${Math.round(volume * 100)}%`} />}

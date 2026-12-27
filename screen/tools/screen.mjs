@@ -30,7 +30,10 @@ import { setupCommands } from './lib/cmd-setup.mjs';
 
 Object.assign(commands, plansCommands, bubblesCommands, reportCommands, hooksCommands, chatsCommands, obeyCommands, releaseCommands, setupCommands);
 
-const [cmd = 'help', ...rest] = process.argv.slice(2);
+let [cmd = 'help', ...rest] = process.argv.slice(2);
+// «screen report --help» и «screen --help» — справка, а не отказ (журналы проектов, 20–27.12.2026: 24 отказа за неделю)
+if (cmd === '--help' || cmd === '-h') [cmd, rest] = ['help', []];
+else if (rest.length === 1 && (rest[0] === '--help' || rest[0] === '-h')) [cmd, rest] = ['help', [cmd]];
 // Antigravity ждёт свой ответ: подсказка — injectSteps, «не заканчивай ход» — decision: continue. Пишем привычно и переводим на выходе.
 if (AGY && ['prime', 'pulse', 'stop-check', 'now', 'helper'].includes(cmd)) {
   const outLines = [];

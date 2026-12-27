@@ -52,12 +52,15 @@ const remember = (abs, dir) => {
     /* папка только для чтения — копии найдутся по пути, как раньше */
   }
 };
+const inTmp = (p) => /^(\/private)?\/(tmp|var\/folders)\//.test(p) || p.startsWith(path.resolve(os.tmpdir()) + path.sep);
 export const backupRoot = (data) => {
   const abs = path.resolve(data);
   // Только полный путь: «SCREEN_BACKUPS=0» (кто-то хотел выключить копии) клал их в папку «0» внутри программы,
   // и выпуск стоял на «незаписанных правках» (13.12.2026). Копии не выключаются — неполный путь значит обычное место.
   const env = process.env.SCREEN_BACKUPS;
-  const base = env && path.isAbsolute(env) ? env : path.join(os.homedir(), '.ekran', 'backups');
+  // Копия данных для пробы живёт во временной папке — её снимки лежат там же и уходят вместе с ней.
+  // Раньше каждая проба оставляла снимки в домашней папке навсегда: за пять недель 124 папки (решение 380).
+  const base = env && path.isAbsolute(env) ? env : inTmp(abs) && !inTmp(os.homedir()) ? path.join(path.dirname(abs), '.ekran-backups') : path.join(os.homedir(), '.ekran', 'backups');
   const byPath = `${path.basename(abs)}-${crypto.createHash('sha1').update(abs).digest('hex').slice(0, 8)}`;
   let known = null;
   try {

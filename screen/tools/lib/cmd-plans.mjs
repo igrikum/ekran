@@ -13,6 +13,7 @@ import { allBubbles, find, line, loadComments, loadGraph, overview, questions, q
 import { helpersHint } from './hooks.mjs';
 import { planScene } from './report.mjs';
 import { TITLE_ASK } from './rules.mjs';
+import { scoreRefresh } from './obey.mjs';
 import { goalSteps, IDEA_FADE_DAYS, IDEA_OLD_DAYS, ideaAge, ideasState, ideasToReview, parseDue, parseWhen, planStep, remindAppHint, remindRun, remindTick, reviewLine, saveIdeasState, tidyIdeas, tidyText, WEEK_PREFIX, weekBlocks } from './plans.mjs';
 
 export const plansCommands = {
@@ -225,6 +226,8 @@ export const plansCommands = {
     // screen remind tick — проверить сроки сейчас (её зовут сервер экрана и сторож; замок берёт сама, только когда есть что менять)
     if (pos?.[0] === 'tick' && pos.length === 1) {
       const fired = remindTick({ notify: !opt['no-notify'] });
+      // заодно счёт послушности: старше часа — пересчитать (молчащий проект иначе показывает старые жалобы)
+      scoreRefresh();
       if (opt.json) return console.log(JSON.stringify({ fired }));
       if (!opt.quiet) console.log(fired.length ? Ts(`сработало: ${fired.map((f) => `${f.id} (${f.who === 'claude' ? 'Claude' : 'тебе'})`).join(', ')}`, `fired: ${fired.map((f) => `${f.id} (${f.who === 'claude' ? 'Claude' : 'you'})`).join(', ')}`) : Ts('сроков сейчас нет', 'nothing is due now'));
       return;

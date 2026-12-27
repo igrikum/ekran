@@ -14,7 +14,7 @@ import { allBubbles, loadGraph } from './graph.mjs';
 import { pinOf } from './release.mjs';
 import { hideSecrets } from './hooks.mjs';
 import { IRON_WHERE, ironRe, loadRules, syncRulesBubble } from './rules.mjs';
-import { DEV_HOME, helpDevOn, inboxNote, journalCount, journalMeta, journalText, kindOf, knownSkill, loadSlips, OBEY_DAYS, OBEY_FILE, OBEY_NOTES, obeyScan, obeySigns, packWishes, projectPin, reachHeld, reachLeft, reachProject, releaseAfter, safeJson, saveSlips, SCORE_GOAL, scoreAlarms, scoreBoard, scoreNum, scoreParts, scorePublish, scoreRow, skillLine, skillPlaces, SKILLS_DIR, SKILLS_FILE, SKILLS_USED, skillsAutoText, skillSlug, skillState, slipBubbleId, slipData, slipFixedText, slipKey, slipKinds, slipOffer, slipProject, slipStems, takeWishes, takeWishesCount, upsetWords, wishPlaces } from './obey.mjs';
+import { DEV_HOME, helpDevOn, inboxNote, journalCount, journalMeta, journalText, kindOf, knownSkill, loadSlips, OBEY_DAYS, OBEY_FILE, OBEY_NOTES, obeyScan, obeySigns, packWishes, projectPin, reachHeld, reachLeft, reachProject, releaseAfter, safeJson, saveSlips, SCORE_GOAL, scoreAlarms, scoreBoard, scoreNum, scoreParts, scorePublish, scoreRow, skillLine, skillPlaces, SKILLS_DIR, SKILLS_FILE, SKILLS_USED, skillsAutoText, skillSlug, skillState, slipBubbleId, slipData, slipFixedText, slipKey, slipKinds, slipTimes, slipOffer, slipProject, slipStems, takeWishes, takeWishesCount, upsetWords, wishPlaces } from './obey.mjs';
 
 export const obeyCommands = {
 
@@ -112,6 +112,7 @@ export const obeyCommands = {
     }
     const quote = m ? hideSecrets(String(m.text ?? '').replace(/\s+/g, ' ').trim()).slice(0, 120) : '';
     const e = { id: uid('s'), at, kind, project: slipProject(), data: slipData(), ...(m ? { msg: m.id, quote, words: m.upset?.words ?? upsetWords(m.text) } : {}), ...(typeof opt.bubble === 'string' ? { bubble: opt.bubble } : {}), ...(typeof opt.note === 'string' && opt.note.trim() ? { note: opt.note.trim().slice(0, 200) } : {}) };
+    const twice = !!m && j.slips.some((s) => s.kind && s.msg === m.id && s.data === e.data && slipKey(s.kind) === slipKey(kind));
     j.slips.push(e);
     saveSlips(j);
     if (m) {
@@ -119,7 +120,9 @@ export const obeyCommands = {
       write(path.join(F.messages, `${m.id}.json`), m);
     }
     const key = slipKey(kind);
-    const list = j.slips.filter((s) => s.kind && slipKey(s.kind) === key);
+    const list = slipTimes(j.slips).filter((s) => s.kind && slipKey(s.kind) === key);
+    // то же сообщение второй раз — не повтор: ни пузыря, ни вести разработчику
+    if (twice) return console.log(Ts(`${m.id} уже записано как «${kind}» — второй раз не считаю, всего ${list.length}.`, `${m.id} is already logged as "${kind}" — not counted twice, ${list.length} in all.`));
     const fixed = j.kinds[key]?.fixed;
     console.log(Ts(`записал: «${kind}» — ${list.length}-й раз.`, `logged: "${kind}" — time ${list.length}.`));
     if (fixed?.skip) return;

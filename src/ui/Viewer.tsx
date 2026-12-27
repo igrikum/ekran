@@ -7,6 +7,7 @@ import { isVideoSrc } from '../report/CompareBoard';
 import { Icon } from './Icon';
 import { VideoPlayer } from '../report/VideoPlayer';
 import { PlayGlyph } from '../report/mediaControls';
+import { inMarkBar, Marker, PEN_EVENT, useMarks } from '../report/Marker';
 import './viewer.css';
 
 /*
@@ -16,6 +17,7 @@ import './viewer.css';
  * Стрелки ←/→, жест вбок и протяжка без зума — соседняя; Esc, крестик или щелчок по фону — закрыть.
  * Видео — нашим плеером (тот же пульт, что в отчёте), без автозапуска и сначала без звука; видео не приближается.
  * Внизу — пульт в стиле плееров (30.11): листание и счёт, приближение, скачать; над ним лента маленьких кадров и подпись.
+ * Значок маркера (frame-marker) — обвести место красным и тут же написать, что сделать; без маркера всё по-прежнему.
  * Повод — слова пользователя: «когда я раскрываю фото на весь экран, я не могу тачпадом приблизить».
  */
 
@@ -25,16 +27,16 @@ const MAX = 8;
 /** Состояние жеста вбок. Общее и живёт вне эффекта: смена картинки не должна сбрасывать его, иначе хвост взмаха листает дальше. */
 const swipe = newSwipe();
 
-export function Viewer({ items, index, onIndex, onOpen, openTitle }: { items: ViewItem[]; index: number | null; onIndex: (i: number | null) => void; onOpen?: (i: number) => void; openTitle?: string }) {
+export function Viewer({ items, index, onIndex, onOpen, openTitle, pen }: { items: ViewItem[]; index: number | null; onIndex: (i: number | null) => void; onOpen?: (i: number) => void; openTitle?: string; /** открыть сразу с маркером в руке */ pen?: boolean }) {
   const it = index == null ? null : items[index];
   // в теле страницы, а не на месте: внутри стеклянной плашки «во весь экран» значило бы «во всю плашку»
-  return createPortal(<AnimatePresence>{it && <Stage key="viewer" items={items} index={index!} onIndex={onIndex} onOpen={onOpen} openTitle={openTitle} />}</AnimatePresence>, document.body);
+  return createPortal(<AnimatePresence>{it && <Stage key="viewer" items={items} index={index!} onIndex={onIndex} onOpen={onOpen} openTitle={openTitle} startPen={pen} />}</AnimatePresence>, document.body);
 }
 
 type View = { s: number; x: number; y: number };
 const ONE: View = { s: 1, x: 0, y: 0 };
 
-function Stage({ items, index, onIndex, onOpen, openTitle }: { items: ViewItem[]; index: number; onIndex: (i: number | null) => void; onOpen?: (i: number) => void; openTitle?: string }) {
+function Stage({ items, index, onIndex, onOpen, openTitle, startPen }: { items: ViewItem[]; index: number; onIndex: (i: number | null) => void; onOpen?: (i: number) => void; openTitle?: string; startPen?: boolean }) {
   const t = useT();
   const reduced = useStore(reducedMotion);
   const n = items.length;
@@ -42,6 +44,21 @@ function Stage({ items, index, onIndex, onOpen, openTitle }: { items: ViewItem[]
   const video = isVideoSrc(it.src);
   const [view, setViewState] = useState<View>(ONE);
   const [anim, setAnim] = useState(false);
+  const ink = useMarks(media(it.src));
+  const [pen, setPen] = useState(!!startPen);
+  const [dock, setDock] = useState<HTMLElement | null>(null);
+  const first = useRef(index);
+  useEffect(() => {
+    if (first.current !== index) setPen(false); // другая картинка — маркер отложен
+    first.current = index;
+  }, [index]);
+  useEffect(() => {
+    const el = stage.current;
+    if (!el || video) return;
+    const onPen = () => setPen(true);
+    el.addEventListener(PEN_EVENT, onPen);
+    return () => el.removeEventListener(PEN_EVENT, onPen);
+  }, [video]);
   const live = useRef(view);
   const stage = useRef<HTMLDivElement>(null);
   const pic = useRef<HTMLImageElement>(null);
@@ -91,9 +108,11 @@ function Stage({ items, index, onIndex, onOpen, openTitle }: { items: ViewItem[]
     };
     const onKey = (e: KeyboardEvent) => {
       const k = e.key;
+      if (inMarkBar(e.target)) return; // печатают в поле пометки
       if (k === 'Escape') {
         e.preventDefault();
-        onIndex(null);
+        if (pen) setPen(false);
+        else onIndex(null);
       } else if (k === 'ArrowRight' || k === 'ArrowLeft') {
         e.preventDefault();
         turn(k === 'ArrowRight' ? 1 : -1);
@@ -148,7 +167,7 @@ function Stage({ items, index, onIndex, onOpen, openTitle }: { items: ViewItem[]
       window.removeEventListener('wheel', onWheel, true);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [index, n, onIndex, onOpen, video]);
+  }, [index, n, onIndex, onOpen, video, pen]);
 
   // протяжка: приближенную — двигать; неприближенную — вбок к соседней. Щелчок по фону без протяжки — закрыть.
   const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean; id: number; bg: boolean } | null>(null);
@@ -224,7 +243,7 @@ function Stage({ items, index, onIndex, onOpen, openTitle }: { items: ViewItem[]
           <Icon name="close" size={18} />
         </button>
       </div>
-      <div ref={stage} className={`vw-stage${zoomed ? ' is-zoomed' : ''}${video ? ' is-video' : ''}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => (drag.current = null)} onDoubleClick={onDouble}>
+      <div ref={stage} data-pen={ink.place && !video ? '' : undefined} className={`vw-stage${zoomed ? ' is-zoomed' : ''}${video ? ' is-video' : ''}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => (drag.current = null)} onDoubleClick={onDouble}>
         {video ? (
           <VideoPlayer key={index} src={media(it.src)} poster={it.poster ? media(it.poster) : undefined} embed startMuted />
         ) : (
@@ -242,6 +261,7 @@ function Stage({ items, index, onIndex, onOpen, openTitle }: { items: ViewItem[]
             style={{ ['--x' as string]: `${view.x}px`, ['--y' as string]: `${view.y}px`, ['--s' as string]: view.s }}
           />
         )}
+        {!video && <Marker key={it.src} marks={ink} target={() => pic.current} at="" still armed={pen} hint dock={dock} onDone={() => setPen(false)} />}
       </div>
       {n > 1 && (
         <>
@@ -254,6 +274,7 @@ function Stage({ items, index, onIndex, onOpen, openTitle }: { items: ViewItem[]
         </>
       )}
       <div className="vw-dock">
+        <div ref={setDock} className="mk-dock" />
         {(it.caption || it.label) && (
           <div className="vw-cap">
             {it.label}
@@ -312,6 +333,12 @@ function Stage({ items, index, onIndex, onOpen, openTitle }: { items: ViewItem[]
             </>
           )}
           <i className="vw-sep" />
+          {!video && ink.place && (
+            <button className={`vw-ic${pen ? ' on' : ''}`} onClick={() => setPen(!pen)} aria-pressed={pen} title={t('Обвести место', 'Circle a spot')} aria-label={t('Обвести место', 'Circle a spot')}>
+              <Icon name="pen" size={18} stroke={1.7} />
+              {!pen && !!ink.kept['']?.strokes.length && <i className="mk-dot" />}
+            </button>
+          )}
           <a className="vw-ic" href={media(it.src)} download title={t('Скачать файл', 'Download the file')} aria-label={t('Скачать файл', 'Download the file')}>
             <Icon name="download" size={18} stroke={1.8} />
           </a>

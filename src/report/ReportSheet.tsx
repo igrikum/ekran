@@ -29,13 +29,17 @@ import { MicButton } from '../ui/MicButton';
 import { Persona } from '../ui/Persona';
 import { Boundary } from '../ui/Boundary';
 import { StatusGlyph, StatusPill, STATUS_META } from '../ui/status';
-import { BlockView, Inline, liveItem, liveNote } from './blocks';
-import { ROLE_LABEL, answerBlocks, droppedIn, feedOf, marksOfRound, marksSince, moreCount, moreTitle, roleOf, roundAdded, roundsOf, zonesOf, type Mark, type Round } from './arch';
+import { BlockView, Inline, Lightbox, liveItem, liveNote } from './blocks';
+import { MarkPlace } from './Marker';
+import { markedPairs } from '../../screen/tools/frame-names.mjs';
+import { ROLE_LABEL, answerBlocks, droppedIn, feedOf, feedOld, marksOfRound, marksSince, moreCount, moreTitle, roleOf, roundAdded, roundsOf, zonesOf, type FeedCard, type Mark, type Round } from './arch';
 import '../views/morning.css';
 import '../views/pics.css';
 import './report.css';
 import { useDraft } from '../draft';
 import { SelectAsk } from './SelectAsk';
+import { MARK_EVENT, ReportVideos } from './mediaControls';
+import { videosOf } from '../../screen/tools/frame-names.mjs';
 import { ActionPlate } from './ActionPlate';
 
 
@@ -212,6 +216,9 @@ function Sheet({ bubble }: { bubble: Bubble }) {
   const lang = useStore((s) => s.settings.lang);
   const graph = useStore((s) => s.data.graph)!;
   const report = useStore((s) => s.data.reports[bubble.id]);
+  // ролики отчёта по номерам: из них складывается имя кадра «2-148» (frame-names)
+  const clipKey = videosOf(report?.blocks).join('\n');
+  const clips = useMemo(() => (clipKey ? clipKey.split('\n') : []), [clipKey]);
   const comments = useStore((s) => s.data.comments);
   const messages = useStore((s) => s.data.messages);
   const origin = useStore((s) => s.origin);
@@ -226,6 +233,9 @@ function Sheet({ bubble }: { bubble: Bubble }) {
   const rounds = useMemo(() => roundsOf(bubble, report, comments, messages), [bubble, report, comments, messages]);
   // Лента: итог сверху, под ним карточки по заходам. Включается сама, когда в отчёт дописывали хотя бы раз.
   const feed = useMemo(() => feedOf(report, rounds, z), [report, rounds, z]);
+  // Сколько старых ответов сложено в строку «Раньше» — решается один раз при открытии: пришёл новый ответ,
+  // а карточка, которую человек читает, остаётся на месте (пузырь feed-tuck)
+  const oldN = useRef<number | null>(null);
   const [target, setTarget] = useState<Target>(null);
   const [statusOpen, setStatusOpen] = useState(false);
   const menuHere = useStore((st) => !!st.menu && st.menu.id === bubble.id && !!st.menu.at);
@@ -328,6 +338,7 @@ function Sheet({ bubble }: { bubble: Bubble }) {
     const seen = get().seen[bubble.id];
     return seen ? +new Date(seen) : Math.max(since ? +new Date(since) : 0, get().acks[bubble.id] ? +new Date(get().acks[bubble.id]) : 0);
   });
+  if (feed && oldN.current == null) oldN.current = feedOld(feed, (c) => seenBefore > 0 && +new Date(c.at) > seenBefore);
   useEffect(() => {
     void actions.ack(bubble.id);
   }, [bubble.id]);
@@ -439,6 +450,20 @@ function Sheet({ bubble }: { bubble: Bubble }) {
   // Соседи: к ним можно перейти, не закрывая отчёт — смахнуть двумя пальцами, нажать ← → или точку в ряду под отчётом.
   const nav = useStore((s) => s.nav);
   const sheetRef = useRef<HTMLElement>(null);
+  // «Пометка» на ролике: файл и секунда встают над полем ввода, как выбранная часть отчёта
+  useEffect(() => {
+    const root = sheetRef.current;
+    if (!root) return;
+    const onMark = (e: Event) => {
+      const blockId = (e.target as HTMLElement).closest<HTMLElement>('[data-block]')?.dataset.block || undefined;
+      const quote = String((e as CustomEvent).detail?.quote ?? '');
+      setTarget({ blockId, quote, label: blockId ? partLabel(report, blockId, lang) : '' });
+      // плеер и доска сворачиваются в этом же шаге; поле ввода видно и готово, когда они ушли
+      window.setTimeout(() => root.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus(), 60);
+    };
+    root.addEventListener(MARK_EVENT, onMark);
+    return () => root.removeEventListener(MARK_EVENT, onMark);
+  }, [report, lang]);
   useEffect(() => {
     const root = sheetRef.current;
     if (!root) return;
@@ -483,7 +508,9 @@ function Sheet({ bubble }: { bubble: Bubble }) {
     for (const id of ids ?? []) {
       const el = root.querySelector(`[data-block="${CSS.escape(id)}"]`);
       if (!el) continue;
-      const fold = el.closest('details:not([open])');
+      // закрыто несколько складок одна в другой — подсвечиваем верхнюю: остальные не видны
+      let fold: Element | null = null;
+      for (let d = el.closest('details:not([open])'); d; d = d.parentElement?.closest('details:not([open])') ?? null) fold = d;
       (fold?.querySelector(':scope > summary') ?? el).classList.add('is-ans');
     }
   };
@@ -522,7 +549,7 @@ function Sheet({ bubble }: { bubble: Bubble }) {
   const from = reduced ? { opacity: 0 } : nav ? { opacity: 0, x: nav * 110, scale: 0.985 } : { opacity: 0, scale: origin ? 0.16 : 0.94, x: dx, y: dy, borderRadius: origin ? 200 : 30 };
 
   return (
-    <>
+    <ReportVideos.Provider value={clips}>
       <motion.div className="sheet-scrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: shot ? 0 : 0.3 }} onClick={() => actions.close()} />
       <div className="sheet-wrap">
         <motion.article
@@ -717,7 +744,7 @@ function Sheet({ bubble }: { bubble: Bubble }) {
                   что я тогда ответил. Старые карточки свёрнуты в строку, последняя и непрочитанные раскрыты. */}
               {feed && (
                 <div className="feed">
-                  {feed.map((c, k) => {
+                  {tuck(feed, oldN.current ?? 0, t('Раньше', 'Earlier'), (c, k) => {
                     const last = k === feed.length - 1;
                     const fresh = seenBefore > 0 && +new Date(c.at) > seenBefore;
                     const count = c.answers.length + c.middle.length + c.more.length;
@@ -951,8 +978,24 @@ function Sheet({ bubble }: { bubble: Bubble }) {
           )}
         </motion.article>
       </div>
-    </>
+    </ReportVideos.Provider>
   );
+}
+
+/** Лента: первые n карточек лежат одной строкой с их числом, остальные — как есть. */
+function tuck(feed: FeedCard[], n: number, label: string, card: (c: FeedCard, k: number) => React.ReactNode) {
+  const cards = feed.map(card);
+  if (!n) return cards;
+  return [
+    <details key="old" className="feed-old">
+      <summary>
+        {label} <em>{n}</em>
+        <Icon name="right" size={14} stroke={2.2} />
+      </summary>
+      <div className="feed-old-body">{cards.slice(0, n)}</div>
+    </details>,
+    ...cards.slice(n),
+  ];
 }
 
 function useWide() {
@@ -1518,11 +1561,28 @@ function BlockShell({
   );
 }
 
-/** Файлы, прикреплённые к комментарию: картинка — миниатюрой, другое — значком с именем. Щелчок открывает файл. */
+/**
+ * Файлы, прикреплённые к комментарию: картинка — миниатюрой, другое — значком с именем. Щелчок открывает файл.
+ * Кадр с пометками — одна картинка: нажал — раскрылась на весь экран, стрелка вбок показывает тот же кадр чистым.
+ */
 export function TalkFiles({ files }: { files: string[] }) {
+  const t = useT();
+  const { pairs, rest } = useMemo(() => markedPairs(files), [files]);
+  const [open, setOpen] = useState<{ pair: number; i: number } | null>(null);
+  const cur = open && pairs[open.pair];
   return (
     <div className="talk-files">
-      {files.map((f) => {
+      {pairs.map((p, k) => (
+        <button key={p.marked} type="button" className="talk-file is-image is-marked" onClick={(e) => (e.stopPropagation(), setOpen({ pair: k, i: 0 }))} title={t('Кадр с пометками — раскрыть', 'The marked frame — open')} aria-label={t('Раскрыть кадр с пометками', 'Open the marked frame')}>
+          <img src={media(p.marked)} alt="" loading="lazy" draggable={false} />
+        </button>
+      ))}
+      {cur && (
+        <MarkPlace.Provider value={null}>
+          <Lightbox items={[{ src: cur.marked, caption: t('С пометками', 'Marked') }, { src: cur.clean, caption: t('Чистый кадр', 'Clean frame') }]} index={open.i} onIndex={(i) => setOpen(i == null ? null : { pair: open.pair, i })} />
+        </MarkPlace.Provider>
+      )}
+      {rest.map((f) => {
         const name = f.split('/').pop() ?? f;
         return (
           <a key={f} className={`talk-file${isImageName(f) ? ' is-image' : ''}`} href={media(f)} target="_blank" rel="noreferrer" title={name}>

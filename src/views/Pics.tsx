@@ -7,6 +7,8 @@ import { isVideoSrc } from '../report/CompareBoard';
 import { Icon } from '../ui/Icon';
 import { Win } from '../ui/Win';
 import { Viewer, type ViewItem } from '../ui/Viewer';
+import { MarkPlace } from '../report/Marker';
+import { markedPairs } from '../../screen/tools/frame-names.mjs';
 import './pics.css';
 
 /*
@@ -64,7 +66,7 @@ export function collectPics(graph: Graph, reports: Record<string, Report>, comme
         const video = kind === 'video';
         out.push({ key: `${b.id}/${k.id}/${src}`, bubble: b, kind, block: k.id, src, thumb: kind === 'photo' ? src : video ? (poster ?? null) : null, video, caption, at, order: order++, ...extra });
       };
-      if (k.type === 'gallery') for (const it of k.items ?? []) add(it?.src, it?.caption ?? it?.label);
+      if (k.type === 'gallery' || k.type === 'pano') for (const it of k.items ?? []) add(it?.src, it?.caption ?? it?.label);
       else if (k.type === 'compare') {
         for (const it of k.items ?? []) add(it?.src, it?.label ?? it?.caption);
         add(k.before?.src, k.before?.label);
@@ -85,8 +87,10 @@ export function collectPics(graph: Graph, reports: Record<string, Report>, comme
     const b = byId.get(c.bubbleId);
     if (!b) continue;
     const at = +new Date(c.at) || 0;
+    // у кадра с пометками есть чистая пара: в окне хватает одной картинки
+    const twin = new Set(markedPairs(c.files).pairs.map((p) => p.clean));
     for (const f of c.files) {
-      if (typeof f !== 'string' || !f) continue;
+      if (typeof f !== 'string' || !f || twin.has(f)) continue;
       const kind = kindOf(f);
       out.push({ key: `${b.id}/${c.id}/${f}`, bubble: b, kind, block: c.blockId ?? '', talk: c.id, src: f, thumb: kind === 'photo' ? f : null, video: kind === 'video', caption: c.text?.trim() ? c.text.trim().slice(0, 120) : undefined, at, order: order++, audio: AUDIO.test(f) });
     }
@@ -192,6 +196,9 @@ function PicsSheet() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [visual, graph],
   );
+  // обвёл место на картинке прямо отсюда — пометка уйдёт в её пузырь
+  const seen = view == null ? undefined : visual[view];
+  const place = useMemo(() => (seen ? { bubbleId: seen.bubble.id, ...(seen.block ? { blockId: seen.block } : {}) } : null), [seen]);
   if (!graph) return null;
   const empty = {
     all: t('Медиа пока нет. Картинки и видео Claude кладёт в отчёты задач, файлы ты прикрепляешь в разговоре пузыря — всё появится здесь само.', 'No media yet. Claude puts pictures and videos into task reports, you attach files in a bubble’s conversation — everything shows up here by itself.'),
@@ -245,7 +252,9 @@ function PicsSheet() {
             )}
           </div>
       </Win>
-      <Viewer items={items} index={view} onIndex={setView} onOpen={(i) => openPic(visual[i])} openTitle={t('Открыть в пузыре: отчёт у этого места  ↩', 'Open in its bubble, at this spot  ↩')} />
+      <MarkPlace.Provider value={place}>
+        <Viewer items={items} index={view} onIndex={setView} onOpen={(i) => openPic(visual[i])} openTitle={t('Открыть в пузыре: отчёт у этого места  ↩', 'Open in its bubble, at this spot  ↩')} />
+      </MarkPlace.Provider>
     </>
   );
 }

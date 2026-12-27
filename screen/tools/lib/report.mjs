@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { shootReport } from '../shot.mjs';
-import { DATA, F } from './paths.mjs';
+import { DATA, F, ROOT } from './paths.mjs';
 import { asCmd, read, T, Ts } from './core.mjs';
 import { BLOCKS, FORMS, hasTopics, KINDS, STATUS } from './vocab.mjs';
 import { blockers, listFiles, loadComments, loadGraph, questions } from './graph.mjs';
@@ -16,6 +16,15 @@ import { blockers, listFiles, loadComments, loadGraph, questions } from './graph
 const mediaFrom = () => read(F.mediaFrom, {}) ?? {};
 /** С какого размера файл в media кладётся жёсткой ссылкой на оригинал, а не копией (пузырь media-big). */
 const MEDIA_LINK_FROM = Number(process.env.SCREEN_MEDIA_LINK_FROM) || 60e6;
+/** В каких отчётах стоит файл media: имена пузырей. */
+function mediaUsers(name) {
+  if (!fs.existsSync(F.reports)) return [];
+  const q = JSON.stringify(name);
+  return fs
+    .readdirSync(F.reports)
+    .filter((f) => f.endsWith('.json') && fs.readFileSync(path.join(F.reports, f), 'utf8').includes(q))
+    .map((f) => f.replace(/\.json$/, ''));
+}
 /** Файлы, на которые ссылаются отчёты, а в media их нет (только имена из media, без адресов и путей). */
 function missingMedia() {
   const out = new Set();
@@ -245,6 +254,11 @@ function applyReportPatch(prev, p, problems) {
     return k;
   };
   const known = ['tldr', 'form', 'add', 'edit', 'drop', 'try'];
+  // remove — то же, что drop: чаты пишут его сами собой, и отказ стоил лишнего шага (журналы проектов, 20–27.12.2026)
+  if (Array.isArray(p.remove)) {
+    p = { ...p, drop: [...(p.drop ?? []), ...p.remove] };
+    delete p.remove;
+  }
   // «try» сверху дополнения — шаг «попробуй сам» блока проверки: кладём его туда, а не отказываем (пузырь patch-hunt)
   if (typeof p.try === 'string') {
     const ck = [...blocks].reverse().find((b) => b.type === 'checklist') ?? (p.add ?? []).find((b) => b?.type === 'checklist');
@@ -262,12 +276,26 @@ function applyReportPatch(prev, p, problems) {
       problems.push(Ts(`edit: части «${e?.id}» нет (части: ${names()})`, `edit: there is no part "${e?.id}" (parts: ${names()})`));
       continue;
     }
-    const next = { ...blocks[i], ...e };
+    // «after» и «first» в правке — перенести часть: порядок частей с одним ярлыком — порядок в отчёте, и поменять его было нечем
+    // (журнал проекта с роликами, 26.12.2026)
+    const { after: moveAfter, first: moveFirst, ...fields } = e;
+    const next = { ...blocks[i], ...fields };
     // рисунок берётся либо из html, либо из файла: новый источник заменяет старый, иначе старый html перекрывал новый файл (журнал проекта, 09.12.2026)
     if (next.type === 'art' && e.src != null && e.html === undefined) delete next.html;
     if (next.type === 'art' && e.html != null && e.src === undefined) delete next.src;
     for (const k of Object.keys(next)) if (next[k] === null) delete next[k];
     blocks[i] = next;
+    if (moveFirst || moveAfter != null) {
+      const top = moveFirst || moveAfter === 'top';
+      if (!top && (at(moveAfter) < 0 || moveAfter === e.id)) {
+        problems.push(Ts(`edit: некуда перенести ${e.id} — части «${moveAfter}» нет (части: ${names()})`, `edit: nowhere to move ${e.id} — there is no part "${moveAfter}" (parts: ${names()})`));
+        continue;
+      }
+      // часть едет вместе со своими сносками
+      const group = blocks.filter((b, k) => k === i || (b.under != null && b.under === e.id));
+      for (const b of group) blocks.splice(blocks.indexOf(b), 1);
+      blocks.splice(top ? 0 : afterOf(at(moveAfter)), 0, ...group);
+    }
   }
   // Несколько частей с одним и тем же after (или first) встают в том порядке, в каком написаны:
   // следующая — после предыдущей новой, а не сразу за опорной (журнал проекта, 02.12.2026)
@@ -279,7 +307,10 @@ function applyReportPatch(prev, p, problems) {
   const had = new Set(blocks.map(dupKey));
   let dups = 0;
   for (const a of p.add ?? []) {
-    const { after, first, ...b } = a ?? {};
+    const { after: after0, first: first0, ...b } = a ?? {};
+    // "after": "top" — то же, что "first": true
+    const first = first0 || after0 === 'top';
+    const after = after0 === 'top' ? undefined : after0;
     if (had.has(dupKey(b))) {
       dups++;
       continue;
@@ -356,7 +387,13 @@ function reportProblems(r, id) {
   if (!FORMS.includes(r.form)) out.push(r.form == null ? Ts(`отчёт ${id}: нет поля form — какой это отчёт (${FORMS.join(', ')})`, `report ${id}: no form field — what kind of report this is (${FORMS.join(', ')})`) : Ts(`отчёт ${id}: неизвестная форма «${r.form}» (${FORMS.join(', ')})`, `report ${id}: unknown form "${r.form}" (${FORMS.join(', ')})`));
   if (!Array.isArray(r.blocks) || !r.blocks.length) out.push(Ts(`отчёт ${id}: нет блоков`, `report ${id}: no blocks`));
   const seen = new Set();
-  const hasMedia = (src) => /^(https?:|data:|\/)/.test(src) || fs.existsSync(path.join(F.media, src));
+  // путь с «/» на странице — адрес самого Экрана (/media/…, файлы из public), а не папка на диске
+  const hasMedia = (src) => {
+    if (/^(https?:|data:)/.test(src)) return true;
+    if (!src.startsWith('/')) return fs.existsSync(path.join(F.media, src));
+    const at = src.replace(/[?#].*$/, '');
+    return at.startsWith('/media/') ? fs.existsSync(path.join(F.media, at.slice(7))) : ['public', 'dist'].some((d) => fs.existsSync(path.join(ROOT, d, at)));
+  };
   for (const b of r.blocks ?? []) {
     if (!b.id) out.push(Ts(`отчёт ${id}: блок без id`, `report ${id}: a block without id`));
     if (seen.has(b.id)) out.push(Ts(`отчёт ${id}: id блока «${b.id}» повторяется`, `report ${id}: block id "${b.id}" is repeated`));
@@ -372,6 +409,9 @@ function reportProblems(r, id) {
         if (b.items.length < 2 || b.items.length > 6) out.push(Ts(`отчёт ${id}: блок ${b.id}: в сравнении от двух до шести картинок или видео, сейчас ${b.items.length}`, `report ${id}: block ${b.id}: a comparison takes two to six pictures or videos, now ${b.items.length}`));
         srcs.push(...b.items.map((i) => i?.src));
       } else srcs.push(b.before?.src, b.after?.src);
+      // by: "sound" — у роликов одна картинка и разный звук: один плеер и переключатель дорожек (пузырь compare-by-sound, 22.12.2026)
+      if (b.by != null && (b.by !== 'sound' || !(b.items ?? []).length || !b.items.every((i) => /\.(mp4|webm|mov|m4v)$/i.test(String(i?.src ?? '')))))
+        out.push(Ts(`отчёт ${id}: блок ${b.id}: by бывает только "sound" и только когда все items — ролики (mp4, webm, mov); отдельные звуки — частями audio`, `report ${id}: block ${b.id}: by can only be "sound", and only when all items are videos (mp4, webm, mov); separate sounds go in audio parts`));
       // focus — место, к которому доска открывается приближенной: доли кадра (пузырь compare-focus, 14.12.2026)
       if (b.focus != null) {
         const f = b.focus;
@@ -379,6 +419,12 @@ function reportProblems(r, id) {
         if (typeof f !== 'object' || ![f.x, f.y, f.w, f.h].every(num) || f.w <= 0 || f.h <= 0 || f.x < 0 || f.y < 0 || f.x + f.w > 1.001 || f.y + f.h > 1.001)
           out.push(Ts(`отчёт ${id}: блок ${b.id}: focus — область внутри кадра в долях от 0 до 1: {"x": 0.42, "y": 0.55, "w": 0.2, "h": 0.25} (x, y — левый верхний угол, w, h — ширина и высота); сейчас ${JSON.stringify(f)}`, `report ${id}: block ${b.id}: focus is an area inside the frame in fractions from 0 to 1: {"x": 0.42, "y": 0.55, "w": 0.2, "h": 0.25} (x, y — top left corner, w, h — width and height); now ${JSON.stringify(f)}`));
       }
+    }
+    if (b.type === 'pano') {
+      const pics = Array.isArray(b.items) ? b.items : [];
+      if (!pics.length || pics.length > 6 || !pics.every((i) => /\.(png|jpe?g|webp)$/i.test(String(i?.src ?? '')))) out.push(Ts(`отчёт ${id}: блок ${b.id}: панораме нужны items — от одной до шести картинок-развёрток 2:1 (jpg, png, webp): {"type": "pano", "items": [{"src": "…", "label": "…"}]}`, `report ${id}: block ${b.id}: a panorama needs items — one to six 2:1 pictures (jpg, png, webp): {"type": "pano", "items": [{"src": "…", "label": "…"}]}`));
+      if (b.look != null && !(typeof b.look === 'object' && [b.look.x, b.look.y].every((v) => typeof v === 'number' && v >= 0 && v <= 1))) out.push(Ts(`отчёт ${id}: блок ${b.id}: look — куда смотреть в начале, доли картинки от левого верхнего угла: {"x": 0.5, "y": 0.5}`, `report ${id}: block ${b.id}: look is where to look first, fractions of the picture from the top left corner: {"x": 0.5, "y": 0.5}`));
+      srcs.push(...pics.map((i) => i?.src));
     }
     if (b.type === 'gallery') srcs.push(...(b.items ?? []).map((i) => i.src));
     if (b.type === 'video') srcs.push(b.src, ...(b.poster ? [b.poster] : []));
@@ -424,6 +470,10 @@ function reportProblems(r, id) {
     }
     for (const s of srcs) {
       if (s && hasMedia(s)) continue;
+      if (s && (/^(\/|~\/|file:)/.test(s))) {
+        out.push(Ts(`отчёт ${id}: блок ${b.id}: файл ${s} на странице не откроется — вместо него будет чёрный прямоугольник. ${fs.existsSync(s) ? 'Файл цел: допиши отчёт командой report — она положит его в media сама' : `Файла по этому пути нет: проверь путь или положи файл командой ${asCmd('screen media')} <путь>`}`, `report ${id}: block ${b.id}: the page cannot open ${s} — there will be a black rectangle instead. ${fs.existsSync(s) ? 'The file is there: add to the report with the report command and it will put the file into media itself' : `There is no file at this path: check it, or put the file in with ${asCmd('screen media')} <path>`}`));
+        continue;
+      }
       // файл клали командой media, и исходник цел — значит, копию убрали руками (Finder, rm); вернуть можно одной командой
       const orig = s ? mediaFrom()[s]?.src : null;
       const back = orig && fs.existsSync(orig) ? Ts(` — его убрали руками, исходник цел: ${asCmd('screen media')} --back ${s}`, ` — it was removed by hand, the original is intact: ${asCmd('screen media')} --back ${s}`) : '';
@@ -445,7 +495,7 @@ function hasScene(id) {
   const blocks = read(path.join(F.reports, `${id}.json`), null)?.blocks ?? [];
   // картинка, видео и «было/стало» тоже идут на карточку идеи (Ideas.tsx): задача, ставшая идеей, их не теряет
   // и чат не будят перерисовывать то, что уже есть (жалоба 13.12, logic-audit-4)
-  return blocks.some((x) => x.type === 'art' || (x.type === 'play' && !String(x.src ?? '').startsWith('app:')) || (x.type === 'gallery' && x.items?.length) || (x.type === 'video' && x.src) || (x.type === 'compare' && (x.before || x.after || x.items?.length)));
+  return blocks.some((x) => x.type === 'art' || (x.type === 'play' && !String(x.src ?? '').startsWith('app:')) || ((x.type === 'gallery' || x.type === 'pano') && x.items?.length) || (x.type === 'video' && x.src) || (x.type === 'compare' && (x.before || x.after || x.items?.length)));
 }
 const SHOT_TYPES = new Set(['art', 'play', 'tune', 'piece', 'live']);
 function showShots(id, r, ids) {
@@ -547,6 +597,7 @@ function sayWords(needs) {
 }
 export {
   mediaFrom,
+  mediaUsers,
   MEDIA_LINK_FROM,
   missingMedia,
   validate,

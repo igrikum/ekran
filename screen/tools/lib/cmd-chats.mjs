@@ -96,7 +96,8 @@ export const chatsCommands = {
   /**
    * Отдельный чат ведёт пузырь (sub-chats). Чат сам говорит о себе первой командой — номер чата берётся из окружения:
    *   chat <пузырь> [--title "…"]   этот чат ведёт этот пузырь
-   *   chat off                       этот чат больше ничего не ведёт
+   *   chat off [--force]             этот чат больше ничего не ведёт; чату, который ничего и не вёл, — отказ
+   *   chat main                      этот чат — главный: вернуть ему сигналы после ошибочного chat или chat off
    *   chat list                      какие чаты что ведут
    * На экране такой чат стоит как помощник: значок на пузыре и его строка «что делается»; в строку главного чата не пишет.
    */
@@ -158,10 +159,24 @@ export const chatsCommands = {
       return console.log(`чат ${pos[1]} больше не числится за пузырём`);
     }
     if (!sid) fail('не вижу номера чата (CLAUDE_CODE_SESSION_ID) — команду надо запускать из самого отдельного чата');
+    if (pos[0] === 'main') {
+      // обратный ход к ошибочному chat <пузырь> и chat off (chat-off-main): раньше вернуть сигналы главному чату было нечем
+      const was = list.some((c) => c.session === sid) || retiredChat(sid);
+      if (was) {
+        write(F.chats, list.filter((c) => c.session !== sid));
+        write(F.retired, [read(F.retired, [])].flat().filter((x) => x?.session && x.session !== sid));
+      }
+      return console.log(was ? Ts('этот чат снова главный: клики, слова с экрана и очередь будят его', 'this chat is the main one again: clicks, words from the screen and the queue wake it') : Ts('этот чат и так главный: сигналы к нему идут', 'this chat already is the main one: it gets the signals'));
+    }
     if (pos[0] === 'off') {
+      // Чат ничего не ведёт — отпускать нечего, а «off» молча лишил бы сигналов главный чат (chat-off-main, замечание из подключённого проекта)
+      if (!list.some((c) => c.session === sid) && !opt.force) {
+        if (retiredChat(sid)) return console.log(Ts('этот чат уже отключён от сигналов Экрана. Он главный — верни: screen chat main', 'this chat is already cut off from Ekran signals. If it is the main one, bring it back: screen chat main'));
+        fail(Ts('этот чат не ведёт отдельной задачи — отпускать нечего, ничего не поменял. Похоже, это главный чат: после «chat off» клики, слова с экрана и очередь перестали бы его будить. Это правда отдельный чат, и задачу у него забрали, — screen chat off --force', 'this chat runs no separate task, so there is nothing to let go, and nothing was changed. It looks like the main chat: after “chat off” clicks, words from the screen and the queue would stop waking it. If it really is a side chat whose task was taken over — screen chat off --force'));
+      }
       write(F.chats, list.filter((c) => c.session !== sid));
       write(F.retired, [...[read(F.retired, [])].flat().filter((x) => x?.session && x.session !== sid), { session: sid, at: now() }].slice(-200));
-      return console.log('этот чат больше ничего не ведёт: главным он не станет — очередь и чужие пузыри его не будят');
+      return console.log(Ts('этот чат больше ничего не ведёт: главным он не станет — очередь и чужие пузыри его не будят. Это главный чат, и отключил по ошибке, — screen chat main', 'this chat runs nothing now: it will not become the main one, so the queue and other bubbles do not wake it. If it is the main chat and this was a mistake — screen chat main'));
     }
     const g = loadGraph();
     const b = g.bubbles.find((x) => x.id === pos[0]);

@@ -12,7 +12,7 @@ import { DATA, F, FEEDBACK, FEEDBACK_HOME, HERE, RELEASES, ROOT } from './paths.
 import { now, read, screenLang, T, Ts, uid, when, write } from './core.mjs';
 import { allBubbles, listFiles, loadComments, loadGraph } from './graph.mjs';
 import { listReleases, moveTargets, pinOf, regLoad } from './release.mjs';
-import { hideSecrets } from './hooks.mjs';
+import { hideSecrets, isNotice } from './hooks.mjs';
 import { loadRules } from './rules.mjs';
 
 /* ───────────── журнал ошибок: на что пользователь ругался (пузырь anger-watch, решение 355) ─────────────
@@ -25,7 +25,9 @@ const SLIPS = path.join(path.dirname(RELEASES), 'slips.json');
 const SLIP_SINCE = '2026-12-18T00:00:00Z';
 const SLIP_DAYS = 30;
 const SLIP_PREFIX = 'slip-';
-const UPSET_RE = /(?<![а-яёa-z])(опять|снова|я\s+(?:же\s+|тебе\s+|уже\s+)+(?:просил|говорил|сказал|писал|объяснял)|сколько\s+(?:можно|раз)|(?:в\s+)?который\s+раз|в\s+очередной\s+раз|again|i\s+told\s+you|how\s+many\s+times)(?![а-яёa-z])/gi;
+// «ну сколько уже может это продолжаться», «уже который месяц», «такая же хрень», «вечно чиню» — жалобы без слова «опять»:
+// ручная сверка за две недели нашла 15 жалоб там, где программа видела 11 (пузырь obey-score, 26.12.2026)
+const UPSET_RE = /(?<![а-яёa-z])(опять|снова|скольк[оа]?\s+(?:[а-яё]+\s+)?уже\s+(?:можно|может\s+(?:вс[её]|это|продолж)[а-яё]*)|уже\s+который\s+(?:день|месяц|год)|каждый\s+раз\s+(?:обеща[а-яё]*|одно\s+и\s+то\s+же)|так(?:ая|ую|ой)\s+же\s+(?:х[у]йн|хрен|фигн|ошибк)[а-яё]*|вечно\s+(?:чин|лома)[а-яё]*|я\s+(?:же\s+|тебе\s+|уже\s+)+(?:просил|говорил|сказал|писал|объяснял)|сколько\s+(?:можно|раз)|(?:в\s+)?который\s+раз|в\s+очередной\s+раз|again|i\s+told\s+you|how\s+many\s+times)(?![а-яёa-z])/gi;
 /** Слова о повторе в тексте пользователя: ['опять', 'сколько раз'] или []. */
 const upsetWords = (text) => [...new Set([...String(text ?? '').matchAll(UPSET_RE)].map((x) => x[1].toLowerCase().replace(/\s+/g, ' ')))];
 const slipKey = (s) => String(s ?? '').trim().toLowerCase().replace(/ё/g, 'е').replace(/[«»"'“”.,!?:;()]/g, '').replace(/\s+/g, ' ');
@@ -52,11 +54,22 @@ const slipProject = () => {
   const a = read(path.join(DATA, 'attached.json'), null);
   return a?.project ? path.basename(a.project) : String(read(F.graph, null)?.project?.name ?? T('Экран', 'Ekran'));
 };
+/** Записи журнала без двойных: одно сообщение, записанное дважды в тот же вид, — один раз (пузырь slip-5d12b8). Сам журнал не трогаем. */
+function slipTimes(slips) {
+  const seen = new Set();
+  return slips.filter((s) => {
+    if (!s?.kind || !s.msg) return true;
+    const k = JSON.stringify([s.data ?? '', s.msg, slipKey(s.kind)]);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
 /** Виды ошибок с числом раз: [{ kind, key, n, last, projects, fixed }], частые — первыми. days — только за последние дни. */
 function slipKinds(j = loadSlips(), days = 0) {
   const from = days ? Date.now() - days * 864e5 : 0;
   const m = new Map();
-  for (const s of j.slips) {
+  for (const s of slipTimes(j.slips)) {
     if (!s?.kind || Date.parse(s.at) < from) continue;
     const k = slipKey(s.kind);
     const x = m.get(k) ?? { kind: s.kind, key: k, n: 0, last: s.at, projects: [] };
@@ -543,7 +556,7 @@ const reportStrings = (r) => {
   walk({ tldr: r.tldr, blocks: r.blocks }, '');
   return out;
 };
-const PICTURE = new Set(['art', 'play', 'piece', 'live', 'projects', 'gallery', 'video', 'compare', 'tune', 'image', 'chart', 'stats', 'diagram', 'table', 'persona', 'audio']);
+const PICTURE = new Set(['art', 'play', 'piece', 'live', 'projects', 'gallery', 'video', 'compare', 'pano', 'tune', 'image', 'chart', 'stats', 'diagram', 'table', 'persona', 'audio']);
 /** Проверки: номер правила (или своё имя), с какого дня действует, как найти нарушение в отчёте пузыря. */
 /** Когда появилась часть отчёта: последняя правка, где она названа, иначе — первая запись отчёта. */
 const blockAt = (r, id) => {
@@ -737,11 +750,13 @@ const usageNote = (e) => {
  */
 const REDO_RE = /(?<![а-яёa-z])(передела\S*|переделы\S*|перегон\S*|redo|send\s+back)(?![а-яёa-z])/i;
 const DISSENT_RE =
-  /(?:^|[.!?…]\s*)(?:ну\s+)?(?:нет|неа|no)(?![а-яёa-z])|(?<![а-яёa-z])(ошиб\S*|крив\S*|галл?юц\S*|не\s+(?:то|так|те|тот|такой|такая|такое|туда|очень|работает|работают|получа\S*|получил\S*|понимаю|понял)(?![а-яёa-z])|как\s+так|надо\s+было|я\s+(?:же\s+)?имел\s+в\s+виду|где\s+(?:мои|мой|моя|моё|мое|ассет\S*|результат\S*)|слишком|странн\S*|подозрительн\S*|плохо|хуже|ужасн\S*|отстой\S*|лени\S*|ленишь\S*|пи[з]дец\S*|на[х]уя|нахер|за[е]б\S*|[её]бан\S*|[е]буч\S*|тварь|пи[д]ор\S*|херн\S*|х[у]йн\S*|говн\S*|wrong|broken|not\s+what)(?![а-яёa-z])/i;
+  /(?:^|[.!?…]\s*)(?:ну\s+)?(?:нет|неа|no)(?![а-яёa-z])|(?<![а-яёa-z])(ошиб\S*|крив\S*|галл?юц\S*|не\s+(?:то|так|те|тот|такой|такая|такое|туда|очень|работает|работают|получа\S*|получил\S*|понимаю|понял)(?![а-яёa-z])|как\s+так|надо\s+было|я\s+(?:же\s+)?имел\s+в\s+виду|где\s+(?:мои|мой|моя|моё|мое|ассет\S*|результат\S*)|слишком|странн\S*|подозрительн\S*|плохо|хуже|ужасн\S*|отстой\S*|лени\S*|ленишь\S*|пи[з]дец\S*|на[х]уя|нахер|за[е]б\S*|[её]бан\S*|[е]буч\S*|тварь|пи[д]ор\S*|херн\S*|х[у]йн\S*|говн\S*|д[е]рьм\S*|wrong|broken|not\s+what)(?![а-яёa-z])/i;
+/** Грубая похвала («за…ись») — не недовольство, хотя корень тот же (красный пузырь счёта одного проекта, 23.12.2026). */
+const PRAISE_RE = /(?<![а-яёa-z])за[е]бись(?![а-яёa-z])/gi;
 /** Его слова недовольны: повтор, «переделай» или недовольство. */
 const displeased = (text) => {
   const s = String(text ?? '');
-  return upsetWords(s).length > 0 || REDO_RE.test(s) || DISSENT_RE.test(s);
+  return upsetWords(s).length > 0 || REDO_RE.test(s) || DISSENT_RE.test(s.replace(PRAISE_RE, ' '));
 };
 /** Сразу после «Принять» — столько минут. */
 const ACCEPT_BACK_MIN = 30;
@@ -751,11 +766,16 @@ function returnIsSign(h, i, words) {
   if (e.by === 'user') return true;
   const t = +new Date(e.at) || 0;
   const acc = h.slice(0, i).findLast((x) => x.type === 'archived' && x.by === 'user');
-  if (acc && t - (+new Date(acc.at) || 0) < ACCEPT_BACK_MIN * 60e3) return true;
   const doneAt = +new Date(h.slice(0, i).findLast((x) => x.type === 'status' && x.to === 'done')?.at ?? 0) || 0;
   // его слова от «готово» до возврата (и пара минут после: Claude снимает «готово» раньше, чем Экран запишет его слова)
-  return words.some((w) => w.at >= doneAt - 1000 && w.at <= t + 120e3 && displeased(w.text));
+  const near = words.filter((w) => w.at >= doneAt - 1000 && w.at <= t + 120e3);
+  if (near.some((w) => displeased(w.text))) return true;
+  // сразу после «Принять» — знак, если он ничего не сказал; похвалил и попросил следующий шаг — продолжение
+  return !!acc && t - (+new Date(acc.at) || 0) < ACCEPT_BACK_MIN * 60e3 && !near.length;
 }
+/** Не его слова: приложение само пишет в чат после перезапуска, и старые уведомления, попавшие во «Входящие». */
+const APP_RE = /^\s*The app was quit while you were working/;
+const notHis = (text) => APP_RE.test(String(text ?? '')) || isNotice(String(text ?? ''));
 /** Живые знаки непослушания в этом Экране за days дней и оценка из десяти (null — слов пока мало). */
 function obeySigns(days = OBEY_DAYS) {
   const from = Date.now() - days * 864e5;
@@ -772,7 +792,7 @@ function obeySigns(days = OBEY_DAYS) {
   for (const f of listFiles(F.messages)) {
     const m = read(f, null);
     // записи из других проектов и свои напоминания — не его слова этому чату
-    if (!m || m.foreign || m.remind || !String(m.text ?? '').trim()) continue;
+    if (!m || m.foreign || m.remind || !String(m.text ?? '').trim() || notHis(m.text)) continue;
     // привязанный кусок — его слова про пузырь; всё сообщение про один пузырь — читаем целиком, кусков несколько — у каждого свой
     const frs = (Array.isArray(m.fragments) ? m.fragments : []).filter((fr) => fr?.bubble);
     const one = new Set(frs.map((fr) => fr.bubble)).size === 1;
@@ -806,7 +826,7 @@ function obeySigns(days = OBEY_DAYS) {
   }
   const me = slipData();
   // запись журнала со словами о повторе уже посчитана повтором
-  const logged = loadSlips().slips.filter((s) => s?.kind && s.data === me && inWin(s.at) && !(s.words ?? []).length).length;
+  const logged = slipTimes(loadSlips().slips).filter((s) => s?.kind && s.data === me && inWin(s.at) && !(s.words ?? []).length).length;
   let stops = 0;
   for (const f of [path.join(DATA, 'usage.1.jsonl'), path.join(DATA, 'usage.jsonl')]) {
     let text = '';
@@ -816,7 +836,8 @@ function obeySigns(days = OBEY_DAYS) {
       continue;
     }
     for (const line of text.split('\n')) {
-      if (!line.includes('"e":"stop2"')) continue;
+      // прежние отметки «stop2» не считаем: в них попадал и первый конец хода после побудки сторожа (пузырь woken-stop)
+      if (!line.includes('"e":"stop-again"')) continue;
       try {
         if (inWin(JSON.parse(line).at)) stops++;
       } catch {
@@ -849,6 +870,26 @@ function scorePublish() {
     return null;
   }
 }
+/** Счёт старше часа — пересчитать и положить заново. Зовёт проверка сроков (remind tick, раз в 30 секунд у запущенного экрана):
+ *  иначе счёт обновлялся только с новым сообщением, и молчащий проект неделями показывал старые жалобы (красный пузырь счёта одного проекта, 21.12.2026). */
+const SCORE_FRESH_MS = 3600e3;
+function scoreRefresh() {
+  try {
+    const x = safeJson(scoreFile(slipData()), null);
+    if (x?.at && Date.now() - +new Date(x.at) < SCORE_FRESH_MS) return null;
+  } catch {
+    /* файла нет — посчитать */
+  }
+  return scorePublish();
+}
+/** Счёт, посчитанный давно (проект молчит и его экран не открыт): дата рядом с числом, чтобы старое не читалось как сегодняшнее. */
+const SCORE_STALE_MS = 24 * 3600e3;
+const scoreAge = (x) => {
+  const at = +new Date(x?.at);
+  if (!at || Date.now() - at < SCORE_STALE_MS) return '';
+  const d = new Date(at).toLocaleString(screenLang() === 'en' ? 'en-GB' : 'ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return Ts(` (счёт на ${d}: в проекте с тех пор тихо и его экран не открыт — пересчитается сам, когда откроют)`, ` (score as of ${d}: the project has been quiet since and its screen is closed — it recounts by itself once opened)`);
+};
 /** Счёт всех проектов, как его видит основной Экран: свой — посчитан сейчас, чужие — из общей папки (null — проект ещё не прислал). */
 function scoreBoard() {
   const real = (d) => {
@@ -861,7 +902,7 @@ function scoreBoard() {
   const own = scorePublish() ?? obeySigns();
   return [{ title: T('Этот Экран', 'This Ekran'), here: true, score: own }, ...moveTargets().map((p) => ({ title: p.title, name: p.name, score: safeJson(scoreFile(real(p.data)), null) }))];
 }
-const scoreRow = (r) => `  ${r.title}: ${r.score ? `${scoreNum(r.score.score)} — ${scoreParts(r.score)}` : Ts('счёта ещё нет: придёт сам, когда проект получит эту версию и в нём напишут сообщение', 'no score yet: it arrives by itself once the project gets this version and a message is written there')}`;
+const scoreRow = (r) => `  ${r.title}: ${r.score ? `${scoreNum(r.score.score)} — ${scoreParts(r.score)}${r.here ? '' : scoreAge(r.score)}` : Ts('счёта ещё нет: придёт сам, когда проект получит эту версию и в нём напишут сообщение', 'no score yet: it arrives by itself once the project gets this version and a message is written there')}`;
 /** Строка сводки начала разговора: своя оценка, если она ниже цели. Основной Экран добавляет проекты ниже цели. */
 function scoreText() {
   const own = obeySigns();
@@ -870,7 +911,7 @@ function scoreText() {
     out.push(Ts(`ПОСЛУШНОСТЬ: ${scoreNum(own.score)}, цель ${SCORE_GOAL} — ${scoreParts(own).replace(/\.$/, '')}. Каждое его «опять» и каждое «готово», которое вернулось, снимают балл: проверяй до «готово».`, `OBEDIENCE: ${scoreNum(own.score)}, the goal is ${SCORE_GOAL} — ${scoreParts(own).replace(/\.$/, '')}. Every "again" and every "done" that came back costs a point: check before "done".`));
   if (!fs.existsSync(path.join(DATA, 'attached.json')) && obeyHome()) {
     const low = scoreBoard().filter((r) => !r.here && r.score?.score != null && r.score.score < SCORE_GOAL);
-    if (low.length) out.push(Ts(`Послушность в проектах ниже ${SCORE_GOAL}: ${low.map((r) => `${r.title} ${scoreNum(r.score.score)}`).join('; ')} — подробно: screen obey.`, `Obedience in projects below ${SCORE_GOAL}: ${low.map((r) => `${r.title} ${scoreNum(r.score.score)}`).join('; ')} — details: screen obey.`));
+    if (low.length) out.push(Ts(`Послушность в проектах ниже ${SCORE_GOAL}: ${low.map((r) => `${r.title} ${scoreNum(r.score.score)}${scoreAge(r.score) ? ` (на ${new Date(r.score.at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })})` : ''}`).join('; ')} — подробно: screen obey.`, `Obedience in projects below ${SCORE_GOAL}: ${low.map((r) => `${r.title} ${scoreNum(r.score.score)}`).join('; ')} — details: screen obey.`));
   }
   return out.join('\n');
 }
@@ -926,7 +967,7 @@ function scoreAlarms({ locked = false } = {}) {
       const prev = all.filter((b) => b.id === base || b.id.startsWith(`${base}-`));
       if (prev.some((b) => (!b.archived && b.status !== 'done') || t - +new Date(b.createdAt) < SCORE_AGAIN_DAYS * 864e5)) continue;
       const id = prev.length ? `${base}-${prev.length + 1}` : base;
-      const mine = j.slips.filter((s) => s.kind && s.data === d && t - Date.parse(s.at) < OBEY_DAYS * 864e5);
+      const mine = slipTimes(j.slips).filter((s) => s.kind && s.data === d && t - Date.parse(s.at) < OBEY_DAYS * 864e5);
       const kinds = [...new Set(mine.map((s) => s.kind))];
       const art = `${css}<div class="sl"><div class="k"><b>${esc(p.title)}</b><i>${esc(scoreNum(x.score))}</i></div>${rowsOf(mine, (s) => s.kind) || `<div class="r"><span class="d"></span><span>${esc(scoreParts(x))}</span><span class="p"></span></div>`}</div>`;
       add(
@@ -943,7 +984,7 @@ function scoreAlarms({ locked = false } = {}) {
     // 2. вид ошибки повторился, хотя бы раз — в проекте, а проверкой не стал
     for (const k of slipKinds(j, SLIP_DAYS)) {
       if (k.n < 2 || k.fixed) continue;
-      const list = j.slips.filter((s) => s.kind && slipKey(s.kind) === k.key);
+      const list = slipTimes(j.slips).filter((s) => s.kind && slipKey(s.kind) === k.key);
       if (!list.some((s) => s.data !== me)) continue;
       const id = slipBubbleId(k.key);
       if (all.some((b) => b.id === id)) continue;
@@ -986,6 +1027,7 @@ export {
   slipData,
   slipProject,
   slipKinds,
+  slipTimes,
   slipFixedText,
   slipKnown,
   slipAsk,
@@ -1066,6 +1108,7 @@ export {
   scoreParts,
   scoreFile,
   scorePublish,
+  scoreRefresh,
   scoreBoard,
   scoreRow,
   scoreText,

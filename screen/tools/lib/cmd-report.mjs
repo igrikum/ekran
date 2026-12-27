@@ -7,15 +7,34 @@ import path from 'node:path';
 import os from 'node:os';
 import { F, URL_BASE } from './paths.mjs';
 import { asCmd, commands, fail, need, now, read, stdin, T, textArg, Ts, uid, warnShell, write } from './core.mjs';
+import { frameShot } from '../frames.mjs';
+import { videosOf } from '../frame-names.mjs';
 import { formOf, FORMS, layoutByTemplate, TEMPLATES } from './vocab.mjs';
-import { allBubbles, answerIds, answersOf, commentLine, compareItems, imgDims, lastMsgAt, listFiles, loadArchive, loadComments, loadGraph, MONEY, questions, resetMsgCache, takeAnswered } from './graph.mjs';
+import { allBubbles, answerIds, answersOf, commentLine, compareItems, frameOf, imgDims, lastMsgAt, listFiles, loadArchive, loadComments, loadGraph, MONEY, questions, resetMsgCache, takeAnswered } from './graph.mjs';
 import { hideSecrets } from './hooks.mjs';
-import { applyReportPatch, bareBlock, elsewhereHint, elsewhereNoLink, isContentBlock, MEDIA_LINK_FROM, mediaFrom, missingMedia, reportProblems, showShots, validate } from './report.mjs';
+import { applyReportPatch, bareBlock, elsewhereHint, elsewhereNoLink, isContentBlock, MEDIA_LINK_FROM, mediaFrom, mediaUsers, missingMedia, reportProblems, showShots, validate } from './report.mjs';
 import { ironBlockTexts, ironProblems } from './rules.mjs';
 import { isWall, strongClaimBlock } from './obey.mjs';
 import { ASK_EXTRA, strayAsk, taskWords } from './plans.mjs';
 
 export const reportCommands = {
+
+  /**
+   * screen frame <пузырь> <имя кадра> — кадр, который назвал пользователь («148», «2-148» или время с кадрами «00:05:12»): файл, секунда и снимок в png (frame-names, 24.12.2026).
+   * Имя кадра видно в плеере, когда ролик стоит.
+   */
+  frame({ pos }) {
+    const id = need(pos[0], 'id пузыря');
+    const m = /^(?:(\d{1,2})[-–—])?(?:(\d{1,6})|((?:\d{1,2}[:;]){1,3}\d{2,3}))$/.exec(need(pos[1], 'имя кадра: 148, 2-148 или 00:05:12'));
+    if (!m) fail(Ts('имя кадра — номер или время с кадрами: 148, 00:05:12, а когда роликов несколько — 2-148 (ролик 2, кадр 148)', 'a frame name is a number or a time with frames: 148, 00:05:12, or 2-148 (video 2, frame 148) when there are several videos'));
+    const rep = read(path.join(F.reports, `${id}.json`), null);
+    if (!rep) fail(Ts(`у пузыря ${id} нет отчёта`, `bubble ${id} has no report`));
+    if (!videosOf(rep.blocks).length) fail(Ts(`в отчёте ${id} нет роликов`, `report ${id} has no videos`));
+    const at = frameOf(rep.blocks, { clip: m[1] ? Number(m[1]) : null, n: Number(m[2] ?? 0), ...(m[3] ? { tc: m[3].replaceAll(';', ':') } : {}) });
+    if (!at.src) fail(at.why);
+    const shot = frameShot(at.file, at.n, at.fps);
+    console.log(Ts(`кадр ${at.name}: ${at.file}\n  время ${at.tc}, секунда ${at.sec.toFixed(3)}, кадр ${at.n} из ${at.frames || '?'}, ${Math.round(at.fps * 1000) / 1000} кадров в секунду\n  ${shot ? `снимок — открой и посмотри: ${shot}` : 'снимка нет: не нашлась программа ffmpeg'}`, `frame ${at.name}: ${at.file}\n  time ${at.tc}, second ${at.sec.toFixed(3)}, frame ${at.n} of ${at.frames || '?'}, ${Math.round(at.fps * 1000) / 1000} frames per second\n  ${shot ? `picture — open and look: ${shot}` : 'no picture: ffmpeg was not found'}`));
+  },
 
   /**
    * Скопировать картинку, видео или звук в данные экрана и назвать имя для отчёта. Исходник не трогается.
@@ -74,7 +93,14 @@ export const reportCommands = {
       if (a.ino === b.ino && a.dev === b.dev) return false;
       return a.size !== b.size || !fs.readFileSync(f).equals(fs.readFileSync(src));
     };
-    const replace = differs(name) && (asName != null || from0[name]?.src === src);
+    // …и с --as тоже: общее имя вроде sheet.png из другой папки стирало картинку чужого отчёта (журнал проекта с роликами, 21.12.2026,
+    // пузырь release-73). Прежний файл положен из другого места и стоит в отчёте — спрашиваем, а не заменяем
+    const old = from0[name]?.src;
+    if (asName != null && !opt.replace && old && old !== src && differs(name)) {
+      const used = mediaUsers(name);
+      if (used.length) fail(Ts(`имя ${name} занято: этот файл из другого места (${old}) стоит в отчётах: ${used.slice(0, 4).join(', ')}. Это новая версия той же вещи — добавь --replace, и она сменится везде. Другая вещь — дай другое имя в --as`, `the name ${name} is taken: that file came from another place (${old}) and stands in the reports: ${used.slice(0, 4).join(', ')}. It is a new version of the same thing — add --replace and it changes everywhere. It is a different thing — give another name in --as`));
+    }
+    const replace = differs(name) && (asName != null || old === src);
     if (!replace) for (let i = 2; differs(name); i++) name = `${base}-${i}${ext}`;
     const to = path.join(F.media, name);
     // тот же файл уже лежит (в том числе жёсткой ссылкой на исходник) — не переписываем его самим собой
@@ -90,7 +116,7 @@ export const reportCommands = {
       }
     }
     if (!same && !linked) fs.copyFileSync(src, to, fs.constants.COPYFILE_FICLONE);
-    if (big) console.log(Ts(`файл ${(fs.statSync(src).size / 1e6).toFixed(0)} МБ — ${linked ? 'положил жёсткой ссылкой на оригинал' : 'положил копией оригинала (другой диск)'}, без сжатия. Не сжимай и не делай копий вроде «_ekran.mp4»: Экран показывает оригинал любого размера.`, `the file is ${(fs.statSync(src).size / 1e6).toFixed(0)} MB — ${linked ? 'placed as a hard link to the original' : 'placed as a copy of the original (another disk)'}, not compressed. Do not compress it or make copies like "_ekran.mp4": Ekran shows the original at any size.`));
+    if (big && !opt.quiet) console.log(Ts(`файл ${(fs.statSync(src).size / 1e6).toFixed(0)} МБ — ${linked ? 'положил жёсткой ссылкой на оригинал' : 'положил копией оригинала (другой диск)'}, без сжатия. Не сжимай и не делай копий вроде «_ekran.mp4»: Экран показывает оригинал любого размера.`, `the file is ${(fs.statSync(src).size / 1e6).toFixed(0)} MB — ${linked ? 'placed as a hard link to the original' : 'placed as a copy of the original (another disk)'}, not compressed. Do not compress it or make copies like "_ekran.mp4": Ekran shows the original at any size.`));
     if (replace) console.log(Ts(`заменил ${name}: все отчёты и виджеты с этим именем покажут новый файл`, `replaced ${name}: every report and widget with this name shows the new file`));
     // исходник из самой media (перекладка под другим именем) — не исходник
     if (!src.startsWith(F.media + path.sep)) {
@@ -98,7 +124,8 @@ export const reportCommands = {
       from[name] = { src, at: now() };
       fs.writeFileSync(F.mediaFrom, JSON.stringify(from, null, 1) + '\n');
     }
-    console.log(`${name}\nв отчёте: "src": "${name}"`);
+    if (!opt.quiet) console.log(`${name}\nв отчёте: "src": "${name}"`);
+    return name;
   },
 
   /**
@@ -252,6 +279,24 @@ export const reportCommands = {
     }
     r.bubbleId = id;
     r.updatedAt = now();
+    // Полный путь к файлу на диске страница не откроет: вместо картинки был чёрный прямоугольник, а запись проходила молча
+    // (журнал проекта с роликами, 22.12.2026, пузырь abs-pictures). Файл есть — кладём его в media сами; нет — откажет проверка ниже.
+    {
+      const put = new Map();
+      const local = (s) => {
+        if (typeof s !== 'string') return s;
+        if (/^\/?media\//.test(s) && fs.existsSync(path.join(F.media, s.replace(/^\/?media\//, '')))) return s.replace(/^\/?media\//, '');
+        const f = s.startsWith('file://') ? decodeURI(s.slice(7)) : s.startsWith('~/') ? path.join(os.homedir(), s.slice(2)) : s;
+        if (!f.startsWith('/') || !fs.existsSync(f) || !fs.statSync(f).isFile()) return s;
+        if (f.startsWith(path.resolve(F.media) + path.sep)) return path.relative(path.resolve(F.media), f);
+        if (!put.has(f)) put.set(f, commands.media({ pos: [f], opt: { quiet: true } }));
+        return put.get(f);
+      };
+      for (const b of r.blocks ?? [])
+        for (const x of [b, b?.before, b?.after, ...(Array.isArray(b?.items) ? b.items : [])])
+          if (x && typeof x === 'object') for (const k of ['src', 'poster']) if (x[k] != null) x[k] = local(x[k]);
+      if (put.size) console.log(Ts(`положил в отчёт файлы по полному пути: ${[...put.values()].join(', ')}`, `files given by a full path are put into the report: ${[...put.values()].join(', ')}`));
+    }
     const prevBlocks = prev?.blocks ?? [];
     const prevById = new Map(prevBlocks.map((b) => [b.id, b]));
     // снятый или оставленный вопрос помнит это и после переписанного отчёта: иначе снятое вернулось бы под поле ввода
@@ -277,6 +322,12 @@ export const reportCommands = {
     // имя части не выдаётся дважды, даже если прежнюю часть убрали: на него могут ссылаться комментарии
     let max = Math.max(0, Number(prev?.lastId) || 0, ...[...prevBlocks, ...(r.blocks ?? []), ...(prev?.dropped ?? []).map((d) => d.block)].map((b) => Number(/^b(\d+)$/.exec(b?.id ?? '')?.[1] ?? 0)));
     for (const b of r.blocks ?? []) b.id ??= `b${++max}`;
+    // «level: more» — то же, что ярлык more: чаты путают два поля, а отказ стоил лишнего шага (журналы проектов, 20–27.12.2026)
+    for (const b of r.blocks ?? [])
+      if (b.level === 'more') {
+        b.role ??= 'more';
+        delete b.level;
+      }
     // Простой шторки «до / после» больше нет — всегда доска сравнения (решение 21D). Новое или поправленное сравнение
     // с before/after молча переводится в items; нетронутые старые части не трогаем — экран сам покажет их доской.
     for (const b of r.blocks ?? []) {
@@ -387,6 +438,17 @@ export const reportCommands = {
       if (Math.max(...ar) / Math.min(...ar) > 1.08)
         problems.push(Ts(`блок ${b.id}: на доске сравнения кадры разной формы (${ok.map((d) => `${d.w}×${d.h}`).join(', ')}) — похоже, рядом с целым кадром кусок. Сравнение — только полные кадры одной формы: человек сам приблизит любое место. Кусок покажи отдельной картинкой, если он нужен`, `block ${b.id}: the frames on the comparison board have different shapes (${ok.map((d) => `${d.w}×${d.h}`).join(', ')}) — it looks like a crop next to a whole frame. Compare only whole frames of one shape: the person zooms into any place. Show a crop as a separate picture if it is needed`));
     }
+    // Панораме нужна развёртка 2:1 (вся сфера): обычная картинка изнутри выглядит растянутой (pano-inside, 24.12.2026)
+    for (const b of r.blocks ?? []) {
+      if (b.type !== 'pano' || !Array.isArray(b.items)) continue;
+      const p = prevById.get(b.id);
+      if (p && JSON.stringify(p.items) === JSON.stringify(b.items)) continue;
+      for (const it of b.items) {
+        const d = typeof it?.src === 'string' && !/^(https?:|data:)/.test(it.src) && /\.(png|jpe?g|webp)$/i.test(it.src) ? imgDims(it.src.startsWith('/') ? it.src : path.join(F.media, it.src)) : null;
+        if (d?.w && d?.h && Math.abs(d.w / d.h - 2) > 0.04)
+          problems.push(Ts(`блок ${b.id}: ${it.label ?? path.basename(it.src)} — ${d.w}×${d.h}, а панораме нужна развёртка 2:1 (ширина вдвое больше высоты). Обычную картинку покажи галереей`, `block ${b.id}: ${it.label ?? path.basename(it.src)} is ${d.w}×${d.h}, but a panorama needs a 2:1 equirectangular picture (twice as wide as high). Show an ordinary picture in a gallery`));
+      }
+    }
     // На доске сравнения — только целые кадры (пузырь compare-focus, 14.12.2026). Проект игры, не в первый раз: на доску
     // положили две вырезки («было: клок волос / стало: бритая»), а целые кадры 3840×2160 лежали тут же в отчёте — «мартышкин
     // труд и двойная работа». Две вырезки одной формы проверка выше пропускала. Вырезка — картинка, у которой в имени или
@@ -399,7 +461,7 @@ export const reportCommands = {
       const stem = (src) => path.basename(src).replace(/\.[^.]+$/, '').toLowerCase();
       const pics = new Map();
       for (const x of r.blocks ?? []) {
-        const list = x.type === 'gallery' || x.type === 'compare' ? (x.items ?? []).map((i) => i?.src) : x.type === 'video' ? [x.poster] : [];
+        const list = x.type === 'gallery' || x.type === 'compare' || x.type === 'pano' ? (x.items ?? []).map((i) => i?.src) : x.type === 'video' ? [x.poster] : [];
         for (const src of list) if (isImg(src)) pics.set(src, x.id);
       }
       for (const b of r.blocks ?? []) {
@@ -546,7 +608,7 @@ export const reportCommands = {
       return w.parts > 3 || w.chars > 700;
     })();
     if (typeof opt.long !== 'string') {
-      const PIC = ['art', 'play', 'piece', 'gallery', 'video', 'compare', 'image'];
+      const PIC = ['art', 'play', 'piece', 'gallery', 'video', 'compare', 'pano', 'image'];
       const vis = (r.blocks ?? []).filter((b) => isContentBlock(b) && !b.under && (!wasLong || !prevById.has(b.id)));
       const fresh = (b) => !prevById.has(b.id);
       let parts = 0;
@@ -840,7 +902,12 @@ export const reportCommands = {
         notes.push(Ts(`в тексте ${named.size === 1 ? 'назван файл' : 'названы файлы'} ${list}, а в отчёте ${named.size === 1 ? 'он не показан' : 'они не показаны'}. Человек путь не откроет: положи файл командой media и покажи частью ${sound ? 'audio (звук), gallery или video' : 'gallery (картинки) или video (ролик)'}`, `the text names the file${named.size === 1 ? '' : 's'} ${list}, but the report does not show ${named.size === 1 ? 'it' : 'them'}. A person will not open a path: put the file in with the media command and show it with ${sound ? 'an audio part (sound), gallery or video' : 'a gallery part (pictures) or video (a clip)'}`));
       }
       const solo = fresh.filter((b) => b.type === 'video' || (b.type === 'gallery' && Array.isArray(b.items) && b.items.length === 1 && b.layout !== 'hero'));
-      if (solo.length >= 2) notes.push(Ts(`${solo.length} картинки или ролика стоят отдельными частями. Один кадр в разном качестве или «было и стало» — одной доской compare; разные варианты — одним gallery с layout "strip"`, `${solo.length} pictures or clips stand as separate parts. One frame in different quality or "before and after" — one compare board; different variants — one gallery with layout "strip"`));
+      if (solo.length >= 2) notes.push(Ts(`${solo.length} картинки или ролика стоят отдельными частями. Один кадр в разном качестве или «было и стало» — одной доской compare (у роликов отличается только звук — добавь ей "by": "sound": один плеер, кнопки переключают дорожку); разные варианты — одним gallery с layout "strip"`, `${solo.length} pictures or clips stand as separate parts. One frame in different quality or "before and after" — one compare board (clips that differ only in sound — add "by": "sound": one player, buttons switch the track); different variants — one gallery with layout "strip"`));
+      // два ролика на доске, а подписи говорят о звуке — подсказать вид для звука (пузырь compare-by-sound)
+      const HEAR = /звук|звуч|голос|озвуч|музык|дорожк|громк|\b(sound|voice|music|audio|track|loud)/i;
+      for (const b of fresh)
+        if (b.type === 'compare' && !b.by && (b.items ?? []).length > 1 && b.items.every((i) => /\.(mp4|webm|mov|m4v)$/i.test(String(i?.src ?? ''))) && HEAR.test([b.title, b.caption, ...b.items.map((i) => i.label)].join(' ')))
+          notes.push(Ts(`блок ${b.id}: похоже, ролики отличаются звуком, а доска откроется шторкой и молча. Картинка одна — добавь "by": "sound": один плеер, звук включён, кнопки переключают дорожку на том же месте`, `block ${b.id}: the clips seem to differ in sound, but the board opens as a silent wipe. If the picture is the same, add "by": "sound": one player, sound on, buttons switch the track at the same place`));
       const ask = fresh.filter((b) => b.type === 'needs').flatMap((b) => (Array.isArray(b.items) ? b.items : [])).map((i) => String(i?.question ?? ''));
       if (!r.blocks.some((b) => b.type === 'tune') && ask.some((q) => /насколько|на сколько|какой (размер|отступ|радиус|цвет)|какая (скорость|громкость|толщина|яркость|прозрачность)|поярче|потемнее|побольше|поменьше|покрупнее/i.test(q))) notes.push(Ts('вопрос про «сколько» или «насколько» удобнее задать образцом с ручками: часть tune — человек подберёт сам и нажмёт «Взять»', 'a question about "how much" is easier to ask with a sample with knobs: a tune part — the person will pick the value and press "Take"'));
     }

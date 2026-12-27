@@ -2,6 +2,8 @@
  * Граф: чтение пузырей и комментариев, зависимости, планы, вопросы и ответы, очередь, сводка.
  * Часть screen.mjs (разрезан 20.12.2026, шаг 6 главного ремонта): точка входа — screen/tools/screen.mjs.
  */
+import { frameRate } from '../frames.mjs';
+import { framesIn, frameOfTimecode, frameTime, markedPairs, saidName, timecode, videosOf } from '../frame-names.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { F, ROOT } from './paths.mjs';
@@ -394,8 +396,60 @@ function queueText(g) {
 }
 /** Файлы, которые пользователь прикрепил в разговоре пузыря (решение 21A): полные пути, чтобы Claude мог их открыть. */
 // выделил слова в отчёте и нажал «Спросить» (пузырь ask-selected): вопрос — про эти слова
-const commentQuote = (c) => (c.quote ? Ts(` (про слова «${String(c.quote).slice(0, 300)}»)`, ` (about the words "${String(c.quote).slice(0, 300)}")`) : '');
-const commentFiles = (c) => (Array.isArray(c.files) && c.files.length ? Ts(` + файлы (открой их): ${c.files.map((f) => path.join(F.media, String(f))).join('; ')}`, ` + files (open them): ${c.files.map((f) => path.join(F.media, String(f))).join('; ')}`) : '');
+// назвал кадр («кадр 2-148») — сразу говорим файл и секунду, чтобы Claude не искал его глазами (пузырь frame-names)
+function commentFrames(c) {
+  try {
+    const named = framesIn(c.text);
+    if (!named.length) return '';
+    const blocks = read(path.join(F.reports, `${c.bubbleId}.json`), null)?.blocks;
+    if (!videosOf(blocks).length) return '';
+    return named.slice(0, 4).map((x) => {
+      const at = frameOf(blocks, x, c);
+      const name = saidName(x);
+      return at.src ? Ts(` (кадр ${name} — ${at.src}, ${at.sec.toFixed(2)} с; снимок: screen frame ${c.bubbleId} ${at.name})`, ` (frame ${name} is ${at.src}, ${at.sec.toFixed(2)} s; picture: screen frame ${c.bubbleId} ${at.name})`) : ` (${at.why})`;
+    }).join('');
+  } catch {
+    return ''; // подсказка не обязательна: слова пользователя важнее
+  }
+}
+/** Какой это кадр: ролик, секунда и полное имя — или почему не нашёлся. near — его слова: часть отчёта и имя файла из «Пометки» подсказывают ролик. */
+function frameOf(blocks, { clip, n, tc }, near = {}) {
+  const all = videosOf(blocks);
+  let i = clip ? clip - 1 : all.length === 1 ? 0 : -1;
+  // на доске сравнения ролики пронумерованы сами по себе: «ролик 2» про доску — второй на доске, а не в отчёте
+  if (clip && near.blockId) {
+    const board = videosOf((blocks ?? []).filter((b) => b.id === near.blockId && b.type === 'compare'));
+    if (board[clip - 1]) i = all.indexOf(board[clip - 1]);
+  }
+  if (i < 0) {
+    const said = all.filter((s) => String(near.quote ?? '').includes(path.basename(s)));
+    const here = videosOf((blocks ?? []).filter((b) => b.id && b.id === near.blockId));
+    const one = said.length === 1 ? said[0] : here.length === 1 ? here[0] : null;
+    i = one ? all.indexOf(one) : -1;
+  }
+  // один ролик, а сказано «кадр 2-148»: ролика 2 нет
+  if (i < 0 || i >= all.length) return { why: Ts(`роликов в отчёте ${all.length}: ${all.map((s, k) => `${k + 1} — ${s}`).join(', ')}. Назови кадр с номером ролика: 1-${tc ?? n}`, `the report has ${all.length} videos: ${all.map((s, k) => `${k + 1} is ${s}`).join(', ')}. Name the frame with the video number: 1-${tc ?? n}`) };
+  const src = all[i];
+  const file = path.join(F.media, src);
+  const r = frameRate(file);
+  if (!r) return { why: Ts(`у ${src} не узнать частоту кадров: файла нет или он необычный`, `cannot tell the frame rate of ${src}: the file is missing or unusual`) };
+  if (tc) {
+    n = frameOfTimecode(tc, r.fps);
+    if (!n) return { why: Ts(`в ${src} ${Math.round(r.fps * 100) / 100} кадров в секунду: времени ${tc} в нём нет`, `${src} runs at ${Math.round(r.fps * 100) / 100} frames per second: there is no ${tc} in it`) };
+  }
+  if (r.frames && n > r.frames) return { why: Ts(`в ${src} всего ${r.frames} кадров`, `${src} has only ${r.frames} frames`) };
+  return { src, file, n, tc: timecode(n - 1, r.fps), fps: r.fps, frames: r.frames, sec: frameTime(n, r.fps), name: `${all.length > 1 ? `${i + 1}-` : ''}${n}` };
+}
+const commentQuote = (c) => (c.quote ? Ts(` (про слова «${String(c.quote).slice(0, 300)}»)`, ` (about the words "${String(c.quote).slice(0, 300)}")`) : '') + commentFrames(c);
+// кадр, обведённый красным, приходит парой файлов: говорим, где какой и что обводки — указание места (пузырь frame-marker)
+const commentFiles = (c) => {
+  const { pairs, rest } = markedPairs(c.files);
+  const at = (f) => path.join(F.media, f);
+  return (
+    pairs.map((p) => Ts(` + кадр с красными пометками: ${at(p.marked)}; тот же кадр чистый: ${at(p.clean)} (открой оба; номера в словах — номера обводок; правь чистый, обводки в результат не попадают)`, ` + frame with red marks: ${at(p.marked)}; the same frame clean: ${at(p.clean)} (open both; numbers in the words are the numbers of the marks; edit the clean one, the marks must not get into the result)`)).join('') +
+    (rest.length ? Ts(` + файлы (открой их): ${rest.map(at).join('; ')}`, ` + files (open them): ${rest.map(at).join('; ')}`) : '')
+  );
+};
 /** Старое сравнение «до / после» — те же две картинки на доске сравнения (решение 21D). */
 /** Ширина и высота картинки по её первым байтам (PNG, JPEG, WebP, GIF), без внешних пакетов. Не вышло — null. */
 function imgDims(file) {
@@ -498,6 +552,7 @@ export {
   userHeld,
   queueText,
   commentQuote,
+  frameOf,
   commentFiles,
   imgDims,
   compareItems,

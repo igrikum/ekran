@@ -123,7 +123,7 @@ function leadImage(r: Report | undefined): string | null {
       const src = still(b.after) ?? b.items?.map(still).find(Boolean);
       if (src) return src;
     }
-    if (b.type === 'gallery') {
+    if (b.type === 'gallery' || b.type === 'pano') {
       const src = b.items.map(still).find(Boolean);
       if (src) return src;
     }

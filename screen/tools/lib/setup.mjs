@@ -206,7 +206,7 @@ function helpText(full, arg) {
     } else if (/^ {2}\S/.test(l)) names.push(nameOf(l));
   }
   flush();
-  out.push('', Ts('Подробно: screen help <команда> или слово (help отчёт); вся справка — screen help all', 'Details: screen help <command> or a word (help report); the whole help — screen help all'));
+  out.push('', Ts('Подробно: screen help <команда> или слово (help отчёт); всё — screen help all', 'Details: screen help <command> or a word (help report); the whole help — screen help all'));
   return out.join('\n');
 }
 

@@ -72,6 +72,7 @@ add('ask-me', 'Вопрос с кнопками');
 add('done-me', 'Готовая задача');
 add('video-me', 'Отчёт с видео');
 add('text-me', 'Отчёт с текстом');
+add('pano-me', 'Панорама');
 const report = (id, form, tldr, blocks) => put(path.join(DATA, 'reports', `${id}.json`), { bubbleId: id, form, tldr, updatedAt: now(), blocks: blocks.map((b, i) => ({ id: `b${i + 1}`, ...b })) });
 report('open-me', 'answer', 'Отчёт открылся.', [{ type: 'text', md: 'Этот отчёт открывают щелчком по пузырю.' }]);
 report('ask-me', 'choice', 'Нужен ответ.', [
@@ -100,6 +101,17 @@ report('video-me', 'answer', 'Видео.', [
   { type: 'video', src: 'clip.webm', caption: 'Отдельное видео' },
   { type: 'gallery', layout: 'strip', items: [{ src: 'a.webm', caption: 'Первое' }, { src: 'b.webm', caption: 'Второе' }, { src: 'c.webm', caption: 'Третье' }] },
 ]);
+// две развёртки 2:1 (pano-inside): пёстрая, чтобы поворот был виден, и она же другого цвета
+const HAS_PANO = HAS_VIDEO && [['pano-a', 'null'], ['pano-b', 'negate']].every(
+  ([n, vf]) => spawnSync(FFMPEG, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1024x512:d=1', '-vf', vf, '-frames:v', '1', path.join(DATA, 'media', `${n}.png`)], { timeout: 30000 }).status === 0,
+);
+report('pano-me', 'answer', 'Панорама.', [{ type: 'pano', items: [{ src: 'pano-a.png', label: 'День' }, { src: 'pano-b.png', label: 'Ночь' }] }]);
+// четыре вертикальных ролика на доске сравнения (compare-vertical)
+const HAS_TALL = HAS_VIDEO && ['t1', 't2', 't3', 't4'].every(
+  (n) => spawnSync(FFMPEG, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0xaa6622:s=180x320:d=2', '-c:v', 'libvpx-vp9', '-b:v', '50k', path.join(DATA, 'media', `${n}.webm`)], { timeout: 30000 }).status === 0,
+);
+add('tall-me', 'Вертикальные ролики');
+report('tall-me', 'answer', 'Четыре вертикальных ролика.', [{ type: 'compare', items: ['t1', 't2', 't3', 't4'].map((n) => ({ src: `${n}.webm`, label: n })) }]);
 report('text-me', 'answer', 'Много текста.', [
   { type: 'text', title: 'Часть с заголовком', md: `${LONG.repeat(3)}\n\n- ${LONG}\n- ${LONG}` },
   { type: 'checklist', title: 'Что проверено и как', items: [{ text: LONG, done: true }, { text: LONG, done: false, note: LONG }] },
@@ -110,6 +122,19 @@ report('text-me', 'answer', 'Много текста.', [
 // голые пути в тексте (пузырь file-path-links): файл есть в папке проекта — нажимается, нет — простой текст
 add('paths-me', 'Пути в тексте');
 report('paths-me', 'answer', 'Пути.', [{ type: 'text', md: '- Проба лежит в screen/tools/clicks.mjs, пункт списка.\n- Черновик docs/нет-такого-файла.md пока не написан.' }]);
+
+// длинный пузырь (feed-tuck): семь заходов, старые складываются в строку «Раньше»
+add('long-me', 'Длинный пузырь');
+{
+  const at = (i) => new Date(Date.now() - (60 - i) * 60e3).toISOString();
+  const n = 7;
+  put(path.join(DATA, 'reports', 'long-me.json'), {
+    bubbleId: 'long-me', form: 'answer', tldr: 'Ролик готов.', updatedAt: at(n * 2), lastId: n,
+    blocks: Array.from({ length: n }, (_, i) => ({ id: `b${i + 1}`, type: 'text', md: `Ответ номер ${i + 1}. ${LONG.repeat(2)}` })),
+    log: Array.from({ length: n }, (_, i) => ({ at: at(i * 2 + 1), what: `ответ ${i + 1}`, changed: [], added: [`b${i + 1}`] })),
+  });
+  put(path.join(DATA, 'comments.json'), Array.from({ length: n - 1 }, (_, i) => ({ id: `c-long-${i}`, bubbleId: 'long-me', author: 'user', text: `Просьба ${i + 2}`, at: at(i * 2 + 2), read: true })));
+}
 
 /* ── пробный экран ── */
 const vite = spawn('node', [path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', PORT, '--strictPort'], { cwd: ROOT, env, stdio: 'ignore' });
@@ -131,6 +156,7 @@ const cleanup = () => {
   chrome?.kill('SIGKILL');
   vite.kill('SIGKILL');
   fs.rmSync(TMP, { recursive: true, force: true });
+  fs.rmSync(path.join(os.tmpdir(), `ekran-vite-${PORT}`), { recursive: true, force: true });
 };
 process.on('exit', cleanup);
 // остановили (Ctrl+C, предел времени) — Chrome и экран не остаются висеть
@@ -366,6 +392,197 @@ await t('видео в отчёте раскрывается на всё окн�
   await key('Escape', 'Escape', 27);
   return (await until(back, 3000)) || 'Esc не свернул видео';
 });
+// Откуда звук (compare-sound-mark): значок стоит на ролике под курсором, нажал — слышно именно его, увёл мышь на другой — значок и звук переходят туда
+await t('значок звука на доске сравнения стоит на том ролике, который слышно, и переходит за курсором', async () => {
+  if (!HAS_TALL) return 'нет ffmpeg — не из чего сделать пробный ролик';
+  await open('/b/tall-me', true);
+  const look = `(() => { const ts = [...document.querySelectorAll('.cmp .cmp-tile')]; const m = [...document.querySelectorAll('.cmp .cmp-snd')];
+    return { marks: m.length, at: ts.findIndex((x) => x.contains(m[0])), seen: m[0] ? getComputedStyle(m[0]).opacity === '1' : false, on: m[0]?.getAttribute('aria-pressed') === 'true', heard: ts.map((x, i) => (x.querySelector('video').muted ? -1 : i)).filter((i) => i >= 0) }; })()`;
+  if (!(await until(`document.querySelectorAll('.cmp .cmp-tile').length === 4 && document.querySelectorAll('.cmp .cmp-snd').length === 1`, 6000))) return 'значка нет: ' + JSON.stringify(await ev(look));
+  const hover = async (i) => {
+    const p = await ev(`(() => { const x = document.querySelectorAll('.cmp .cmp-tile')[${i}]; x.scrollIntoView({ block: 'center' }); const r = x.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x - 3, y: p.y });
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
+  };
+  await hover(1);
+  if (!(await until(`(({ at, seen, on, heard }) => at === 1 && seen && !on && !heard.length)(${look})`, 3000))) return 'звук выключен, навёл на второй: ' + JSON.stringify(await ev(look));
+  const miss = await click('.cmp .cmp-snd');
+  if (miss) return miss;
+  if (!(await until(`(({ at, on, heard }) => at === 1 && on && heard.join() === '1')(${look})`, 3000))) return 'нажал на значок, а слышно не второй: ' + JSON.stringify(await ev(look));
+  await hover(2);
+  return (await until(`(({ marks, at, on, heard }) => marks === 1 && at === 2 && on && heard.join() === '2')(${look})`, 3000)) || 'навёл на третий, а значок и звук не перешли: ' + JSON.stringify(await ev(look));
+});
+// Вертикальные ролики на доске (compare-vertical): четыре в ряд, и каждый виден целиком — и в ряд, и в два ряда
+await t('четыре вертикальных ролика на доске сравнения стоят в ряд и видны целиком, в два ряда — тоже', async () => {
+  if (!HAS_TALL) return 'нет ffmpeg — не из чего сделать пробный ролик';
+  await open('/b/tall-me', true);
+  const look = `(() => { const ts = [...document.querySelectorAll('.cmp .cmp-tile')]; const vs = ts.map((x) => x.querySelector('video'));
+    if (vs.length !== 4 || vs.some((v) => !v?.videoWidth)) return null;
+    const cut = ts.filter((x, i) => { const a = x.getBoundingClientRect(), b = vs[i].getBoundingClientRect(); return b.left < a.left - 1.5 || b.top < a.top - 1.5 || b.right > a.right + 1.5 || b.bottom > a.bottom + 1.5; }).length;
+    return { cut, rows: new Set(ts.map((x) => Math.round(x.getBoundingClientRect().top))).size }; })()`;
+  if (!(await until(`(${look})?.rows === 1`, 6000))) return 'не встали в один ряд: ' + JSON.stringify(await ev(look));
+  await sleep(300);
+  const one = await ev(look);
+  if (one.cut) return `в один ряд обрезаны: ${one.cut}`;
+  const miss = await click('.cmp button[aria-label="Больше рядов"]');
+  if (miss) return miss;
+  if (!(await until(`(${look})?.rows === 2`, 3000))) return 'в два ряда не встали';
+  await sleep(300);
+  const two = await ev(look);
+  return two.cut ? `в два ряда обрезаны: ${two.cut}` : true;
+});
+// «Пометка» (time-notes): из раскрытого ролика — в поле ввода, с файлом и секундой; слова уходят комментарием к этой части
+await t('«Пометка» на раскрытом видео сворачивает его и ставит файл и секунду над полем ввода', async () => {
+  if (!HAS_VIDEO) return 'нет ffmpeg — не из чего сделать пробный ролик';
+  await open('/b/video-me', true);
+  if (!(await until(`!!document.querySelector('.b-video .videop')`))) return 'видео в отчёте нет';
+  // страница та же, что в пробе выше: ролик там уже пускали, и большой кнопки может не быть
+  if (!(await ev(`document.querySelector('.b-video .videop').classList.contains('is-started')`))) {
+    const play = await click('.b-video .videop-big');
+    if (play) return play;
+  }
+  if (!(await until(`document.querySelector('.b-video .videop')?.classList.contains('is-started')`, 5000))) return 'видео не пустилось';
+  await hover('.b-video .videop');
+  const wide = await click('.b-video .videop .audiop-ic[aria-label="На всё окно"]');
+  if (wide) return wide;
+  await sleep(300);
+  await hover('.videop[data-full]');
+  const miss = await click('.videop[data-full] .audiop-ic[aria-label="Пометка"]');
+  if (miss) return 'кнопки «Пометка» не нажать: ' + miss;
+  if (!(await until(back, 3000))) return 'видео не свернулось';
+  if (!(await until(`/\\.\\w+, \\d+:\\d\\d(:\\d\\d)?(, кадр \\d+)?$/.test(document.querySelector('.composer-quote')?.innerText ?? '') && document.activeElement?.matches('.composer textarea')`, 3000))) return 'над полем нет файла и секунды или курсор не в поле: ' + (await ev(`document.querySelector('.composer')?.innerText`));
+  if (!(await ev(`document.querySelector('.b-video .videop video').paused`))) return 'ролик не встал на паузу';
+  const words = 'Проба: музыку тише';
+  await send('Input.insertText', { text: words });
+  await key('Enter', 'Enter', 13);
+  let saved = null;
+  for (let i = 0; i < 40 && !saved; i++) {
+    saved = (await commentsOf('video-me')).find((c) => c.text === words && c.author === 'user');
+    if (!saved) await sleep(150);
+  }
+  if (!saved) return 'пометка не записана в данные';
+  return (/\.\w+, \d+:\d\d(:\d\d)?(, кадр \d+)?$/.test(saved.quote ?? '') && !!saved.blockId) || 'в пометке нет файла, секунды или части: ' + JSON.stringify(saved);
+});
+// Кадры (frame-names): ролик встал — видно имя кадра; ⌥ и стрелка — ровно один кадр; имя уходит в поле ввода
+await t('у вставшего ролика есть имя кадра, ⌥ со стрелкой листает по одному, нажатие ставит имя над полем ввода', async () => {
+  if (!HAS_VIDEO) return 'нет ffmpeg — не из чего сделать пробный ролик';
+  await open('/b/video-me', true);
+  if (!(await until(`!!document.querySelector('.b-video .videop')`))) return 'видео в отчёте нет';
+  if (!(await ev(`document.querySelector('.b-video .videop').classList.contains('is-started')`))) {
+    const play = await click('.b-video .videop-big');
+    if (play) return play;
+    await until(`document.querySelector('.b-video .videop')?.classList.contains('is-started')`, 5000);
+  }
+  await ev(`(() => { const b = document.querySelector('.b-video .videop'); b.querySelector('video').pause(); b.focus(); b.querySelector('video').currentTime = 0.5; })()`);
+  const name = `document.querySelector('.b-video .videop-frame b')?.innerText ?? ''`;
+  if (!(await until(`/^1-\\d+$/.test(${name})`, 4000))) return 'имени кадра нет или в нём нет номера ролика: ' + (await ev(name));
+  const alt = async (k, keyCode) => {
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, windowsVirtualKeyCode: keyCode, modifiers: 1 });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: k, windowsVirtualKeyCode: keyCode, modifiers: 1 });
+    await sleep(250);
+  };
+  const num = async () => Number((await ev(name)).split('-')[1]);
+  await alt('ArrowRight', 39); // встали ровно на кадр
+  const from = await num();
+  await alt('ArrowRight', 39);
+  await alt('ArrowRight', 39);
+  if ((await num()) !== from + 2) return `два шага вперёд от ${from} — вышел кадр ${await num()}`;
+  await alt('ArrowLeft', 37);
+  if ((await num()) !== from + 1) return `шаг назад — вышел кадр ${await num()}, ждали ${from + 1}`;
+  // время в пульте — с кадрами и про тот же кадр (frame-timecode)
+  const watch = await ev(`document.querySelector('.b-video .videop .audiop-time')?.innerText.replace(/\\s+/g, '') ?? ''`);
+  if (!/^\d\d:\d\d:\d\d\/?\d\d:\d\d:\d\d$/.test(watch)) return 'время в пульте без кадров: ' + watch;
+  const fps = await ev(`fetch('/api/media/frames', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: decodeURIComponent(new URL(document.querySelector('.b-video .videop video').currentSrc).pathname.slice(7)) }) }).then((r) => r.json()).then((j) => j.result.fps)`);
+  const [, mm, ss, ff] = /^(\d\d):(\d\d):(\d\d)/.exec(watch);
+  if ((Number(mm) * 60 + Number(ss)) * Math.round(fps) + Number(ff) + 1 !== from + 1) return `время ${watch} — не кадр ${from + 1}`;
+  const miss = await click('.b-video .videop-frame');
+  if (miss) return miss;
+  return (await until(`(document.querySelector('.composer-quote')?.innerText ?? '').includes('кадр ${from + 1}')`, 3000)) || 'над полем нет имени кадра: ' + (await ev(`document.querySelector('.composer')?.innerText`));
+});
+// Красный маркер (frame-marker): обвёл место на стоящем кадре, написал, отправил — комментарий с двумя картинками, ролик на том же кадре
+await t('место на стоящем кадре обводится красным и уходит комментарием с двумя картинками', async () => {
+  if (!HAS_VIDEO) return 'нет ffmpeg — не из чего сделать пробный ролик';
+  await open('/b/video-me', true);
+  if (!(await until(`!!document.querySelector('.b-video .videop')`))) return 'видео в отчёте нет';
+  if (!(await ev(`document.querySelector('.b-video .videop').classList.contains('is-started')`))) {
+    const play = await click('.b-video .videop-big');
+    if (play) return play;
+    await until(`document.querySelector('.b-video .videop')?.classList.contains('is-started')`, 5000);
+  }
+  await ev(`(() => { const v = document.querySelector('.b-video .videop video'); v.pause(); v.currentTime = 0.5; v.scrollIntoView({ block: 'center', behavior: 'instant' }); })()`);
+  if (!(await until(`/\\d/.test(document.querySelector('.b-video .videop-frame b')?.innerText ?? '')`, 4000))) return 'ролик не встал на кадр';
+  await sleep(300);
+  const time = `document.querySelector('.b-video .videop video').currentTime`;
+  const was = await ev(time);
+  const b = await ev(`(() => { const r = document.querySelector('.b-video .videop video').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+  const loop = async (cx, cy) => {
+    const p = (a) => ({ x: b.x + b.w * (cx + 0.07 * Math.cos(a)), y: b.y + b.h * (cy + 0.1 * Math.sin(a)) });
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...p(0), button: 'left', buttons: 1, clickCount: 1 });
+    for (let i = 1; i <= 16; i++) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...p((i / 16) * 6.3), button: 'left', buttons: 1 });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...p(6.3), button: 'left', clickCount: 1 });
+    await sleep(200);
+  };
+  const text = `(document.querySelector('.mk-bar textarea')?.value ?? '')`;
+  await loop(0.3, 0.4);
+  if (!(await until(`${text} === '1 — ' && document.activeElement?.matches('.mk-bar textarea')`, 3000))) return 'поле с номером не появилось у кадра: ' + (await ev(text));
+  await send('Input.insertText', { text: 'заблюрить' });
+  await sleep(800); // раньше росчерк рядом считался бы частью той же обводки
+  await loop(0.7, 0.4);
+  if (!(await until(`${text} === '1 — заблюрить\\n2 — '`, 3000))) return 'вторая обводка не получила номер 2: ' + (await ev(text));
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: 4 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: 4 });
+  if (!(await until(`${text} === '1 — заблюрить' && document.querySelectorAll('.mk-layer text').length === 1`, 3000))) return '⌘Z не снял последнюю обводку: ' + (await ev(text));
+  await key('Enter', 'Enter', 13);
+  let saved = null;
+  for (let i = 0; i < 60 && !saved; i++) {
+    saved = (await commentsOf('video-me')).find((c) => c.text === '1 — заблюрить' && c.author === 'user');
+    if (!saved) await sleep(150);
+  }
+  if (!saved) return 'пометка не записана в данные: ' + (await ev(`document.querySelector('.mk-bar')?.innerText`));
+  if (!/, кадр 1-\d+$/.test(saved.quote ?? '') || !saved.blockId) return 'в пометке нет имени кадра или части: ' + JSON.stringify(saved);
+  const [marked, clean] = (saved.files ?? []).map((f) => fs.readFileSync(path.join(DATA, 'media', f)));
+  if (!marked || !clean || marked.equals(clean)) return 'нет двух разных картинок: ' + JSON.stringify(saved.files);
+  const real = await ev(`(() => { const v = document.querySelector('.b-video .videop video'); return [v.videoWidth, v.videoHeight].join('×'); })()`);
+  const dims = [marked, clean].map((f) => `${f.readUInt32BE(16)}×${f.readUInt32BE(20)}`);
+  if (dims.some((d) => d !== real)) return `картинки не в родном размере: ${dims.join(', ')}, а ролик ${real}`;
+  if (!(await until(`!document.querySelector('.mk-bar textarea')`, 3000))) return 'поле осталось после отправки';
+  if (Math.abs((await ev(time)) - was) > 0.05 || !(await ev(`document.querySelector('.b-video .videop video').paused`))) return 'ролик ушёл с кадра';
+  return (await until(`!!document.querySelector('button.talk-file.is-marked')`, 4000)) || 'в разговоре нет миниатюры с пометками';
+});
+// Панорама (pano-inside): тянешь — взгляд едет; другой вариант — взгляд на месте; правая кнопка — меню картинки
+await t('панорама крутится мышью, другой вариант не сбивает взгляд, правая кнопка открывает меню', async () => {
+  if (!HAS_PANO) return 'нет ffmpeg — не из чего сделать пробную панораму';
+  await open('/b/pano-me', true);
+  if (await until(`!!document.querySelector('.pano-stage.is-flat')`, 1500)) return 'видеокарта недоступна: видна плоская развёртка';
+  if (!(await until(`document.querySelector('.pano-stage canvas')?.dataset.ready === '0'`, 6000))) return 'панорама не показалась';
+  const box = await ev(`(() => { const s = document.querySelector('.pano-stage'); s.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = s.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; })()`);
+  // середина окна без подсказки и подписей
+  const eye = { x: box.x + box.width * 0.3, y: box.y + box.height * 0.25, width: box.width * 0.4, height: box.height * 0.4, scale: 1 };
+  const look = async () => {
+    await sleep(900);
+    return (await send('Page.captureScreenshot', { format: 'png', clip: eye })).data;
+  };
+  const first = await look();
+  const y = box.y + box.height / 2;
+  const x = box.x + box.width / 2;
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= 6; i++) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x - i * 25, y, button: 'left', buttons: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x - 150, y, button: 'left', clickCount: 1 });
+  const turned = await look();
+  if (turned === first) return 'потянул, а взгляд не сдвинулся';
+  const two = await click('.b-pano .cmp-chip', 'Ночь');
+  if (two) return two;
+  if (!(await until(`document.querySelector('.pano-stage canvas').dataset.ready === '1'`, 4000))) return 'второй вариант не показался';
+  if ((await look()) === turned) return 'второй вариант выглядит как первый';
+  await click('.b-pano .cmp-chip', 'День');
+  await until(`document.querySelector('.pano-stage canvas').dataset.ready === '0'`, 4000);
+  if ((await look()) !== turned) return 'вернулся к первому варианту, а взгляд сбился';
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'right', buttons: 2, clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'right', clickCount: 1 });
+  if (!(await until(`!!document.querySelector('.mmenu')`, 3000))) return 'меню правой кнопки не открылось';
+  await key('Escape', 'Escape', 27);
+  return true;
+});
 await t('маленькое видео в ленте раскрывается на всё окно своей кнопкой', async () => {
   if (!HAS_VIDEO) return 'нет ffmpeg — не из чего сделать пробный ролик';
   await open('/b/video-me', true);
@@ -475,6 +692,21 @@ await t('галочка у группы принимает её готовые �
     await sleep(150);
   }
   return '«Отменить» не вернуло группу';
+});
+
+// Старые ответы длинного пузыря — одной строкой, свежий виден сразу (пузырь feed-tuck)
+await t('в длинном пузыре старые ответы лежат строкой «Раньше», свежий раскрыт; нажал — открылись все', async () => {
+  await size(W, H);
+  await open('/b/long-me');
+  if (!(await until(`!!document.querySelector('.feed-old')`, 10000))) return 'строки «Раньше» нет';
+  const seen = () => ev(`(() => ({ n: document.querySelector('.feed-old > summary em')?.innerText, cards: [...document.querySelectorAll('.feed-card')].filter((c) => c.offsetParent && c.getBoundingClientRect().height > 0 && c.checkVisibility()).length, last: !!document.querySelector('.feed > .feed-card.is-last[open]') }))()`);
+  const was = await seen();
+  if (was.n !== '6' || was.cards !== 1 || !was.last) return 'до нажатия: ' + JSON.stringify(was);
+  const miss = await click('.feed-old > summary');
+  if (miss) return miss;
+  if (!(await until(`document.querySelector('.feed-old')?.open`, 3000))) return 'строка не раскрылась';
+  const got = await seen();
+  return got.cards === 7 || 'после нажатия: ' + JSON.stringify(got);
 });
 
 // 7. Голый путь к файлу в тексте отчёта — ссылка, щелчок показывает файл в Finder; несуществующий путь — текст

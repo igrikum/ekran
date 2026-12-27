@@ -47,7 +47,7 @@ function IdeaBall({ title, hue }: { title: string; hue: number }) {
 type Pic = { src: string; video: boolean; poster?: string };
 function ideaPicOf(r?: Report): Pic | undefined {
   for (const x of r?.blocks ?? []) {
-    if (x.type === 'gallery' && x.items?.length) return { src: x.items[0].src, video: isVideoSrc(x.items[0].src) };
+    if ((x.type === 'gallery' || x.type === 'pano') && x.items?.length) return { src: x.items[0].src, video: isVideoSrc(x.items[0].src) };
     if (x.type === 'video' && x.src) return { src: x.src, video: true, poster: x.poster };
     if (x.type === 'compare') {
       const it = x.after ?? x.items?.[0] ?? x.before;

@@ -163,8 +163,10 @@ export const localDay = (d) => {
 /**
  * Один журнал разговора → шаги (вызовы модели) в окне дней. У шага: день, токены и сколько знаков Экрана было в памяти.
  * Память разговора обнуляется на сжатии (compact).
+ * ids — общий список ответов модели на все журналы: продолженный чат копирует старый журнал в новый файл
+ * с теми же message.id, и без него эти шаги считались дважды (замер в подключённом проекте 21.12.2026: 2657 из 8323).
  */
-export function analyzeFile(file, fromDay) {
+export function analyzeFile(file, fromDay, ids = null) {
   const calls = [];
   const seen = new Map();
   let cat = {};
@@ -180,6 +182,8 @@ export function analyzeFile(file, fromDay) {
     if (m && toolCls.get(m[1]) === 'ek_watch') return 'wake_watch';
     const m2 = /<task-id>([^<]+)<\/task-id>/.exec(txt);
     if (m2 && watchTasks.has(m2[1])) return 'wake_watch';
+    // сторож будит чат через asyncRewake конца хода: уведомление без номера задачи, с подписью «Stop hook feedback»
+    if (!m && !m2 && /<summary>Stop hook feedback<\/summary>/.test(txt.slice(0, 200))) return 'wake_watch';
     return 'wake_other';
   };
   for (const line of readLines(file)) {
@@ -234,9 +238,13 @@ export function analyzeFile(file, fromDay) {
       const m = d.message?.content;
       const isResult = Array.isArray(m) && m.some((x) => x && x.type === 'tool_result');
       if (!isResult) {
-        if (d.isMeta) continue;
         const txt = textOf(m);
-        if (txt.startsWith('Stop hook feedback')) add('stopcheck', txt.length);
+        // ответ хука конца хода пишется с isMeta — проверять до того, как служебное отброшено
+        if (txt.startsWith('Stop hook feedback')) {
+          add('stopcheck', txt.length);
+          continue;
+        }
+        if (d.isMeta) continue;
         else if (txt.slice(0, 40).includes('<task-notification>') && wakeKind(txt) === 'wake_watch') add('wake', txt.length);
         continue;
       }
@@ -301,6 +309,13 @@ export function analyzeFile(file, fromDay) {
       prev.tcls.push(...here);
       prev.subs.push(...hereSubs);
       continue;
+    }
+    if (ids) {
+      if (ids.has(mid)) {
+        seen.set(mid, { tcls: [], subs: [] }); // уже посчитан в другом журнале
+        continue;
+      }
+      ids.add(mid);
     }
     const day = ts ? localDay(ts) : '';
     const rec = { day, inp: u.input_tokens ?? 0, cw: u.cache_creation_input_tokens ?? 0, cr: u.cache_read_input_tokens ?? 0, out: u.output_tokens ?? 0, tcls: here, subs: hereSubs, ek: {} };
@@ -388,6 +403,7 @@ export function computeLimits(projectPath, opt = {}) {
   const today = localDay(now);
   const dirs = logDirs(projectPath, opt.home);
   const calls = [];
+  const ids = new Set();
   let files = 0;
   for (const dir of dirs) {
     let names = [];
@@ -405,7 +421,7 @@ export function computeLimits(projectPath, opt = {}) {
       }
       files++;
       try {
-        calls.push(...analyzeFile(f, fromDay));
+        calls.push(...analyzeFile(f, fromDay, ids));
       } catch {
         /* журнал не прочитался — считаем без него */
       }

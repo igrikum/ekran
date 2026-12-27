@@ -384,6 +384,8 @@ export const releaseCommands = {
         try {
           execFileSync('cp', ['-c', '-R', nm, path.join(tmp, 'node_modules')], { stdio: 'pipe' });
           deps = 'копия';
+          // кэши страниц на других портах — не часть версии: проект соберёт свой при первом запуске
+          for (const f of fs.readdirSync(path.join(tmp, 'node_modules'))) if (/^\.vite-\d+$/.test(f)) fs.rmSync(path.join(tmp, 'node_modules', f), { recursive: true, force: true });
         } catch {
           fs.rmSync(path.join(tmp, 'node_modules'), { recursive: true, force: true });
         }

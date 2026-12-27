@@ -13,11 +13,11 @@ import { asCmd, commands, fail, need, now, plural, read, screenLang, stdin, T, T
 import { cleanHue, freeHue, hasTopics, KINDS, OLD_KINDS, STATUS, STATUS_EN, STATUS_RU, templateHints, TEMPLATES, topicList } from './vocab.mjs';
 import { allBubbles, answerHow, answersOf, commentFiles, dependsPath, find, freshPlanTldr, HERE_EXCUSE, HERE_FILES, lastOwnMessageAt, listFiles, loadArchive, loadComments, loadGraph, questions, tickPlan } from './graph.mjs';
 import { moveTargets } from './release.mjs';
-import { loadJobs, qLabel, takeWork } from './hooks.mjs';
+import { loadJobs, noteDropped, qLabel, saveJobs, takeWork } from './hooks.mjs';
 import { actionNeeds, chatWords, elsewhereHint, elsewhereNoLink, hasScene, locate, looseSpan, othersWait, othersWaitHint, recentYes, sayWords } from './report.mjs';
 import { ironProblems, TITLE_ASK } from './rules.mjs';
 import { complaintOf, DEV_HOME, PICTURE, strongClaimBlock } from './obey.mjs';
-import { chatIds, claimForSide, EXT_WAIT_WORDS, sideChatHow, watchFile } from './chats.mjs';
+import { chatIds, claimForSide, EXT_WAIT_WORDS, noteWork, sideChatHow, watchFile } from './chats.mjs';
 import { autopilotAfterStep, goalSteps, notifyWaiting } from './plans.mjs';
 
 export const bubblesCommands = {
@@ -30,6 +30,7 @@ export const bubblesCommands = {
     if ((m.fragments ?? []).length) fail(`${m.id} уже разобрано на пузыри — его не убираю`);
     snapshot(DATA, { force: true, reason: `перед удалением ${m.id}: ${why}` });
     fs.rmSync(file);
+    noteDropped(m); // конец хода не вернёт его из журнала разговора (saveLost)
     console.log(`${m.id} убрано из «Входящих»: ${why}. Копия данных сделана.`);
   },
 
@@ -199,6 +200,7 @@ export const bubblesCommands = {
     write(F.graph, g);
     // отдельный чат завёл пузырь — он его и ведёт: ответы пользователя в нём будят этот чат, а не главный (разбор проекта студии, 13.12)
     claimForSide(id, status === 'working');
+    if (status === 'working') noteWork(id);
     console.log(Ts(`добавлен пузырь ${id} — ${URL_BASE}/#/b/${id}${typeof opt.from === 'string' ? `, продолжение ${opt.from}` : ''}`, `bubble ${id} added — ${URL_BASE}/#/b/${id}${typeof opt.from === 'string' ? `, continues ${opt.from}` : ''}`));
     // Главный чат завёл крупную задачу и сделал её сам, ни разу не ставя «в работе»: проверка в begin и status её не видела
     // (проект с роликами, 18.12.2026: десяток пузырей весом 2 — add, работа, status waiting; пользователь: «НЕ ЗАБЫВАЙ САЙД ЧАТЫ ЗАПУСКАТЬ!»).
@@ -274,6 +276,7 @@ export const bubblesCommands = {
     const wait0 = b.waitsFor;
     // отдельный чат взял, ждёт ответа или дела по чужому пока пузырю — он его и ведёт (разбор проекта студии, 13.12)
     if (to === 'working' || to === 'waiting' || to === 'blocked') claimForSide(b.id, to === 'working');
+    if (to === 'working') noteWork(b.id);
     // Перешёл из «ждёт» в «заблокировано» (или обратно) — прежний вопрос уже не про то: нужен свежий текст.
     // Иначе карточка показывает старый вопрос, и человек не понимает, чего ждём (04.12.2026, журнал проекта).
     if ((to === 'waiting' || to === 'blocked') && to !== b.status && typeof opt.needs !== 'string') delete b.needs;
@@ -488,6 +491,12 @@ export const bubblesCommands = {
     const stepDone = b.goal && (to === 'done' || to === 'idea') ? b.goal : null;
     // «готово» отмечает шаги плана само — и у finish, и у status … done из отдельного чата (logic-audit-4)
     if (to === 'done') tickPlan(b.id, opt);
+    // задача готова — проверять её генерации незачем: иначе сторож будил чат к закрытой задаче (пузырь job-watch-read)
+    if (to === 'done') {
+      const jobs = loadJobs();
+      const left = Object.fromEntries(Object.entries(jobs).filter(([, j]) => j?.bubble !== b.id));
+      if (Object.keys(left).length !== Object.keys(jobs).length) saveJobs(left);
+    }
     console.log(Ts(`${b.id}: ${STATUS_RU[to]}${to === 'done' && !r ? '\n⚠ у готового пузыря нет отчёта — напиши: screen report ' + b.id + ' <файл>' : ''}`, `${b.id}: ${STATUS_EN[to]}${to === 'done' && !r ? '\n⚠ the done bubble has no report — write one: screen report ' + b.id + ' <file>' : ''}`));
     // «Нужно действие», а действие — сказать слово («напиши «да, запускай»»): это вопрос (решение 350, пузырь action-plate).
     // Не отказ: бывает и смешанное (««да» в чате и вход в Cloudflare»). Экран и так даст кнопку с этими словами.

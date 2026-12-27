@@ -75,7 +75,10 @@ Ekran has ready programs — report parts that the person uses right on the spot
 | several different variants (angles, versions, tries) | one `gallery` as a strip: `layout: "strip"` |
 | one frame or video in different quality; was and now | `compare` — the comparison board: side by side, slider, shared zoom, one player |
 | one place in the frame (a face, a hand, a spot) — was and now | `compare` with the whole frames and `focus` on that place: the board opens zoomed in. Do not put crops on the board — the program refuses them |
+| a 2:1 panorama picture (the whole room around) | `pano` — the person stands inside and looks around; the variants switch |
 | a video | `video` — its own player; do not replace a video with frames |
+| the person named a frame: "frame 148", "frame 2-148", or a time with frames "00:05:12" | the player shows this name while the video is paused. `COMMAND frame <bubble> 2-148` — the file, the second and a picture; name frames the same way yourself |
+| a frame with red marks came | there are two files: marked and clean — open both. The numbers in the words are the numbers of the marks. The marks show the place and must not get into the result. Fix the clean frame yourself (blur, patch), or give an image model both, or make the frame anew. The result — `compare` with `focus` on that place |
 | a voice, music, a recording | `audio`; the text of the recording — in `transcript` |
 | a number or a look to pick ("brighter", "what spacing") | `tune` — a live sample with knobs: the person turns them and presses "Take", you get the numbers |
 | explain how something works or what will change | `play` — a live scene from Ekran's kit of parts: Claude window `ek-claude`, bubble `ek-bubble`, graph `ek-graph`, phone `ek-phone`, folder `ek-folder`, steps `ek.steps`, hand `ek.hand`. The kit is loaded into the scene by itself, root `<div class="ek-scene">`, sample `/kit/example.html` at Ekran's address. Draw the story step by step, not boxes with arrows |
@@ -91,6 +94,7 @@ Blocks (`type` and its fields):
 | `text` | `md` — paragraphs; a link to a bubble `[title](#/b/<id>)` |
 | `gallery` | `items: [{ src, caption }]` — pictures and video; `layout: "hero" \| "grid" \| "strip" \| "float"` |
 | `compare` | **only the board:** `items: [{ src, label }]`, from two to six pictures or videos, `caption`. Was / now — `[{ src, label: "Was" }, { src, label: "Now" }]`. Whole frames only; the place — `focus: { x, y, w, h }` in fractions of the frame (or in pixels of the whole frame), the board opens zoomed to it |
+| `pano` | a 360 panorama from inside: `items: [{ src, label }]` — one to six 2:1 equirectangular pictures; switching keeps the view; `look: { x, y }` — where to look first (fractions of the picture) |
 | `wasnow` | `was`, `now`, `why` |
 | `checklist` | `items: [{ text, done, note }]` |
 | `needs` | `items: [{ id, question, options: ["…"], hint }]` — questions with answer buttons |

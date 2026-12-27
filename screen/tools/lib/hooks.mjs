@@ -9,14 +9,14 @@ import { computeLimits, human as humanTokens, PARTS as LIMIT_PARTS } from '../li
 import { ASK_MIN, readUsage, usageAge } from '../claude-usage.mjs';
 import { acquire, nextMessageNumber, guardVersion, snapshot } from '../safety.mjs';
 import { DATA, F, ROOT, URL_BASE } from './paths.mjs';
-import { now, plural, read, screenLang, T, Ts, when, write } from './core.mjs';
+import { now, plural, read, screenLang, stamp, T, Ts, when, write } from './core.mjs';
 import { hasTopics, templateHints } from './vocab.mjs';
 import { allBubbles, answerHow, answersOf, bypassedQuestions, bypassHow, commentLine, lastOwnMessageAt, line, listFiles, loadComments, loadGraph, openQuestions, overview, questions, queueList, queueText, userStop } from './graph.mjs';
 import { attachCheckDue, attachCheckHow, freshVersionHint, quietChat, screenHow, screenUp, updateHint } from './release.mjs';
 import { validate } from './report.mjs';
 import { rulesText } from './rules.mjs';
 import { obeyText, scorePublish, scoreText, slipAsk, slipsText, upsetWords } from './obey.mjs';
-import { asleep, chatCur, chatIds, chatSessions, projectFolder, sideBusy, sideLeads, wakeItems, wakeOn, watchHow, watchOk } from './chats.mjs';
+import { asleep, chatCur, chatIds, chatSessions, projectFolder, sideBusy, sideLeads, wakeItems, wakeOn, watchHow, watchOk, workOf } from './chats.mjs';
 import { lessonHint } from './setup.mjs';
 import { ideasToReview, reviewLine } from './plans.mjs';
 
@@ -277,25 +277,47 @@ const JOB_MEDIA = /https?:\/\/[^\s"'\\]+\.(?:mp4|mov|webm|png|jpe?g|webp|gif|wav
 const JOB_ID = /(?<![A-Za-z_])\\?"?(?:request_id|requestId|job_id|jobId|generation_id|generationId|task_id|taskId|prediction_id|run_id|id)\\?"?\s*[:=]\s*\\?"?([A-Za-z0-9][A-Za-z0-9_-]{5,})/;
 /** Запуск генерации командой: запрос с телом (POST, -d, --json, -F) к адресу сервиса, а не чтение.
  *  Цена, каталог моделей, баланс, история платежей, статус задания — чтение; grep/rg/cat по логам — тоже не запуск. */
-const GEN_BASH_READ = /\/(?:models?|pricing|prices?|billing|usage|balance|credits?|account|me|status|logs?|history|requests\/[^\s"'\/]+(?:\/status)?)(?:[\/?\s"']|$)/i;
+const GEN_BASH_READ = /\/(?:models?|pricing|prices?|billing|usage|balance|credits?|account|me|status|logs?|history|requests\/[^\s"'\/]+(?:\/status)?|blog|news|docs?|documentation|guides?|help|support|faq|learn|about|changelog|terms|legal|careers)(?:[\/?#\s"']|$)|\.(?:md|html?|txt|xml|pdf)(?:[?#\s"']|$)/i;
+// страницы сайта для чтения на своём поддомене: docs.…, blog.…
+const GEN_SITE_READ = /(?:docs?|blog|help|support|learn|status|news)\.$/i;
+// запрос, который что-то отправляет: POST, тело, форма
+const GEN_POST = /(?:-X\s*['"]?POST|--request\s+['"]?POST|\s-d\s|\s--data(?:-raw|-binary)?[\s=]|\s--json\s|\s-F\s|\s--form\s|\.post\(|method\s*[:=]\s*['"]POST)/i;
+// адрес отдан программе или скрипту: node gen.mjs --api fal.run, python3 gen.py, ./gen.sh
+const GEN_RUNNER = /^\s*(?:[A-Z_]\w*=\S*\s+)*(?:(?:\S*\/)?(?:node|npx|bunx?|deno|python[\d.]*|uv|ruby|php|bash|sh|zsh)\s|\S+\.(?:mjs|cjs|js|ts|py|sh|rb)\s|\.{1,2}\/\S+\s)/;
 const GEN_FAILED = /"(?:error|errors|detail)"\s*:\s*[{"\[]|\bHTTP\/[\d.]+\s+[45]\d\d\b|\b(?:insufficient|unauthori[sz]ed|forbidden|payment required|invalid api key|rate limit)/i;
 function bashGenStart(cmd) {
-  for (const part of String(cmd).split(/\n|&&|\|\||;|\|/)) {
+  // перенос строки «\» — та же команда: иначе строка с адресом осталась бы без своего curl и сошла за скрипт
+  // (журнал проекта с роликами, 22.12.2026: чтение страницы блога разбудило чат, пузырь job-watch-read)
+  // Текст, который кладут в файл (cat > x <<'E' … E), — не команда: адрес сервиса внутри него ничего не запускает
+  // (22.12.2026: сторож принял за генерацию правку этой самой проверки)
+  const whole = String(cmd)
+    .replace(/(^|[\n;&|])([ \t]*(?:cat|tee)\b[^\n]*<<-?[ \t]*['"]?(\w+)['"]?[^\n]*)\n[\s\S]*?\n[ \t]*\3(?=\n|$)/g, '$1$2')
+    .replace(/\\\r?\n/g, ' ');
+  for (const part of whole.split(/\n|&&|\|\||;|\|/)) {
     const m = GEN_HOSTS.exec(part);
     if (!m) continue;
-    if (/^\s*(?:grep|rg|ag|cat|less|head|tail|jq|sed|awk|find|ls|wc|echo|printf)\b/.test(part)) continue;
+    if (/^\s*(?:grep|rg|ag|cat|less|head|tail|jq|sed|awk|find|ls|wc|echo|printf|git|gh)\b/.test(part)) continue;
+    // команды самого Экрана: адрес сервиса — в названии задачи или отчёте
+    if (/\bscreen\.mjs\b|^\s*ekran-[\w-]+\s/.test(part)) continue;
     const url = part.slice(m.index).split(/[\s"']/)[0];
-    if (GEN_BASH_READ.test(url + ' ')) continue;
-    if (/(?:-X\s*['"]?POST|--request\s+['"]?POST|\s-d\s|\s--data(?:-raw|-binary)?[\s=]|\s--json\s|\s-F\s|\s--form\s|\.post\(|method\s*[:=]\s*['"]POST)/i.test(part) || GEN_INPUT.test(part)) return true;
-    // скрипт, которому адрес сервиса передан словом (node gen.mjs --api fal.run …): без чтения в адресе считаем запуском, как раньше
-    if (!/^\s*curl\b|\s\|\s*curl\b|\bcurl\s/.test(part)) return true;
+    if (GEN_BASH_READ.test(url + ' ') || GEN_SITE_READ.test(part.slice(0, m.index))) continue;
+    if (GEN_POST.test(part) || GEN_INPUT.test(part)) return true;
+    if (/\bcurl\s/.test(part)) continue;
+    // скрипт, которому адрес сервиса передан словом (node gen.mjs --api fal.run …), — запуск. Адрес просто назван
+    // (переменная, список для цикла, своя функция) — запуск, только если команда где-то отправляет данные
+    // («cut -d», «base64 -d» — не тело запроса)
+    const sends = whole.replace(/\b(?:cut|base64|paste|tr|date|sort|uniq)\s[^|;&\n]*/g, ' ');
+    if (GEN_RUNNER.test(part) || GEN_POST.test(sends) || GEN_INPUT.test(whole)) return true;
   }
   return false;
 }
+/** Запущенные генерации. Записи старше суток не считаются: раньше их убирал только следующий запуск, и чат, который больше
+ *  ничего не генерировал, днями помнил выдуманные (журнал проекта, 23–27.12.2026). */
 const loadJobs = () => {
   try {
     const v = JSON.parse(fs.readFileSync(F.jobs, 'utf8'));
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+    return Object.fromEntries(Object.entries(v).filter(([, j]) => !(Date.now() - Date.parse(j?.at) > 24 * 3_600_000)));
   } catch {
     return {};
   }
@@ -325,7 +347,6 @@ function jobNote(ev) {
     const name = bash ? '' : mcp[2];
     const t = Date.now();
     const all = loadJobs();
-    for (const [k, j] of Object.entries(all)) if (t - Date.parse(j.at) > 24 * 3_600_000) delete all[k];
     // 1) чат проверяет то, что уже запущено: тот же сервис, номер задания в вопросе или ответе (номера нет — любой «покажи/жди»)
     const sid = String(ev.session_id ?? '');
     const mine = Object.entries(all).filter(([, j]) => j.server === server && (j.id ? asked.includes(j.id) || (said.includes(j.id) && !GEN_TOOL.test(name)) : j.sid === sid && GEN_READ.test(name)));
@@ -360,7 +381,8 @@ function jobNote(ev) {
     const model = String(inp.model ?? inp.model_id ?? inp.modelId ?? '').trim();
     const what = `${bash ? server : `${server} ${name}`}${model ? ` (${model.slice(0, 40)})` : ''}${prompt ? ` «${prompt.slice(0, 60)}${prompt.length > 60 ? '…' : ''}»` : ''}`;
     const key = String(ev.tool_use_id || `j-${t.toString(36)}`);
-    all[key] = { sid, side: !!side, bubble: side ? chatCur(side) : currentBubble(loadGraph()), server, what, id, at: new Date(t).toISOString(), due: new Date(t + jobWait(`${name} ${cmd} ${asked}`)).toISOString() };
+    const g = loadGraph();
+    all[key] = { sid, side: !!side, bubble: workOf(sid, g) ?? (side ? chatCur(side) : currentBubble(g)), server, what, id, at: new Date(t).toISOString(), due: new Date(t + jobWait(`${name} ${cmd} ${asked}`)).toISOString() };
     saveJobs(all);
   } catch {
     /* хук не должен мешать работе */
@@ -922,7 +944,7 @@ function autosave(input) {
       // sid — в каком чате сказано: конец хода другого чата (расписание, отдельный чат) не держит чужое сообщение (проект студии, 13.12:
       // запуск сводки по расписанию остановили словами, которые в ту же минуту разбирал главный чат)
       const sid = String(input.session_id ?? process.env.CLAUDE_CODE_SESSION_ID ?? '');
-      const m = { id, at: now(), source: 'voice', text, auto: true, ...(pid ? { promptId: pid } : {}), ...(sid ? { sid } : {}) };
+      const m = { id, at: input.at ?? now(), source: 'voice', text, auto: true, ...(pid ? { promptId: pid } : {}), ...(sid ? { sid } : {}) };
       if (picked) m.attachments = [{ kind: 'image', note: Ts(`выделен элемент экрана: ${picked}${about ? `, пузырь ${about}` : ''}`, `selected screen element: ${picked}${about ? `, bubble ${about}` : ''}`) }];
       if (about) m.about = about;
       if (about && block) m.aboutBlock = block;
@@ -948,6 +970,82 @@ function autosave(input) {
     }
   } catch (e) {
     return Ts(`Экран: не удалось сохранить сообщение само (${e.message}) — сохрани командой screen message.`, `Ekran: could not save the message automatically (${e.message}) — save it with the screen message command.`);
+  }
+}
+
+/**
+ * Сообщение, которое хук не успел записать (пузырь wake-lost). Ноутбук только проснулся, хук «сообщение отправлено» не уложился
+ * в свои 10 секунд, приложение его оборвало — слова с телефона пропали молча. Журнал разговора их помнит: в конце хода
+ * сверяем последние слова человека с «Входящими» и дописываем пропущенное с его настоящим временем.
+ * Только явные слова человека (origin.kind = human), не старше двух часов; убранное командой drop-message не возвращаем.
+ */
+const DROPPED = path.join(DATA, 'attached.dropped.json');
+const LOST_FOR = 2 * 3600e3;
+const TAIL = 48 * 1024 * 1024;
+const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+function noteDropped(m) {
+  try {
+    write(DROPPED, [...[read(DROPPED, [])].flat(), { at: m.at, text: flat(m.text).slice(0, 400) }].slice(-20));
+  } catch {
+    /* не записали — в худшем случае сообщение вернётся ещё раз */
+  }
+}
+function saidInTranscript(file) {
+  const size = fs.statSync(file).size;
+  const from = Math.max(0, size - TAIL);
+  const buf = Buffer.alloc(size - from);
+  const fd = fs.openSync(file, 'r');
+  try {
+    fs.readSync(fd, buf, 0, buf.length, from);
+  } finally {
+    fs.closeSync(fd);
+  }
+  const out = [];
+  let end = buf.length;
+  while (end > 0 && out.length < 3) {
+    const start = buf.lastIndexOf(10, end - 1) + 1;
+    const line = buf.subarray(start, end);
+    end = start - 1;
+    if (!line.length || !line.includes('"kind":"human"')) continue;
+    let d;
+    try {
+      d = JSON.parse(line.toString('utf8'));
+    } catch {
+      continue; // первая строка куска может быть обрезана
+    }
+    if (d.isSidechain || d.isMeta) continue;
+    // сказанное посреди хода лежит вложением, начало хода — обычной записью
+    const q = d.attachment?.type === 'queued_command' && d.attachment.origin?.kind === 'human' ? d.attachment.prompt : null;
+    const c = q ?? (d.type === 'user' && d.origin?.kind === 'human' ? d.message?.content : null);
+    const text = Array.isArray(c) ? c.filter((x) => x?.type === 'text').map((x) => x.text).join('\n') : c;
+    if (typeof text === 'string' && d.timestamp) out.push({ at: d.timestamp, text, pid: d.promptId ?? null });
+  }
+  return out.reverse();
+}
+function saveLost(input) {
+  try {
+    if (process.env.SCREEN_AUTOSAVE === '0' || typeof input?.transcript_path !== 'string' || !fs.existsSync(input.transcript_path)) return [];
+    const said = saidInTranscript(input.transcript_path).filter((x) => Date.now() - Date.parse(x.at) < LOST_FOR);
+    if (!said.length) return [];
+    const numOf = (f) => parseInt(/^m-(\d+)\.json$/.exec(path.basename(f))?.[1] ?? '0', 10);
+    const have = listFiles(F.messages).sort((a, b) => numOf(b) - numOf(a)).slice(0, 40).map((f) => read(f, null)).filter(Boolean);
+    const dropped = [read(DROPPED, [])].flat();
+    const near = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) < 2 * 60e3;
+    const ids = [];
+    for (const x of said) {
+      // бриф отдельного чата — не просьба: его и хук не сохраняет
+      if (isNotice(x.text) || /^\s*\S*.*\bscreen(?:\.mjs)?["']? chat \S/.test(x.text.split('\n')[0])) continue;
+      const text = flat(hideSecrets(cleanPrompt(x.text).text));
+      if (!text) continue;
+      // записано хуком (то же время или тот же ход) либо внесено руками позже — тогда у сообщения нет номера хода
+      if (have.some((m) => flat(m.text) === text && ((x.pid && m.promptId === x.pid) || near(m.at, x.at) || (!m.promptId && Date.parse(m.at) >= Date.parse(x.at))))) continue;
+      if (dropped.some((d) => d.text === text.slice(0, 400) && near(d.at, x.at))) continue;
+      const id = /(m-\d+)/.exec(autosave({ prompt: x.text, prompt_id: x.pid ?? undefined, session_id: input.session_id, at: stamp(x.at) }))?.[1];
+      if (id) ids.push(id);
+    }
+    return ids;
+  } catch {
+    return []; // журнал не прочитался — конец хода это не держит
   }
 }
 
@@ -1063,6 +1161,8 @@ export {
   NOTICE_RE,
   isNotice,
   autosave,
+  noteDropped,
+  saveLost,
   noteTouched,
   helpersHint,
 };

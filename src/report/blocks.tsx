@@ -2,10 +2,12 @@ import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, typ
 import { motion } from 'motion/react';
 import type { Block, Bubble, Comment, Knob, MediaRef } from '../types';
 import { CompareBoard, isVideoSrc } from './CompareBoard';
+import { Pano } from './Pano';
 import { actions, useStore, useT } from '../store';
 import { answersOf, fmtTime, hash01, media } from '../lib';
 import { Icon } from '../ui/Icon';
 import { Viewer } from '../ui/Viewer';
+import { MarkPlace, PEN_EVENT } from './Marker';
 import { Persona, type Mood } from '../ui/Persona';
 import { PlayFrame } from '../ui/PlayFrame';
 import { AudioPlayer } from './AudioPlayer';
@@ -270,12 +272,28 @@ function Text({ md }: { md: string }) {
 /* ───────────── галерея ───────────── */
 
 /** Просмотр картинки во весь экран — общий просмотрщик (приближается щипком, колесом и двойным щелчком). Один и тот же в отчёте, у виджета на графе и в окне «Медиа». */
-export function Lightbox({ items, index, onIndex }: { items: MediaRef[]; index: number | null; onIndex: (i: number | null) => void }) {
-  return <Viewer items={items} index={index} onIndex={onIndex} />;
+export function Lightbox({ items, index, onIndex, pen }: { items: MediaRef[]; index: number | null; onIndex: (i: number | null) => void; pen?: boolean }) {
+  return <Viewer items={items} index={index} onIndex={onIndex} pen={pen} />;
 }
 
 function Gallery({ b }: { b: Extract<Block, { type: 'gallery' }> }) {
   const [zoom, setZoom] = useState<number | null>(null);
+  // «Обвести» из меню правой кнопки: картинка раскрывается уже с маркером в руке
+  const [pen, setPen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const onPen = (e: Event) => {
+      const i = Array.from(el.children).findIndex((x) => x.contains(e.target as Node));
+      if (i < 0) return;
+      e.stopPropagation();
+      setPen(true);
+      setZoom(i);
+    };
+    el.addEventListener(PEN_EVENT, onPen);
+    return () => el.removeEventListener(PEN_EVENT, onPen);
+  }, []);
   // незнакомый вид (в старых отчётах мог быть выдуманный) показываем как обычный, а не картинками одна под другой
   const layout = b.layout && ['hero', 'grid', 'strip', 'float'].includes(b.layout) ? b.layout : b.items.length === 1 ? 'hero' : 'grid';
   // Лента: видно, что её можно листать, — края тают, а под мышкой появляются стрелки (30.11). Раньше полоса прокрутки была
@@ -303,14 +321,22 @@ function Gallery({ b }: { b: Extract<Block, { type: 'gallery' }> }) {
   }, [layout, b.items.length]);
   const page = (dir: 1 | -1) => strip.current?.scrollBy({ left: dir * strip.current.clientWidth * 0.8, behavior: 'smooth' });
   const body = (
-      <div ref={layout === 'strip' ? strip : undefined} className={`b-gallery b-gallery-${layout}`} data-n={b.items.length}>
+      <div
+        ref={(el) => {
+          wrap.current = el;
+          strip.current = layout === 'strip' ? el : null;
+        }}
+        className={`b-gallery b-gallery-${layout}`}
+        data-n={b.items.length}
+        data-pen=""
+      >
         {b.items.map((it, i) => (
           // Видео в галерее — тот же плеер, что у отдельного видео: без звука, без автозапуска, с рабочим «на весь экран».
           // Нажатие на него не открывает просмотр кадра — иначе не попасть по кнопкам плеера.
           <figure
             key={it.src}
             className={isVideoSrc(it.src) ? 'is-video' : undefined}
-            onClick={isVideoSrc(it.src) ? undefined : () => setZoom(i)}
+            onClick={isVideoSrc(it.src) ? undefined : () => (setPen(false), setZoom(i))}
             // «плавают»: у каждой картинки своя величина и свой ход — по её имени, чтобы при обновлении не прыгали
             style={layout === 'float' ? ({ '--w': Math.round(150 + hash01(it.src) * 110), '--d': hash01(`${it.src}d`).toFixed(2), '--r': (hash01(`${it.src}r`) * 2.4 - 1.2).toFixed(2), '--x': Math.round(hash01(`${it.src}x`) * 14 - 7) } as CSSProperties) : undefined}
           >
@@ -353,7 +379,7 @@ function Gallery({ b }: { b: Extract<Block, { type: 'gallery' }> }) {
       ) : (
         body
       )}
-      <Lightbox items={b.items} index={zoom} onIndex={setZoom} />
+      <Lightbox items={b.items} index={zoom} onIndex={setZoom} pen={pen} />
     </>
   );
 }
@@ -1126,7 +1152,16 @@ function Tune({ b, bubbleId }: { b: Extract<Block, { type: 'tune' }>; bubbleId: 
   );
 }
 
-export function BlockView({ block, bubbleId, comments }: { block: Block; bubbleId: string; comments: Comment[] }) {
+export function BlockView(p: { block: Block; bubbleId: string; comments: Comment[] }) {
+  const place = useMemo(() => ({ bubbleId: p.bubbleId, blockId: p.block.id }), [p.bubbleId, p.block.id]);
+  return (
+    <MarkPlace.Provider value={place}>
+      <BlockBody {...p} />
+    </MarkPlace.Provider>
+  );
+}
+
+function BlockBody({ block, bubbleId, comments }: { block: Block; bubbleId: string; comments: Comment[] }) {
   switch (block.type) {
     case 'text':
       return <Text md={block.md} />;
@@ -1145,8 +1180,10 @@ export function BlockView({ block, bubbleId, comments }: { block: Block; bubbleI
     case 'compare': {
       // Всегда доска сравнения (решение 21D): простой шторки больше нет. Старое «до / после» — те же две картинки на доске.
       const list = block.items?.length ? block.items : [block.before, block.after].flatMap((x, k) => (x?.src ? [{ ...x, label: x.label ?? (document.documentElement.lang === 'en' ? (k ? 'After' : 'Before') : k ? 'Стало' : 'Было') }] : []));
-      return list.length >= 2 ? <CompareBoard items={list} caption={block.caption} focus={block.focus} /> : null;
+      return list.length >= 2 ? <CompareBoard items={list} caption={block.caption} focus={block.focus} by={block.by} /> : null;
     }
+    case 'pano':
+      return Array.isArray(block.items) && block.items.length ? <Pano items={block.items} caption={block.caption} look={block.look} /> : null;
     case 'gallery':
       return <Gallery b={block} />;
     case 'video':

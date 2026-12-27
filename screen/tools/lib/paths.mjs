@@ -43,6 +43,7 @@ const F = {
   pause: path.join(DATA, 'attached.pause.json'),
   /** Внешние генерации (Higgsfield, fal, Venice…), которые чат запустил и ещё не проверил (пузырь ext-jobs). */
   jobs: path.join(DATA, 'attached.jobs.json'),
+  lastWork: path.join(DATA, 'attached.lastwork.json'),
   /** Уход за идеями (решение 293): когда старели и когда была карточка недели, какие идеи в ней были, какие пары «не повтор». */
   ideas: path.join(DATA, 'attached.ideas.json'),
   /** Подсказка на каждое сообщение: какие повторяющиеся куски и на каком сообщении она показала в последний раз (ревизия 02.12.2026). */

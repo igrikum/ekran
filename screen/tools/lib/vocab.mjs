@@ -24,7 +24,7 @@ const TOPIC_HUES = [266, 345, 178, 302, 208, 140, 236, 22, 50];
 // Чистый золотой (80–92) и салатовый (118+) пропускаем — пользователь выбрал набор с золотым (решение 181).
 const cleanHue = (h) => (h > 59 && h < 80 ? 55 : h > 92 && h < 118 ? 120 : Math.round(h));
 const freeHue = (g) => TOPIC_HUES.find((h) => !(g.topics ?? []).some((t) => t.hue === h)) ?? cleanHue(((g.topics ?? []).length * 47) % 360);
-const BLOCKS = ['text', 'answer', 'compare', 'gallery', 'video', 'audio', 'timeline', 'diagram', 'table', 'stats', 'chart', 'sources', 'files', 'diff', 'wasnow', 'checklist', 'needs', 'persona', 'art', 'tune', 'play', 'live', 'piece', 'projects'];
+const BLOCKS = ['text', 'answer', 'compare', 'pano', 'gallery', 'video', 'audio', 'timeline', 'diagram', 'table', 'stats', 'chart', 'sources', 'files', 'diff', 'wasnow', 'checklist', 'needs', 'persona', 'art', 'tune', 'play', 'live', 'piece', 'projects'];
 const FORMS = ['visual', 'process', 'choice', 'research', 'fix', 'numbers', 'answer', 'summary'];
 // Шаблон каждой формы (решение 327): во всех проектах отчёт одной формы раскладывается одинаково.
 // lead — часть, с которой отчёт начинается; need — без неё новый отчёт этой формы не записывается (её может дать только Claude);
@@ -33,7 +33,7 @@ const FORMS = ['visual', 'process', 'choice', 'research', 'fix', 'numbers', 'ans
 // проверка «готово» требуют рисунок, а шаблон ставил первой таблицу или было/стало — и отчёт спорил сам с собой (пузырь patch-hunt).
 const TEMPLATES = {
   // projects — живой список моих проектов с Экраном (пузырь projects-widget): сама вещь, как кусок Экрана
-  visual: { lead: ['compare', 'gallery', 'video', 'image', 'art', 'piece', 'play', 'projects'], more: ['files', 'diff'] },
+  visual: { lead: ['compare', 'pano', 'gallery', 'video', 'image', 'art', 'piece', 'play', 'projects'], more: ['files', 'diff'] },
   process: { lead: ['art', 'piece', 'play', 'timeline', 'diagram'], more: ['files'] },
   // выбор — таблица вариантов или вопрос с кнопками; программа сама пишет такие отчёты и без них (черновик кандидата в скилл) — не отказываем
   choice: { lead: ['art', 'piece', 'play', 'table'], more: [] },
@@ -41,7 +41,7 @@ const TEMPLATES = {
   fix: { lead: ['art', 'piece', 'play', 'wasnow'], need: ['wasnow'], more: ['diff', 'files'] },
   numbers: { lead: ['chart', 'stats'], more: ['files'] },
   answer: { lead: ['answer'], more: [] },
-  summary: { lead: ['gallery', 'video', 'compare', 'art', 'piece', 'play', 'stats'], more: ['timeline', 'files', 'diff'] },
+  summary: { lead: ['gallery', 'video', 'compare', 'pano', 'art', 'piece', 'play', 'stats'], more: ['timeline', 'files', 'diff'] },
 };
 // форма по частям отчёта: когда Claude её не назвал или назвал не ту (отказ стоит целого шага)
 const formOf = (blocks) => {
@@ -50,7 +50,7 @@ const formOf = (blocks) => {
   if (has('wasnow')) return 'fix';
   if (has('sources')) return 'research';
   if ((blocks ?? []).some((b) => b.type === 'table' && (b.pick != null || b.verdict))) return 'choice';
-  if (has('compare', 'gallery', 'video', 'image')) return 'visual';
+  if (has('compare', 'pano', 'gallery', 'video', 'image')) return 'visual';
   if (has('chart', 'stats')) return 'numbers';
   if (has('timeline', 'diagram')) return 'process';
   return null;

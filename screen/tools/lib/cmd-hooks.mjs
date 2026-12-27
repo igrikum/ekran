@@ -8,14 +8,15 @@ import { spawn, spawnSync } from 'node:child_process';
 import { noteSkillUse } from '../skills.mjs';
 import { acquire } from '../safety.mjs';
 import { DATA, F, SELF } from './paths.mjs';
-import { AGY, asCmd, emit, fail, now, read, stdin, T, Ts, when, write } from './core.mjs';
+import { AGY, asCmd, emit, fail, now, read, stdin, sweepTmp, T, Ts, when, write } from './core.mjs';
 import { answerHow, bypassedQuestions, bypassHow, commentLine, leftUnanswered, listFiles, loadComments, loadGraph, overview, queueList, userHeld, userLeft } from './graph.mjs';
+import { framesIn, saidName } from '../frame-names.mjs';
 import { attachCheckDue, attachCheckHow, screenHow, screenUp, selfcheckRun } from './release.mjs';
-import { autosave, clearPause, currentBubble, foreignWork, healLater, IDLE_MIN, isNotice, jobNote, laterClash, loadPauses, noteTouched, nowPhrase, pauseLines, primeText, pulseText, resetFromText, resetFromUsage, resetIdle, retiredChat, spendAlarm, staleWorking, whenRu, wokeHelper } from './hooks.mjs';
+import { autosave, saveLost, clearPause, currentBubble, foreignWork, healLater, IDLE_MIN, isNotice, jobNote, laterClash, loadPauses, noteTouched, nowPhrase, pauseLines, primeText, pulseText, resetFromText, resetFromUsage, resetIdle, retiredChat, spendAlarm, staleWorking, whenRu, wokeHelper } from './hooks.mjs';
 import { validate } from './report.mjs';
 import { askGate, dataGate, ironGate, trashGate } from './rules.mjs';
 import { obeyHome, scoreAlarms, scorePublish, SKILLS_USED, slipReason, slipsPending, usageNote } from './obey.mjs';
-import { BEAT, chatCur, chatFromBrief, chatIds, compactNote, isClick, noteSideStart, QUEUE_WAKE_SEC, queueNudge, rewakeHook, saveSide, saveWatch, sideAlive, sideBeat, sideBusy, sideCovered, sideLeads, sideState, sideTurn, wakeItems, wakeOn, watchAlive, watchFile, watchHow, watchOk } from './chats.mjs';
+import { BEAT, chatCur, chatFromBrief, chatIds, compactNote, isClick, noteSideStart, QUEUE_WAKE_SEC, queueNudge, rewakeHook, saveSide, saveWatch, sideAlive, sideBeat, sideBusy, sideCovered, sideLeads, sideState, sideTurn, takeWoken, wakeItems, wakeOn, watchAlive, watchFile, watchHow, watchOk } from './chats.mjs';
 import { newsApply, newsKick, newsLine, newsState } from './news.mjs';
 import { remindTick, tidyIdeas, tidyText } from './plans.mjs';
 
@@ -29,6 +30,8 @@ export const hooksCommands = {
       const ids = (l) => l.map((b) => b.id);
       return console.log(JSON.stringify({ answered: ids(o.answered), waiting: ids(o.waiting), working: ids(o.working), ready: ids(o.ready), held: o.held.map((x) => ({ id: x.b.id, by: ids(x.by) })), queue: queueList(o.g).map((x) => ({ id: x.b.id, n: x.n, waits: x.waits })), parked: userHeld(o.g).map((x) => ({ id: x.b.id, stop: x.stop.id })), unread: o.unread.map((c) => c.id), nudge: queueNudge()[0]?.bubble ?? null }));
     }
+    // недописанные файлы от оборванной записи раньше убирал только screen doctor, и в проекте они лежали днями (пузырь release-73)
+    sweepTmp(10 * 60e3);
     // уход за идеями (решение 293): старые — на Изнанку, ответы карточки недели — в дело, раз в неделю — новая карточка
     let tidy = '';
     try {
@@ -112,6 +115,9 @@ export const hooksCommands = {
         return;
       }
     }
+    // назвал кадр прямо в чате («на кадре 2-148…»): имя переводит программа, искать кадр глазами не нужно (пузырь frame-names)
+    const named = opt.hook ? framesIn(input.prompt).slice(0, 4).map(saidName) : [];
+    if (named.length) saved += Ts(`\nЭкран: назван кадр ${named.join(', ')} — это кадр из плеера (номер или время с кадрами). Файл, секунда и снимок: screen frame <пузырь с роликом> ${named[0]}`, `\nEkran: frame ${named.join(', ')} is a frame in the player (its number or its time with frames). File, second and picture: screen frame <bubble with the video> ${named[0]}`);
     // ход начался: пока он идёт, экран честно пишет «Claude уже берётся», даже если сторож между событиями не запущен
     if (opt.hook && !sideTurn(input)) saveWatch({ turn: new Date().toISOString() });
     else if (opt.hook) saveSide(input?.session_id || process.env.CLAUDE_CODE_SESSION_ID, { turn: new Date().toISOString() });
@@ -385,7 +391,7 @@ export const hooksCommands = {
       } catch {
         /* не прочлось — забудем, разбудим ещё раз */
       }
-      save({ fired: [...new Set([...items.map((i) => i.key), ...[...fired].filter((k) => queued.has(k))])], woke: new Date().toISOString() });
+      save({ fired: [...new Set([...items.map((i) => i.key), ...[...fired].filter((k) => queued.has(k))])], woke: new Date().toISOString(), ...(rewake ? { firstStop: { sid } } : {}) });
       // пачка: несколько действий — одним ходом, по порядку, как он их делал
       const nClicks = fresh.filter(isClick).length;
       const many = nClicks > 1 ? Ts(` — ${nClicks} действий подряд, разбери все одним ходом`, ` — ${nClicks} actions in a row, handle them all in one turn`) : '';
@@ -824,23 +830,27 @@ export const hooksCommands = {
     }
     const sid = input.session_id || process.env.CLAUDE_CODE_SESSION_ID || '';
     const mineChat = Array.isArray(chats) ? chats.find((c) => c.session === sid) : null;
+    // вторая ли это попытка кончить ход: ход, который начал сторож, приложение помечает так же, но попытка в нём первая
+    const again = !takeWoken(sid, !!mineChat) && input.stop_hook_active === true;
+    // хук «сообщение отправлено» не успел (ноутбук только проснулся) — слова человека берём из журнала разговора (пузырь wake-lost)
+    const lost = new Set(saveLost({ ...input, session_id: sid }));
     // бывший отдельный чат: чужая очередь и чужие вопросы — не его; проверяем только целость данных
     if (!mineChat && retiredChat(sid)) {
       const v0 = validate();
-      if (v0.problems.length && input.stop_hook_active !== true) console.log(JSON.stringify({ decision: 'block', reason: Ts(`Данные экрана повреждены (${v0.problems.length}):\n  ${v0.problems.slice(0, 8).join('\n  ')}`, `The screen data is damaged (${v0.problems.length}):\n  ${v0.problems.slice(0, 8).join('\n  ')}`) }));
+      if (v0.problems.length && !again) console.log(JSON.stringify({ decision: 'block', reason: Ts(`Данные экрана повреждены (${v0.problems.length}):\n  ${v0.problems.slice(0, 8).join('\n  ')}`, `The screen data is damaged (${v0.problems.length}):\n  ${v0.problems.slice(0, 8).join('\n  ')}`) }));
       return;
     }
     if (mineChat) {
       // ход отдельного чата кончился: его сторож может будить (пока ход шёл, он ждал)
       saveSide(sid, { turn: null });
       const v0 = validate();
-      if (v0.problems.length && input.stop_hook_active !== true) {
+      if (v0.problems.length && !again) {
         console.log(JSON.stringify({ decision: 'block', reason: Ts(`Данные экрана повреждены (${v0.problems.length}):\n  ${v0.problems.slice(0, 8).join('\n  ')}`, `The screen data is damaged (${v0.problems.length}):\n  ${v0.problems.slice(0, 8).join('\n  ')}`) }));
         return;
       }
       // жалоба пользователя в этом чате или «Доделать» его пузырю — сначала запись в журнал ошибок (пузырь anger-watch)
       const sp0 = v0.problems.length ? [] : slipsPending({ sid, only: new Set(chatIds(mineChat)) });
-      if (sp0.length && input.stop_hook_active !== true) return console.log(JSON.stringify({ decision: 'block', reason: asCmd(slipReason(sp0)) }));
+      if (sp0.length && !again) return console.log(JSON.stringify({ decision: 'block', reason: asCmd(slipReason(sp0)) }));
       // отдельный чат кончил ход, а его задача «в работе»: на экране бежит кольцо, хотя чат молчит (пузырь stale-work)
       // его помощники ещё трудятся (в фоне) — задача «в работе» по праву, как у главного чата (проект студии, 13.12: чат запустил
       // двух помощников искать дизайнеров, и конец хода тут же велел снять «в работе»)
@@ -851,7 +861,7 @@ export const hooksCommands = {
       ]);
       const own = v0.problems.length ? null : loadGraph().bubbles.find((b) => chatIds(mineChat).includes(b.id) && !b.archived && b.status === 'working' && !b.autopilot?.on && !helped.has(b.id));
       if (own && process.env.SCREEN_IDLE_WORK !== '0') {
-        if (input.stop_hook_active !== true)
+        if (!again)
           return console.log(JSON.stringify({ decision: 'block', reason: asCmd(Ts(`Ход кончается, а твоя задача ${own.id} «${own.title}» осталась «в работе»: на экране бежит кольцо, хотя ты молчишь. Сделал — screen status ${own.id} done (с отчётом). Нужен ответ пользователя — waiting с вопросом. Ждёшь другой чат, генерацию или фоновую работу — screen status ${own.id} new --waits "что ждём": сторож не будет гонять тебя по кругу. Отложил — screen status ${own.id} new.`, `The turn is ending, but your task ${own.id} "${own.title}" is still "in progress": its ring runs on the screen while you are silent. Finished — screen status ${own.id} done (with a report). The user's answer is needed — waiting with a question. Waiting for another chat, a generation or background work — screen status ${own.id} new --waits "what for": the watcher will not wake you in circles. Put aside — screen status ${own.id} new.`)) }));
         const release = acquire(DATA, 'конец хода', 3000);
         try {
@@ -881,7 +891,7 @@ export const hooksCommands = {
     }
     // Второй раз подряд ход не блокируем — защита от зацикливания. Но и молча не пропускаем:
     // всё, что осталось несделанным, пользователь увидит строкой в чате.
-    const second = input.stop_hook_active === true;
+    const second = again;
     const v = validate();
     const reasons = [];
     if (v.problems.length) reasons.push(Ts(`Данные экрана повреждены (${v.problems.length}):\n  ${v.problems.slice(0, 8).join('\n  ')}\nИсправь командами screen и проверь: node screen/tools/screen.mjs check`, `The screen data is damaged (${v.problems.length}):\n  ${v.problems.slice(0, 8).join('\n  ')}\nFix it with screen commands and check: node screen/tools/screen.mjs check`));
@@ -920,7 +930,7 @@ export const hooksCommands = {
         // (закрыт, упал), и напоминаем любому. У старых записей номера чата нет
         .filter((m) => !m.sid || !sid || m.sid === sid || m.via === 'screen' || Date.now() - +new Date(m.at) > 30 * 60e3);
       if (loose.length)
-        reasons.push(Ts(`${loose.every((m) => m.remind) ? 'Твои напоминания себе (поставил Claude, не пользователь) сработали' : 'Сообщения пользователя сохранены'}, но не разобраны на пузыри (${loose.length}): ${loose.map((m) => `${m.id}${m.remind && !loose.every((x) => x.remind) ? ' (твоё напоминание)' : ''} «${m.text.slice(0, 60).replace(/\s+/g, ' ')}…»`).join('; ')}. Привяжи: screen fragment <id> <пузырь> --quote "…" — или screen nobubble <id> "почему".`, `${loose.every((m) => m.remind) ? 'Your own reminders (set by Claude, not the user) went off' : "The user's messages are saved"} but not sorted into bubbles (${loose.length}): ${loose.map((m) => `${m.id}${m.remind && !loose.every((x) => x.remind) ? ' (your reminder)' : ''} "${m.text.slice(0, 60).replace(/\s+/g, ' ')}…"`).join('; ')}. Link them: screen fragment <id> <bubble> --quote "…" — or screen nobubble <id> "why".`));
+        reasons.push(Ts(`${loose.every((m) => m.remind) ? 'Твои напоминания себе (поставил Claude, не пользователь) сработали' : 'Сообщения пользователя сохранены'}, но не разобраны на пузыри (${loose.length}): ${loose.map((m) => `${m.id}${m.remind && !loose.every((x) => x.remind) ? ' (твоё напоминание)' : lost.has(m.id) ? ' (хук не успел его записать, взято из журнала разговора)' : ''} «${m.text.slice(0, 60).replace(/\s+/g, ' ')}…»`).join('; ')}. Привяжи: screen fragment <id> <пузырь> --quote "…" — или screen nobubble <id> "почему".`, `${loose.every((m) => m.remind) ? 'Your own reminders (set by Claude, not the user) went off' : "The user's messages are saved"} but not sorted into bubbles (${loose.length}): ${loose.map((m) => `${m.id}${m.remind && !loose.every((x) => x.remind) ? ' (your reminder)' : lost.has(m.id) ? ' (the hook ran out of time, taken from the conversation log)' : ''} "${m.text.slice(0, 60).replace(/\s+/g, ' ')}…"`).join('; ')}. Link them: screen fragment <id> <bubble> --quote "…" — or screen nobubble <id> "why".`));
     }
     // пользователь недоволен («опять», «Доделать») — ход не кончается, пока ошибка не названа и не записана (пузырь anger-watch)
     if (!v.problems.length) {
@@ -1026,7 +1036,7 @@ export const hooksCommands = {
     // Раньше весь текст резался по 500 знаков, и последние причины (например, «сторож не запущен») пропадали.
     if (second) {
       // конец хода со второй попытки, а несделанное осталось — знак непослушания, идёт в счёт (пузырь obey-score)
-      usageNote('stop2');
+      usageNote('stop-again');
       scorePublish();
       const brief = reasons.map((r) => r.replace(/\s+/g, ' ').split(/(?<=[^.]\.)\s/)[0].replace(/\.$/, ''));
       return console.log(JSON.stringify({ systemMessage: asCmd(Ts(`Экран: Claude закончил ход, но осталось несделанное — ${brief.join('; ').slice(0, 900)}`, `Ekran: Claude ended the turn, but some things are left undone — ${brief.join('; ').slice(0, 900)}`)) }));

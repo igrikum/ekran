@@ -7,7 +7,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { SCHEMA, backupRoot, backupsSize, dataVersion, listBackups, lockInfo, restoreBackup, snapshot } from '../safety.mjs';
 import { DATA, F, ROOT, URL_BASE } from './paths.mjs';
-import { defaultLang, fail, need, now, read, screenLang, T, Ts, when, write } from './core.mjs';
+import { defaultLang, fail, need, now, read, screenLang, sweepTmp, T, Ts, when, write } from './core.mjs';
 import { cleanHue, DEFAULT_CATEGORIES, KINDS, STATUS } from './vocab.mjs';
 import { loadGraph } from './graph.mjs';
 import { MARK, ourHooks, whatsNew } from './release.mjs';
@@ -135,6 +135,7 @@ export const setupCommands = {
   perm [clear]                 чат ждёт разрешения: плашка на экране (ставит хук Notification, снимает следующее действие)
   now [clear]                  что Claude делает прямо сейчас (строка под пузырём в работе); clear — убрать
   chat <пузырь> [--title …] | off | list   отдельный чат ведёт пузырь: значок и своя строка на экране (первой командой в отдельном чате)
+  chat main                    этот чат — главный: вернуть ему сигналы после ошибочного chat или chat off
   chat link <пузырь> <local_…> [--title …] | forget <local_…>   главный чат запомнил отдельный чат пузыря (уберёт его в архив, когда пузырь примут) или забыл
   helper list | clear          помощники Claude, которые сейчас работают (значок на пузыре); clear — если значок завис
   upgrade [архив.zip | --github] [--force]   копия у друга: обновиться из нового архива или сразу с GitHub (--github). Сам ставит только архив из папки экрана; найденные в «Загрузках» и на столе показывает списком. Старую или ту же версию — только с --force
@@ -144,7 +145,8 @@ export const setupCommands = {
   pause <проект> --forget      убрать из общего списка экранов удалённый проект (его папки больше нет)
   serve                        запустить экран подключённого проекта из терминала (как кнопка в панели)
   guide [widget|all]           правила Экрана для чата подключённого проекта (о виджете — guide widget)
-  media <файл> [--as имя]      положить картинку, видео или звук в данные экрана (клоном, большой — жёсткой ссылкой; размер не ограничен, не сжимай) и получить имя для отчёта
+  media <файл> [--as имя] [--replace]   положить картинку, видео или звук в данные экрана (клоном, большой — жёсткой ссылкой; размер не ограничен, не сжимай) и получить имя для отчёта; --replace — новая версия файла, который уже стоит в отчётах
+  frame <пузырь> <кадр>        кадр, который назвал пользователь (148 или 2-148 — ролик 2): файл, секунда и снимок
   media --back [имя]           вернуть файлы отчётов, убранные из media руками, из их исходников
   compact [--days 14] [--dry]   пузыри, которые лежат на Изнанке дольше N дней, уезжают в archive.json
   pulse, stop-check            для хуков Claude Code (.claude/settings.json)
@@ -274,15 +276,7 @@ export const setupCommands = {
     if (graphLost()) out.push(`✗ ${LOST()}`);
     ok(ver != null, ver != null ? `данные есть, версия ${ver}; программа понимает версию ${SCHEMA}` : graphLost() ? 'главного файла нет' : 'данных нет (screen init)');
     // недописанные файлы от оборванной записи старше минуты никому не нужны — убираем
-    let swept = 0;
-    for (const d of [DATA, F.messages, F.reports])
-      for (const f of fs.existsSync(d) ? fs.readdirSync(d).filter((x) => x.endsWith('.tmp')) : []) {
-        try {
-          if (Date.now() - fs.statSync(path.join(d, f)).mtimeMs > 60000) (fs.rmSync(path.join(d, f), { force: true }), swept++);
-        } catch {
-          /* файл уже убран */
-        }
-      }
+    const swept = sweepTmp(60000);
     if (swept) out.push(`✓ убрал недописанные файлы от оборванной записи: ${swept}`);
     {
       let hl = null;

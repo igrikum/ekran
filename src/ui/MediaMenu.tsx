@@ -6,6 +6,8 @@ import { openPic } from '../views/Pics';
 import { Icon } from './Icon';
 import { CompareBoard } from '../report/CompareBoard';
 import { AudioPlayer } from '../report/AudioPlayer';
+import { canMark, clockOf, markFrame } from '../report/mediaControls';
+import { callPen, canPen } from '../report/Marker';
 import './overlays.css';
 
 /**
@@ -16,7 +18,7 @@ import './overlays.css';
  * Alt + правая кнопка — тоже обычное меню: вдруг нужно именно оно.
  */
 
-type Hit = { name: string; kind: 'video' | 'image' | 'audio'; x: number; y: number; video: HTMLVideoElement | null; bubble: string | null };
+type Hit = { name: string; kind: 'video' | 'image' | 'audio'; x: number; y: number; video: HTMLVideoElement | null; bubble: string | null; /** сам элемент: ему говорят «обвести» */ el: HTMLElement };
 
 /** Имя файла в медиа по адресу элемента; null — не наш файл. */
 export function mediaNameOf(url: string | null | undefined): string | null {
@@ -43,7 +45,7 @@ function hitAt(target: EventTarget | null, x: number, y: number): Hit | null {
   if (el.closest('.audiop-transcript, .audiop-caption')) return null;
   let media = el.closest<HTMLElement>('img, video, audio');
   if (!media) {
-    const host = el.closest<HTMLElement>('.videop, .audiop, .cmp-tile, .pic-frame, .shelf-pic, .vw-thumb');
+    const host = el.closest<HTMLElement>('.videop, .audiop, .cmp-tile, .pic-frame, .shelf-pic, .vw-thumb, .vw-stage');
     media = host?.querySelector<HTMLElement>('video, audio, img') ?? null;
   }
   if (!media) return null;
@@ -56,7 +58,7 @@ function hitAt(target: EventTarget | null, x: number, y: number): Hit | null {
   // «Перейти к месту в отчёте» — только снаружи отчёта: в окне «Медиа» и в виджете
   const inReport = !!el.closest('.sheet-wrap');
   const bubble = inReport ? null : (el.closest<HTMLElement>('[data-bubble]')?.dataset.bubble ?? el.closest<HTMLElement>('.shelf[data-id]')?.dataset.id ?? null);
-  return { name, kind: media instanceof HTMLAudioElement || AUDIO.test(name) ? 'audio' : VIDEO.test(name) ? 'video' : 'image', x, y, video, bubble };
+  return { name, kind: media instanceof HTMLAudioElement || AUDIO.test(name) ? 'audio' : VIDEO.test(name) ? 'video' : 'image', x, y, video, bubble, el: media };
 }
 
 const post = async (url: string, body: unknown) => {
@@ -205,6 +207,29 @@ export function MediaMenu() {
     <>
       {hit && (
         <Menu x={hit.x} y={hit.y} onClose={close} title={baseName(name)}>
+          {v && canMark(v) && (
+            <button
+              onClick={() => {
+                close();
+                markFrame(v, baseName(name));
+              }}
+            >
+              <Icon name="comment" size={16} />
+              {t(`Пометка к ${clockOf(v)}`, `Note at ${clockOf(v)}`)}
+            </button>
+          )}
+          {hit.kind !== 'audio' && canPen(hit.el) && (
+            <button
+              onClick={() => {
+                close();
+                callPen(hit.el);
+              }}
+            >
+              <Icon name="pen" size={16} />
+              {hit.kind === 'video' ? t('Обвести на кадре', 'Circle on the frame') : t('Обвести на картинке', 'Circle on the picture')}
+            </button>
+          )}
+          {((v && canMark(v)) || (hit.kind !== 'audio' && canPen(hit.el))) && <hr />}
           {local && !shot && (
             <button onClick={reveal}>
               <Icon name="file" size={16} />

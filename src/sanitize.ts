@@ -71,6 +71,7 @@ export function cleanSnapshot(raw: unknown): { data: Snapshot; fixed: number } {
       case 'checklist':
         return { ...base, items: keep<any>(arr(b.items), isObj).map((it: any) => ({ ...it, text: str(it.text), note: opt(it.note), done: !!it.done })) };
       case 'gallery':
+      case 'pano':
         return { ...base, items: keep<any>(arr(b.items), (it) => isObj(it) && typeof it.src === 'string') };
       case 'table':
         return { ...base, columns: arr(b.columns).map((c) => str(c)), rows: keep<any>(arr(b.rows), Array.isArray).map((r: any[]) => r.map((c) => str(c))) };

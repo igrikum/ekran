@@ -28,8 +28,17 @@
 
 /* маленькое видео в ленте: только «раскрыть» в углу */
 .videop-open { position: absolute; top: 8px; right: 8px; z-index: 2; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: rgba(20, 22, 30, 0.45); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); opacity: 0; transition: opacity 0.15s, transform 0.3s var(--spring); }
+.videop-open.is-mark { right: 44px; }
 .videop:hover .videop-open, .videop-open:focus-visible { opacity: 1; }
 .videop-open:hover { transform: scale(1.1); }
+
+/* имя кадра: видно, пока ролик стоит; маленькое стекло, как подписи на доске сравнения */
+.videop-frame { position: absolute; left: 12px; top: 12px; z-index: 2; height: 28px; padding: 0 11px; border-radius: 14px; display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 550; line-height: 1; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, 0.86); background: rgba(18, 20, 28, 0.5); -webkit-backdrop-filter: blur(12px) saturate(1.4); backdrop-filter: blur(12px) saturate(1.4); box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.18); -webkit-user-select: text; user-select: text; }
+.videop-frame b { font-weight: 720; color: #fff; }
+button.videop-frame { cursor: pointer; transition: background 0.2s var(--ease); }
+button.videop-frame:hover { background: rgba(18, 20, 28, 0.78); }
+.videop.is-tile .videop-frame { left: 8px; top: 8px; height: 24px; padding: 0 9px; border-radius: 12px; font-size: 11.5px; }
+.videop[data-full] .videop-frame { left: 20px; top: 20px; height: 32px; padding: 0 13px; border-radius: 16px; font-size: 14px; }
 
 /* пульт поверх видео */
 .videop-ui {
@@ -47,7 +56,12 @@
 /* маленькое видео в пузыре: тонкий пульт снизу — полоса времени, пауза, время, звук; «раскрыть» остаётся в углу */
 .videop.is-tile .videop-ui { padding: 24px 8px 2px; border-bottom-left-radius: inherit; border-bottom-right-radius: inherit; }
 .videop.is-tile.is-started .videop-big { display: none; }
-@container (max-width: 230px) { .videop-ui .audiop-time { display: none; } }
+/* узкое вертикальное видео: с «Пометкой» в пульт не влезала кнопка «на всё окно» — длина ролика уходит, секунда остаётся */
+/* время с кадрами длиннее на три знака: порог сдвинут, а рядом с ним пульт чуть плотнее (frame-timecode) */
+@container (max-width: 495px) { .videop-ui .audiop-vol input { display: none; } .videop-ui .audiop-vol { padding-right: 0; } }
+@container (max-width: 400px) { .videop-ui .audiop-time b { font-size: 14px; } .videop-ui .audiop-time i { font-size: 11.5px; } .videop-ui .audiop-bar { gap: 4px; } }
+@container (max-width: 325px) { .videop-ui .audiop-time i { display: none; } }
+@container (max-width: 246px) { .videop-ui .audiop-time { display: none; } }
 .videop-ui .audiop-bar { margin-top: 0; }
 .videop-ui .audiop-ic:hover, .videop-ui .audiop-rate:hover, .videop-ui .audiop-rate[aria-expanded='true'] { background: rgba(255, 255, 255, 0.16); }
 .videop-ui .audiop-rates { box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.18), 0 14px 30px -12px rgba(0, 0, 0, 0.7); }
@@ -63,7 +77,7 @@
 .videop-scrub.is-hover .videop-track { --hh: calc(max(var(--p, 0), var(--hv, 0)) * 100%); background: linear-gradient(90deg, var(--c-accent) var(--pp), color-mix(in oklab, var(--c-accent) 55%, white) var(--pp), color-mix(in oklab, var(--c-accent) 55%, white) var(--hh), rgba(255, 255, 255, 0.5) var(--hh), rgba(255, 255, 255, 0.5) max(var(--hh), var(--ll)), rgba(255, 255, 255, 0.24) max(var(--hh), var(--ll))); }
 .videop-knob { position: absolute; left: var(--pp); top: 3px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.15), 0 2px 6px rgba(0, 0, 0, 0.45); transform: scale(0); transition: transform 0.25s var(--spring); pointer-events: none; }
 .videop-scrub:hover .videop-knob, .videop-scrub:active .videop-knob, .videop-scrub:focus-visible .videop-knob { transform: scale(1); }
-.videop-scrub .audiop-tip { top: -6px; }
+.videop-scrub .audiop-tip { top: -6px; left: clamp(30px, calc(var(--hv, 0) * 100%), calc(100% - 30px)); }
 
 @media (max-width: 520px) {
   .videop-ui { padding: 28px 10px 6px; }

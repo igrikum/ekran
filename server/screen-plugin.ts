@@ -20,6 +20,7 @@ import { myClaude } from './my-claude';
 import { projectsInfo } from './projects';
 import { forecast, readUsage } from '../screen/tools/claude-usage.mjs';
 import { builtStamp, sourceStamp } from '../screen/tools/build.mjs';
+import { frameRate } from '../screen/tools/frames.mjs';
 import { openQsOf } from '../src/lib';
 
 const MIME: Record<string, string> = {
@@ -2153,6 +2154,13 @@ export function screenData(): Plugin {
           }
         };
         return send(res, 200, { ok: true, result: Object.fromEntries(paths.map((p) => [String(p), isFile(p)])) });
+      }
+      // Сколько кадров в секунде у ролика из медиа: плеер по ним шагает и называет кадр (frame-names)
+      if (url === '/api/media/frames' && req.method === 'POST') {
+        const name = String((await readBody(req))?.name ?? '');
+        const base = real(path.join(dir(), 'media'));
+        const abs = base && name && !name.includes('\0') ? real(path.join(base, name)) : null;
+        return send(res, 200, { ok: true, result: abs && base && abs.startsWith(base + path.sep) ? frameRate(abs) : null });
       }
       // Где на диске лежит файл из медиа: для «Копировать путь» и «Показать в Finder» в меню по правой кнопке (media-menu).
       // Только внутри папки медиа этого экрана; ссылка наружу не считается.

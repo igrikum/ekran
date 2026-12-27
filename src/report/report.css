@@ -117,7 +117,6 @@ figcaption { margin-top: 9px; font-size: 13px; color: var(--ink-3); text-align: 
 .cmp-vol.on .cmp-icon { color: var(--ink); }
 .cmp-vol input { width: 0; height: 3px; opacity: 0; margin: 0; accent-color: var(--ink-2); transition: width 0.2s ease, opacity 0.15s, margin 0.2s ease; }
 .cmp-vol.on:hover input, .cmp-vol.on:focus-within input, .cmp-vol input:active { width: 84px; opacity: 1; margin: 0 10px 0 2px; transition: none; }
-.cmp-heard { margin: 0 -2px 0 6px; opacity: 0.9; }
 .cmp-chipbtn { flex: none; height: 32px; min-width: 40px; padding: 0 10px; border-radius: 16px; font-size: 12.5px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--ink); background: color-mix(in oklab, var(--ink) 7%, transparent); transition: background 0.2s; }
 .cmp-chipbtn:hover { background: color-mix(in oklab, var(--ink) 13%, transparent); }
 .cmp-play .cmp-scrub { flex: 1; min-width: 120px; }
@@ -130,6 +129,8 @@ figcaption { margin-top: 9px; font-size: 13px; color: var(--ink-3); text-align: 
 /* картинка стоит в плитке по точным размерам: их считает доска, чтобы все плитки показывали один и тот же кусок кадра */
 .cmp-tile img, .cmp-tile video { position: absolute; display: block; max-width: none; object-fit: fill; pointer-events: none; }
 .cmp-stage { aspect-ratio: var(--box); grid-auto-rows: minmax(0, 1fr); }
+.cmp-stage.is-snug { aspect-ratio: auto; grid-auto-rows: auto; }
+.cmp-stage.is-snug .cmp-tile { aspect-ratio: var(--ratio); align-self: start; }
 .cmp-stage.is-wipe { display: block; }
 .cmp-stage.is-wipe .cmp-tile { position: absolute; inset: 0; }
 .cmp-tag { position: absolute; top: 10px; left: 10px; z-index: 1; height: 26px; max-width: calc(100% - 20px); padding: 0 11px; border-radius: 13px; display: inline-flex; align-items: center; font-size: 12.5px; font-weight: 620; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: rgba(20, 22, 32, 0.78); pointer-events: none; }
@@ -187,11 +188,20 @@ figcaption { margin-top: 9px; font-size: 13px; color: var(--ink-3); text-align: 
 .cmp-tile:hover .cmp-eye, .cmp-eye.is-wipe:hover, .cmp-eye:focus-visible { opacity: 1; }
 .cmp-eye:hover { background: rgba(20, 22, 32, 0.82); }
 .cmp-stage.is-tight .cmp-eye { right: 6px; bottom: 6px; width: 26px; height: 26px; }
+/* Откуда звук: значок на ролике, который слышно, — цветом экрана и виден всегда; звук выключен — перечёркнутый, только под курсором */
+.cmp-snd { position: absolute; left: 10px; bottom: 10px; z-index: 2; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: rgba(18, 20, 28, 0.62); box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.18); opacity: 0; }
+.cmp-stage:hover .cmp-snd, .cmp-snd.is-kept, .cmp-snd:focus-visible { opacity: 1; }
+.cmp-snd:hover { background: rgba(18, 20, 28, 0.82); }
+.cmp-snd.is-on, .cmp-snd.is-on:hover { background: var(--accent); box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9); }
+.cmp-stage.is-tight .cmp-snd { left: 7px; bottom: 7px; width: 30px; height: 30px; }
+.cmp-stage.is-slim .cmp-snd { width: 28px; height: 28px; }
+@media (hover: none) { .cmp-snd { opacity: 1; } }
 /* Навёл на кнопку примера сверху — подпись этой картинки на доске сразу берёт цвет экрана */
 .cmp-tag.is-hot { background: var(--accent); box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9); }
 .cmp-tag.is-hot b { background: rgba(255, 255, 255, 0.3); }
 /* и цифра на самой кнопке берёт тот же цвет: видно, что кнопка и подпись — про одну картинку */
 .cmp-chip:not(.off):not(.on):hover b { color: var(--on-color); background: var(--accent); }
+.cmp-chip.is-track { cursor: pointer; padding-right: 11px; }
 .cmp-chip.is-all { cursor: pointer; padding: 0 12px; color: var(--ink-3); background: none; box-shadow: inset 0 0 0 1.2px color-mix(in oklab, var(--ink) 22%, transparent); }
 /* кнопки с подписью и сдвоенные «минус — число — плюс» */
 .cmp-btn { flex: none; height: 32px; padding: 0 13px; border-radius: 16px; display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 620; color: var(--ink); background: color-mix(in oklab, var(--ink) 7%, transparent); transition: transform 0.3s var(--spring), background 0.2s, color 0.2s; }
@@ -224,6 +234,9 @@ figcaption { margin-top: 9px; font-size: 13px; color: var(--ink-3); text-align: 
 .cmp[data-full]::backdrop { background: var(--bg-0); }
 .cmp[data-full] .cmp-stage { flex: 1; min-height: 0; border-radius: 14px; grid-auto-rows: minmax(0, 1fr); box-shadow: none; }
 .cmp[data-full] .cmp-stage, .cmp[data-full] .cmp-stage.is-wipe { aspect-ratio: auto; }
+/* шторка с вертикальными кадрами — по форме кадра: в широкой крайние кадры целиком попадали в чёрное поле */
+.cmp-stage.is-slim { aspect-ratio: var(--ratio); width: min(100%, calc(74vh * var(--ratio))); margin-inline: auto; }
+.cmp[data-full] .cmp-stage.is-slim { aspect-ratio: var(--ratio); width: auto; max-width: 100%; align-self: center; }
 
 .b-gallery { display: grid; gap: 10px; }
 .b-gallery figure { cursor: zoom-in; }
@@ -753,6 +766,7 @@ figcaption { margin-top: 9px; font-size: 13px; color: var(--ink-3); text-align: 
 .talk-bubble > .talk-files:first-child, .talk-who + .talk-files { margin-top: 2px; }
 .talk-file { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 28px; padding: 0 9px 0 7px; border-radius: 9px; font-size: 12.5px; color: var(--ink-2); background: var(--fill); text-decoration: none; }
 .talk-file span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.talk-file { cursor: zoom-in; }
 .talk-file:hover { color: var(--ink); background: var(--fill-2); }
 .talk-file.is-image { height: auto; padding: 0; background: none; }
 .talk-file.is-image img { display: block; max-width: 160px; max-height: 110px; border-radius: 10px; object-fit: cover; box-shadow: 0 0 0 0.5px var(--hairline); }
@@ -880,6 +894,16 @@ button.layer-note:hover { color: var(--accent-ink); text-decoration: underline; 
 /* Лента отчёта: итог сверху, под ним карточки по заходам. Слева тонкая нить связывает карточки в один разговор. */
 .feed { position: relative; display: flex; flex-direction: column; gap: 10px; margin-top: 18px; padding-left: 18px; }
 .feed::before { content: ''; position: absolute; left: 5px; top: 20px; bottom: 20px; width: 2px; border-radius: 1px; background: color-mix(in oklab, var(--ink-3) 28%, transparent); }
+/* старые ответы одной строкой: в длинном пузыре свежий ответ начинался под десятком свёрнутых карточек (feed-tuck) */
+.feed-old { position: relative; }
+.feed-old::before { content: ''; position: absolute; left: -17px; top: 12px; width: 10px; height: 10px; border-radius: 50%; background: var(--card); box-shadow: 0 0 0 2px color-mix(in oklab, var(--ink-3) 45%, transparent); }
+.feed-old > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 16px; cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.feed-old > summary::-webkit-details-marker { display: none; }
+.feed-old > summary:hover { background: var(--fill); color: var(--ink); }
+.feed-old > summary em { font-style: normal; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.feed-old > summary > svg { margin-left: auto; color: var(--ink-3); transition: transform 0.25s var(--ease); }
+.feed-old[open] > summary > svg { transform: rotate(90deg); }
+.feed-old-body { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
 .feed-card { position: relative; border-radius: 18px; background: color-mix(in oklab, var(--ink) 3%, transparent); box-shadow: inset 0 0 0 1px var(--hairline); }
 .feed-card::before { content: ''; position: absolute; left: -17px; top: 17px; width: 10px; height: 10px; border-radius: 50%; background: var(--card); box-shadow: 0 0 0 2px color-mix(in oklab, var(--ink-3) 45%, transparent); }
 .feed-card[open] { background: var(--card); box-shadow: 0 0 0 1px var(--hairline), 0 14px 30px -24px rgba(20, 24, 60, 0.5); }

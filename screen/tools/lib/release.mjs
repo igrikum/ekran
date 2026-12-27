@@ -3,6 +3,7 @@
  * Часть screen.mjs (разрезан 20.12.2026, шаг 6 главного ремонта): точка входа — screen/tools/screen.mjs.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { acquire } from '../safety.mjs';
@@ -221,8 +222,24 @@ function writeAgentsMd() {
   return Math.round(Buffer.byteLength(head + rules) / 1024);
 }
 
+/** Сколько работы ждёт на одно ядро; больше двух — компьютер перегружен, и пробы не успевают не по вине программы. */
+const loadPerCore = () => (process.env.SCREEN_LOAD ? Number(process.env.SCREEN_LOAD) : os.loadavg()[0] / Math.max(1, os.cpus().length));
+const BUSY = 2;
+
 async function selfcheckRun() {
   const t0 = Date.now();
+  // Компьютер перегружен — перепроверка подождёт: иначе она и сама тормозит работу, и заводит «Сломалось» на ровном месте
+  // (журналы двух проектов, 23 и 27.12.2026: нагрузка 40–80 при 14 ядрах). Отметку не пишем — сторож попробует снова через пять минут.
+  // Дольше суток не откладываем.
+  if (loadPerCore() > BUSY) {
+    let last = 0;
+    try {
+      last = +new Date(JSON.parse(fs.readFileSync(F.health, 'utf8')).at) || 0;
+    } catch {
+      last = 0;
+    }
+    if (last && Date.now() - last < 24 * 3600e3) return console.log(Ts('компьютер сейчас перегружен — перепроверка подождёт', 'the computer is overloaded right now — the self-check will wait'));
+  }
   const tools = path.join(ROOT, 'screen', 'tools');
   const budget = Math.max(1, Number(process.env.SCREEN_SELFCHECK_BUDGET) || 12 * 60) * 1000;
   const sh = (cmd) =>
@@ -311,11 +328,13 @@ async function selfcheckRun() {
       await new Promise((res) => setTimeout(res, 90e3));
       r = await sh(st.cmd);
     }
-    if (!r.ok && r.cut && !prevSlow.includes(st.name)) {
+    // не успела на перегруженном компьютере — не поломка, сколько бы раз подряд; проба упала на перегруженном — поверим со второго раза
+    const busy = !r.ok && loadPerCore() > BUSY;
+    if (!r.ok && ((r.cut && busy) || ((r.cut || busy) && !prevSlow.includes(st.name)))) {
       slow.push(st.name);
       continue;
     }
-    if (!r.ok) failed.push({ name: st.name, detail: (r.cut ? `не успела закончиться за ${Math.round(budget / 60e3)} мин работы — второй раз подряд` : r.out.split('\n').filter((l) => /✗|НЕ ПРОШЛО|Error|ошибк/i.test(l)).slice(0, 6).join('; ') || r.out.slice(-400)).replace(/\s+/g, ' ').slice(0, 600) });
+    if (!r.ok) failed.push({ name: st.name, detail: (r.cut ? `не успела закончиться за ${Math.round(budget / 60e3)} мин работы — второй раз подряд` : r.out.split('\n').filter((l) => !/^\s*✓/.test(l) && /✗|НЕ ПРОШЛО|Error|ошибк/i.test(l)).slice(0, 6).join('; ') || r.out.slice(-400)).replace(/\s+/g, ' ').slice(0, 600) });
   }
   const at = now();
   const took = Math.round((Date.now() - t0) / 1000);
@@ -360,7 +379,7 @@ async function selfcheckRun() {
   } finally {
     release();
   }
-  console.log(failed.length ? `перепроверка НЕ прошла (${took} с): ${failed.map((f) => `${f.name} — ${f.detail}`).join(' | ')}\nзаведён пузырь ${bubbleId} — ${URL_BASE}/#/b/${bubbleId}` : `перепроверка прошла (${took} с): ${steps.map((x) => x.name).join(', ')}${up ? '' : ' — страницы экрана не проверялись: экран не запущен'}${skipped.length ? ` — не проверено, мешал сон компьютера: ${skipped.join(', ')}` : ''}${slow.length ? ` — не успела, компьютер занят: ${slow.join(', ')}; тревога — только если не успеет и в следующий раз` : ''}`);
+  console.log(failed.length ? `перепроверка НЕ прошла (${took} с): ${failed.map((f) => `${f.name} — ${f.detail}`).join(' | ')}\nзаведён пузырь ${bubbleId} — ${URL_BASE}/#/b/${bubbleId}` : `перепроверка прошла (${took} с): ${steps.map((x) => x.name).join(', ')}${up ? '' : ' — страницы экрана не проверялись: экран не запущен'}${skipped.length ? ` — не проверено, мешал сон компьютера: ${skipped.join(', ')}` : ''}${slow.length ? ` — не успела, компьютер занят: ${slow.join(', ')}; тревога — только если не пройдёт и в следующий раз` : ''}`);
 }
 export {
   MARK,
